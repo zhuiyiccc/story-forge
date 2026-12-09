@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@story-forge/core": "*",
-    "commander": "^13.1.0",
+    "commander": "^15.1.0",
     "dotenv": "^16.5.0",
     "picocolors": "^1.1.1"
   }

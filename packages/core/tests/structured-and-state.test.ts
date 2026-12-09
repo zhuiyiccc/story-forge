@@ -7,6 +7,7 @@ import {
   formatFeaturedCharacters,
   generateStructured,
   mergeChapterStateDiff,
+  resolveActiveDirectorNotes,
   resolveVolumeClosingContext,
   type BookOutline,
   type ChapterBeats,
@@ -341,5 +342,165 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
       ["char_hanmu"],
     );
     expect(rendered).toContain("性别: 女");
+  });
+
+  it("prevents compound time-span false rollover, prunes inventory bloat, clamps Vol2 foreshadowing, and merges canonical facts & director notes", () => {
+    const protag: CharacterState = {
+      id: "char_chenyan",
+      name: "陈砚",
+      gender: "male",
+      aliases: [],
+      role: "protagonist",
+      status: "alive",
+      location: "档案室",
+      personalityCore: "较真",
+      speechStyle: "短句",
+      voiceSamples: ["看单子。"],
+      currentGoal: "查账",
+      inventory: [
+        "测温枪",
+        "写给温雨棠的韩沐手机号餐巾纸（带油渍）",
+        "不记名电话卡",
+      ],
+      coreFacts: ["父亲在养护院，月费一万一"],
+      knownFacts: ["已知线索A"],
+      relationships: {},
+      lastAppearedChapter: 15,
+    };
+
+    const beats: ChapterBeats = {
+      chapterNumber: 16,
+      volumeNumber: 2,
+      title: "门槛",
+      povCharacter: "陈砚",
+      openingType: "consequence",
+      endingType: "freeze_action",
+      emotionalBeat: "buildup",
+      conflictPattern: "程序门槛",
+      forbiddenClosingMotifs: [],
+      featuredCharacters: ["char_chenyan"],
+      beats: [
+        { order: 1, sceneLocation: "市局", characters: ["陈砚"], action: "递材料", delta: "确认立案门槛" },
+        { order: 2, sceneLocation: "医院", characters: ["陈砚"], action: "探望", delta: "确认老麦未醒" },
+        { order: 3, sceneLocation: "茶馆", characters: ["陈砚"], action: "寻人", delta: "约见老柯" },
+      ],
+      doNotRecap: ["不复述车祸"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [2000, 3200],
+    };
+
+    const diff: StateExtractionDiff = {
+      chapterSummary: {
+        summary: "陈砚傍晚在茶馆门外等候，约定次日再见老柯。",
+        keyEvents: ["递材料", "约见老柯"],
+        unresolvedThreads: [],
+        closingScenePattern: "站台看雾",
+      },
+      characterUpdates: [
+        {
+          id: "char_chenyan",
+          inventoryAdd: [
+            "不记名电话卡（已掰断丢弃）",
+            "笔记本新增时间轴：10.23 18:00—10.23 23:52—10.23 23:56—10.25 06:00，标注缺页两天",
+            "旧钢卷尺",
+          ],
+          inventoryRemove: ["韩沐手机号餐巾纸"],
+          coreFactsAdd: ["执照处于暂停执业状态"],
+          knownFactsAdd: ["老柯每天下午三点在茶馆打牌"],
+          relationshipUpdates: {},
+        },
+      ],
+      newCharacters: [
+        {
+          id: "char_legal_f",
+          name: "恒汐法务（女）",
+          gender: "unknown",
+          aliases: [],
+          role: "minor",
+          status: "alive",
+          location: "恒汐",
+          personalityCore: "谨慎",
+          speechStyle: "书面",
+          voiceSamples: ["请走流程。"],
+          currentGoal: "控风险",
+          inventory: [],
+          knownFacts: [],
+          relationships: {},
+        },
+      ],
+      newForeshadowing: [
+        {
+          summary: "协管科拆页登记本被锁入保险柜",
+          clues: ["十月三天记录被抽走"],
+          targetResolveVolume: 1, // LLM mistakenly passed Vol 1 while in Vol 2!
+        },
+      ],
+      foreshadowingUpdates: [],
+      canonicalFactsAdd: [
+        { category: "identity", fact: "温雨棠儿子6岁，就读幼儿园" },
+      ],
+      canonicalFactsSupersede: [{ id: "cf_001", reason: "道具已移交经侦入卷" }],
+      timelineAdvance: {
+        daysElapsed: 0,
+        newTimeOfDay: "傍晚（约17:40后）",
+      },
+    };
+
+    const merged = mergeChapterStateDiff({
+      chapterNumber: 16,
+      volumeNumber: 2,
+      wordCount: 2500,
+      beats,
+      diff,
+      characters: [protag],
+      foreshadowing: [],
+      canonicalFacts: [
+        { id: "cf_001", category: "item_custody", fact: "半页暗账原件在陈砚手中", sourceChapter: 15, status: "active" },
+      ],
+      timeline: { currentDay: 7, timeOfDay: "上午至傍晚", seasonOrDate: "深秋", recentEvents: [] },
+    });
+
+    // Compound span 上午至傍晚 -> 傍晚 must NOT falsely rollover day!
+    expect(merged.timeline.currentDay).toBe(7);
+
+    // Inventory hygiene: discarded item & fuzzy-removed item archived, verbose note moved to knownFacts
+    const updatedProtag = merged.characters.find((c) => c.id === "char_chenyan")!;
+    expect(updatedProtag.inventory).toEqual(["测温枪", "旧钢卷尺"]);
+    expect(updatedProtag.archivedItems?.some((x) => x.includes("不记名电话卡"))).toBe(true);
+    expect(updatedProtag.coreFacts).toContain("父亲在养护院，月费一万一");
+    expect(updatedProtag.coreFacts).toContain("执照处于暂停执业状态");
+    expect(updatedProtag.knownFacts.some((f) => f.includes("笔记本新增时间轴"))).toBe(true);
+
+    // Gender inferred from name suffix （女）
+    const legal = merged.characters.find((c) => c.id === "char_legal_f")!;
+    expect(legal.gender).toBe("female");
+
+    // Vol 2 foreshadowing targetResolveVolume clamped to >= 2
+    expect(merged.foreshadowing[0]?.targetResolveVolume).toBe(2);
+
+    // Canonical facts merged & superseded
+    expect(merged.canonicalFacts.find((f) => f.id === "cf_001")?.status).toBe("superseded");
+    expect(merged.canonicalFacts.find((f) => f.id === "cf_002")?.fact).toContain("幼儿园");
+
+    // Layered director notes resolution
+    const resolved = resolveActiveDirectorNotes(
+      [
+        { id: "d1", scope: "global", content: "多写市井烟火气", status: "active", createdAt: "2026-01-01" },
+        { id: "d2", scope: "volume", targetVolume: 2, content: "本卷反派主动反击", status: "active", createdAt: "2026-01-01" },
+        { id: "d3", scope: "chapter", targetChapter: 16, content: "加强韩沐压迫感", status: "active", createdAt: "2026-01-01" },
+        { id: "d4", scope: "chapter", targetChapter: 17, content: "下一章再用", status: "active", createdAt: "2026-01-01" },
+      ],
+      16,
+      2,
+      "临场补充一句冷幽默",
+    );
+    expect(resolved.text).toContain("多写市井烟火气");
+    expect(resolved.text).toContain("本卷反派主动反击");
+    expect(resolved.text).toContain("加强韩沐压迫感");
+    expect(resolved.text).toContain("临场补充一句冷幽默");
+    expect(resolved.text).not.toContain("下一章再用");
+    expect(resolved.appliedChapterNoteIds).toEqual(["d3"]);
   });
 });

@@ -240,6 +240,67 @@ describe("Story Forge HTTP/SSE Server API", () => {
     });
     expect(modelSaveRes.status).toBe(200);
 
+    // 6d. Layered Director Notes, Canonical Facts & Chapter Beats Co-Creation APIs
+    const addNoteRes = await app.request("/api/novels/demo-book/director-notes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "chapter", targetChapter: 2, content: "第二章加入反派正面反击" }),
+    });
+    expect(addNoteRes.status).toBe(201);
+    const noteData = (await addNoteRes.json()) as { note: { id: string }; notes: unknown[] };
+    expect(noteData.notes).toHaveLength(1);
+
+    const factsSaveRes = await app.request("/api/novels/demo-book/facts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        facts: [
+          { id: "cf_001", category: "number", fact: "失窃轴承净重三吨", sourceChapter: 1, status: "active" },
+        ],
+      }),
+    });
+    expect(factsSaveRes.status).toBe(200);
+    const memWithFacts = (await (await app.request("/api/novels/demo-book/memory")).json()) as {
+      canonicalFacts: Array<{ id: string }>;
+      directorNotes: Array<{ id: string }>;
+    };
+    expect(memWithFacts.canonicalFacts).toHaveLength(1);
+    expect(memWithFacts.directorNotes).toHaveLength(1);
+
+    const beatsSaveRes = await app.request("/api/novels/demo-book/chapters/2/beats", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        beats: {
+          chapterNumber: 2,
+          volumeNumber: 1,
+          title: "冷库反杀",
+          povCharacter: "陈砚",
+          openingType: "action",
+          endingType: "reversal",
+          emotionalBeat: "payoff",
+          conflictPattern: "现场反制",
+          chapterHook: "冷库门外反锁",
+          featuredCharacters: ["char_a"],
+          beats: [
+            { order: 1, sceneLocation: "冷库", characters: ["陈砚"], action: "核对温度", obstacle: "门禁被锁", turn: "找到备用阀", delta: "成功拿到温控记录" },
+            { order: 2, sceneLocation: "走廊", characters: ["陈砚"], action: "反拍监控", delta: "锁定对手车牌" },
+            { order: 3, sceneLocation: "大门口", characters: ["陈砚"], action: "正面交锋", delta: "逼退保安队长" },
+          ],
+          doNotRecap: ["不复述开篇背景"],
+          targetWordRange: [2000, 3200],
+        },
+      }),
+    });
+    expect(beatsSaveRes.status).toBe(200);
+    const beatsGetRes = await app.request("/api/novels/demo-book/chapters/2/beats");
+    expect(beatsGetRes.status).toBe(200);
+    const delNoteRes = await app.request(
+      `/api/novels/demo-book/director-notes/${noteData.note.id}`,
+      { method: "DELETE" },
+    );
+    expect(delNoteRes.status).toBe(200);
+
     // 7. Safe rollback to chapter 0
     const rbRes = await app.request("/api/novels/demo-book/rollback", {
       method: "POST",

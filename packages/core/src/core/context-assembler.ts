@@ -1,5 +1,6 @@
 import type {
   BookOutline,
+  CanonicalFact,
   ChapterBeats,
   ChapterSummary,
   CharacterState,
@@ -120,10 +121,18 @@ export function formatFeaturedCharacters(
         `  当前目标：${c.currentGoal}`,
       ];
       if (c.inventory.length > 0) {
-        lines.push(`  随身关键物：${c.inventory.join("、")}`);
+        const activeInv = c.inventory
+          .filter((item) => !/(?:已交出|已丢弃|已掰断|已销毁|已退还|已注销)/.test(item))
+          .slice(-18);
+        if (activeInv.length > 0) {
+          lines.push(`  随身关键物：${activeInv.join("、")}`);
+        }
+      }
+      if (c.coreFacts && c.coreFacts.length > 0) {
+        lines.push(`  核心恒定事实（永久锁定，严禁遗忘或前后矛盾）：${c.coreFacts.join("；")}`);
       }
       if (c.knownFacts.length > 0) {
-        lines.push(`  已知情报（认知边界，未列入者严禁提前知晓）：${c.knownFacts.slice(-10).join("；")}`);
+        lines.push(`  已知近期情报（认知边界，未列入者严禁提前知晓）：${c.knownFacts.slice(-12).join("；")}`);
       }
       const relEntries = Object.entries(c.relationships);
       if (relEntries.length > 0) {
@@ -145,17 +154,34 @@ export function formatDynamicChapterContext(input: {
   characters: CharacterState[];
   featuredNamesOrIds: string[];
   relevantForeshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
   previousChapterTail?: string;
   historyHits?: HistorySearchHit[];
   beats?: ChapterBeats;
   rollingBanlist?: string[];
+  directorDirectivesText?: string;
 }): string {
   const sections: string[] = [];
+
+  if (input.directorDirectivesText?.trim()) {
+    sections.push(`【人类导演指令（最高优先级，必须落实）】\n${input.directorDirectivesText.trim()}`);
+  }
 
   sections.push(
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
   );
+
+  const activeCanonical = (input.canonicalFacts ?? []).filter((f) => f.status === "active");
+  if (activeCanonical.length > 0) {
+    sections.push(
+      "【全书不可变硬事实账本（数字/时间戳/身份/道具归属，严禁前后打架）】\n" +
+        activeCanonical
+          .slice(-35)
+          .map((f) => `- [${f.id}/${f.category}]（第${f.sourceChapter}章确立）：${f.fact}`)
+          .join("\n"),
+    );
+  }
 
   sections.push("【出场角色当前档案与声线（最小必要注入）】");
   sections.push(formatFeaturedCharacters(input.characters, input.featuredNamesOrIds));
@@ -187,12 +213,12 @@ export function formatDynamicChapterContext(input: {
     }
 
     const recentClosings = input.recentSummaries
-      .slice(-3)
+      .slice(-6)
       .map((s) => s.closingScenePattern)
       .filter((x): x is string => Boolean(x && x.trim()));
     if (recentClosings.length > 0) {
       sections.push(
-        `【章末场景与道具禁复读】近 3 章收尾场景模板已使用：${recentClosings.join(" ｜ ")}。本章结尾必须换用不同空间与收尾动作（严禁反复用“回车内+写笔记本+收短信”模板收尾）！`,
+        `【章末场景与道具禁复读（近 6 章）】近期已使用的收尾模板：${recentClosings.join(" ｜ ")}。本章结尾必须换用截然不同的空间、动作与道具落点（严禁反复用“折纸塞内袋/摸单据/发短信/看远处警示灯”收尾）！`,
       );
     }
   }
@@ -207,11 +233,24 @@ export function formatDynamicChapterContext(input: {
     sections.push(
       `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat} | 核心桥段：${input.beats.conflictPattern}`,
     );
+    if (input.beats.chapterHook) {
+      sections.push(`本章张力钩子/反转支点：${input.beats.chapterHook}`);
+    }
+    if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {
+      sections.push(`本章禁用收尾意象：${input.beats.forbiddenClosingMotifs.join("、")}`);
+    }
     sections.push(`弹性字数参考：${input.beats.targetWordRange[0]}–${input.beats.targetWordRange[1]} 字（以把节拍写透、写活为准，既不凑字注水也不压成提纲）`);
-    sections.push("核心节拍（按顺序展开，确保每个 delta 清晰落地）：");
+    sections.push("核心节拍（按顺序展开，确保每个阻力、转折、潜台词与 delta 清晰落地）：");
     for (const beat of input.beats.beats) {
+      const extras = [
+        beat.obstacle ? `阻力/反制：${beat.obstacle}` : "",
+        beat.turn ? `本拍转折：${beat.turn}` : "",
+        beat.subtext ? `潜台词/隐含意图：${beat.subtext}` : "",
+      ]
+        .filter(Boolean)
+        .join("｜");
       sections.push(
-        `  ${beat.order}. [${beat.sceneLocation}] 人物：${beat.characters.join("、")}｜行动：${beat.action}｜必须达成的变化(delta)：${beat.delta}`,
+        `  ${beat.order}. [${beat.sceneLocation}] 人物：${beat.characters.join("、")}｜行动：${beat.action}${extras ? `｜${extras}` : ""}｜必须达成的变化(delta)：${beat.delta}`,
       );
     }
     sections.push(`严禁复述/科普清单（读者已知，直接跳过）：${input.beats.doNotRecap.join("；")}`);

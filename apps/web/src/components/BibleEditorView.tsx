@@ -395,7 +395,10 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
                             updateRoleRoute(key, {
                               thinking: e.target.checked,
                               maxTokens: e.target.checked
-                                ? Math.max(route.maxTokens, 16384)
+                                ? Math.max(
+                                    route.maxTokens,
+                                    key === "architect" || key === "critic" ? 24576 : 16384,
+                                  )
                                 : Math.min(route.maxTokens, 8192),
                             })
                           }

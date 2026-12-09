@@ -6,10 +6,12 @@ import {
   FileSystemNovelRepository,
   StoryOrchestrator,
   createDefaultNovelConfig,
+  evaluateLineEditorGuard,
   type EngineEvent,
   type LLMCallRequest,
   type LLMCallResult,
   type LLMGateway,
+  type StyleLintReport,
   type UsageStats,
 } from "../src/index.js";
 
@@ -362,5 +364,216 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(protag.knownFacts).not.toContain("第3章现场异常细节");
     expect((await repo.readRunState()).completedChapters).toBe(1);
     expect((await repo.readRunState()).currentChapter).toBe(2);
+  });
+
+  it("supports Outline-Gate co-creation, layered director notes auto-consumption, OOC routing to LineEditor, and chapter revision/resync", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-cocreate-"));
+    tempDirs.push(tmpDir);
+
+    const repo = new FileSystemNovelRepository(tmpDir);
+    const capturedPrompts: Record<string, string> = {};
+    const { gateway: baseGateway } = createMockPipelineGateway();
+
+    const inspectingGateway: LLMGateway = {
+      setEventListener: (l) => baseGateway.setEventListener(l),
+      getUsage: () => baseGateway.getUsage(),
+      loadUsage: (u) => baseGateway.loadUsage(u),
+      async complete(req: LLMCallRequest): Promise<LLMCallResult> {
+        const label = req.label ?? req.role;
+        capturedPrompts[label] = req.messages.map((m) => m.content).join("\n---\n");
+        if (label === "critic:ch-1") {
+          return {
+            content: JSON.stringify({
+              pass: true,
+              overallScore: 86,
+              naturalnessScore: 85,
+              continuityErrors: [],
+              oocIssues: [
+                {
+                  character: "林霜",
+                  description: "语气过于平淡，缺少她爱自嘲抱怨的活人口吻",
+                },
+              ],
+              bloatIssues: [],
+              naturalnessIssues: [],
+              beatCoverage: { coveredCount: 3, missingBeats: [] },
+              revisionInstructions: "",
+            }),
+            model: "mock-deepseek",
+            promptTokens: 500,
+            cacheHitTokens: 200,
+            completionTokens: 200,
+            estimatedCostUsd: 0.0004,
+            durationMs: 5,
+          };
+        }
+        return baseGateway.complete(req);
+      },
+    };
+
+    const config = createDefaultNovelConfig({
+      slug: "cocreate-test",
+      title: "共创测试",
+      genre: "都市悬疑",
+      premise: "测试二段式共创与导演指令闭环。",
+      targetTotalChapters: 5,
+      chaptersPerVolume: 5,
+    });
+    config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
+    config.style.antiDryness.minWordsPerBeat = 200;
+
+    const orchestrator = new StoryOrchestrator(repo, inspectingGateway);
+    await orchestrator.initProject(config);
+
+    // Add a chapter-scoped director note for ch.1
+    await repo.writeDirectorNotes([
+      {
+        id: "dir_ch1",
+        scope: "chapter",
+        targetChapter: 1,
+        content: "强化林霜的嘴硬抱怨，并在茶馆加一处突然停电的小转折",
+        status: "active",
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+
+    // 1. Two-stage Outline-Gate: pause right after OUTLINE
+    const planned = await orchestrator.runChapters({ outlineOnly: true });
+    expect(planned.pausedAfterOutline).toBe(true);
+    expect(planned.plannedChapter).toBe(1);
+    expect((await repo.readRunState()).currentStage).toBe("DRAFT");
+    expect((await repo.readRunState()).completedChapters).toBe(0);
+    expect(capturedPrompts["outliner:ch-1"]).toContain("强化林霜的嘴硬抱怨");
+
+    // 2. Human director edits the planned beats title & turn before drafting
+    const beats = (await repo.readChapterBeats(1))!;
+    beats.title = "人工微调标题";
+    beats.beats[0]!.turn = "停电瞬间账册少了一页";
+    await repo.writeChapterBeats(beats);
+
+    // 3. Resume from DRAFT -> uses human-edited beats, passes Critic OOC into LineEditor, consumes chapter note!
+    const drafted = await orchestrator.runChapters({ chapters: 1, resume: true });
+    expect(drafted.chaptersCompletedThisRun).toBe(1);
+    expect((await repo.readChapterSummaries())[0]?.title).toBe("人工微调标题");
+    expect(capturedPrompts["writer:draft:ch-1"]).toContain("停电瞬间账册少了一页");
+    expect(capturedPrompts["lineEditor:ch-1"]).toContain("修正OOC/声线跑偏");
+    expect(capturedPrompts["lineEditor:ch-1"]).toContain("林霜");
+
+    const notesAfter = await repo.readDirectorNotes();
+    expect(notesAfter[0]?.status).toBe("consumed");
+    expect(notesAfter[0]?.consumedAtChapter).toBe(1);
+
+    // 4. Targeted chapter revision (polish mode) + automatic resync from snapshot ch-000 (no double-counting!)
+    const revised = await orchestrator.reviseCommittedChapter({
+      chapterNumber: 1,
+      instruction: "把结尾的悬念改得更干脆利落",
+      mode: "polish",
+      resyncState: true,
+    });
+    expect(revised.resynced).toBe(true);
+    expect(capturedPrompts["lineEditor:ch-1"]).toContain("把结尾的悬念改得更干脆利落");
+    // Because resync rebuilt from ch-000 snapshot, foreshadowing count stays 1 (not duplicated to 2!)
+    expect((await repo.readForeshadowing())).toHaveLength(1);
+  });
+
+  it("evaluateLineEditorGuard allows HARD_FAIL score improvements and reports accurate revert reasons", () => {
+    const makeLint = (
+      score: number,
+      verdict: StyleLintReport["verdict"],
+      tier1Count = 0,
+      truncated = false,
+    ): StyleLintReport => ({
+      wordCount: 3000,
+      score,
+      verdict,
+      metrics: {
+        tier1Count,
+        tier2Count: 0,
+        rollingBanHits: 0,
+        intraRepeatPhrases: 0,
+        crossChapterEchoCount: 0,
+        tellingPer1kChars: 0,
+        expositionWallCount: 0,
+        telegraphicRuns: 0,
+        lectureDialogueCount: 0,
+        avgWordsPerBeat: 600,
+        microTicCount: 2,
+        endingMotifEchoCount: 0,
+      },
+      issues: truncated
+        ? [
+            {
+              code: "truncated_ending",
+              severity: "error",
+              channel: "chapter",
+              snippet: "截断",
+              detail: "疑似截断",
+            },
+          ]
+        : [],
+    });
+
+    // Regression case from Ch.11: pre-polish HARD_FAIL (52) improved to HARD_FAIL (58) must NOT revert!
+    const improvedHardFail = evaluateLineEditorGuard({
+      beforeLint: makeLint(52, "HARD_FAIL"),
+      candidateLint: makeLint(58, "HARD_FAIL"),
+      wordCountBefore: 4153,
+      wordCountAfter: 3600,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+    });
+    expect(improvedHardFail.allow).toBe(true);
+
+    // Newly degraded from NEEDS_POLISH (75) into HARD_FAIL (55) must revert with explicit reason
+    const newlyHardFailed = evaluateLineEditorGuard({
+      beforeLint: makeLint(75, "NEEDS_POLISH"),
+      candidateLint: makeLint(55, "HARD_FAIL"),
+      wordCountBefore: 3000,
+      wordCountAfter: 2950,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+    });
+    expect(newlyHardFailed.allow).toBe(false);
+    expect(newlyHardFailed.reason).toContain("降级为 HARD_FAIL (75 → 55)");
+
+    // Introducing a Tier-1 cliché must revert even when score stayed high
+    const tier1Regression = evaluateLineEditorGuard({
+      beforeLint: makeLint(90, "CLEAN", 0),
+      candidateLint: makeLint(85, "NEEDS_POLISH", 1),
+      wordCountBefore: 3000,
+      wordCountAfter: 3010,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+    });
+    expect(tier1Regression.allow).toBe(false);
+    expect(tier1Regression.reason).toContain("Tier-1 AI 套话 (0 → 1)");
+
+    // Moderate Linter dip within maxScoreDrop (e.g. high-value Critic OOC fix) is allowed
+    const mildDipAllowed = evaluateLineEditorGuard({
+      beforeLint: makeLint(88, "NEEDS_POLISH"),
+      candidateLint: makeLint(79, "NEEDS_POLISH"),
+      wordCountBefore: 3000,
+      wordCountAfter: 2980,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+    });
+    expect(mildDipAllowed.allow).toBe(true);
+
+    // Excessive score drop reverts with exact score delta
+    const bigDropReverted = evaluateLineEditorGuard({
+      beforeLint: makeLint(88, "NEEDS_POLISH"),
+      candidateLint: makeLint(70, "NEEDS_POLISH"),
+      wordCountBefore: 3000,
+      wordCountAfter: 2980,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+    });
+    expect(bigDropReverted.allow).toBe(false);
+    expect(bigDropReverted.reason).toContain("得分下降 (88 → 70)");
   });
 });

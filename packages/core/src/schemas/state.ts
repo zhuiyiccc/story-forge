@@ -17,6 +17,37 @@ export const CharacterStatusSchema = z.enum([
   "captured",
 ]);
 
+export const DirectorNoteScopeSchema = z.enum(["global", "volume", "chapter"]);
+
+export const DirectorNoteSchema = z.object({
+  id: z.string().min(1),
+  scope: DirectorNoteScopeSchema,
+  targetVolume: z.number().int().positive().optional(),
+  targetChapter: z.number().int().positive().optional(),
+  content: z.string().min(1),
+  status: z.enum(["active", "consumed", "archived"]).default("active"),
+  createdAt: z.string(),
+  consumedAtChapter: z.number().int().positive().optional(),
+});
+
+export const CanonicalFactCategorySchema = z.enum([
+  "timeline",
+  "number",
+  "rule",
+  "identity",
+  "item_custody",
+  "location",
+]);
+
+export const CanonicalFactSchema = z.object({
+  id: z.string().min(1),
+  category: CanonicalFactCategorySchema.default("number"),
+  fact: z.string().min(1),
+  sourceChapter: z.number().int().nonnegative(),
+  status: z.enum(["active", "superseded"]).default("active"),
+  supersededNote: z.string().optional(),
+});
+
 export const CharacterStateSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -30,6 +61,8 @@ export const CharacterStateSchema = z.object({
   voiceSamples: z.array(z.string().min(1)).min(1).max(3),
   currentGoal: z.string().min(1),
   inventory: z.array(z.string()).default([]),
+  archivedItems: z.array(z.string()).optional(),
+  coreFacts: z.array(z.string()).optional(),
   knownFacts: z.array(z.string()).default([]),
   relationships: z.record(z.string(), z.string()).default({}),
   lastAppearedChapter: z.number().int().nonnegative().default(0),
@@ -95,11 +128,13 @@ export const StateExtractionDiffSchema = z.object({
     .array(
       z.object({
         id: z.string().min(1),
+        gender: CharacterGenderSchema.optional(),
         status: CharacterStatusSchema.optional(),
         location: z.string().optional(),
         currentGoal: z.string().optional(),
         inventoryAdd: z.array(z.string()).default([]),
         inventoryRemove: z.array(z.string()).default([]),
+        coreFactsAdd: z.array(z.string()).optional(),
         knownFactsAdd: z.array(z.string()).default([]),
         relationshipUpdates: z.record(z.string(), z.string()).default({}),
       }),
@@ -128,6 +163,23 @@ export const StateExtractionDiffSchema = z.object({
       }),
     )
     .default([]),
+  canonicalFactsAdd: z
+    .array(
+      z.object({
+        category: CanonicalFactCategorySchema.default("number"),
+        fact: z.string().min(1),
+      }),
+    )
+    .max(4)
+    .optional(),
+  canonicalFactsSupersede: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        reason: z.string().min(1),
+      }),
+    )
+    .optional(),
   timelineAdvance: z.object({
     daysElapsed: z.number().int().min(0).default(0),
     newTimeOfDay: z.string().min(1),
@@ -145,6 +197,10 @@ export const InitialProjectBundleSchema = z.object({
   whitelistEntities: z.array(z.string()).default([]),
 });
 
+export type DirectorNoteScope = z.infer<typeof DirectorNoteScopeSchema>;
+export type DirectorNote = z.infer<typeof DirectorNoteSchema>;
+export type CanonicalFactCategory = z.infer<typeof CanonicalFactCategorySchema>;
+export type CanonicalFact = z.infer<typeof CanonicalFactSchema>;
 export type CharacterGender = z.infer<typeof CharacterGenderSchema>;
 export type CharacterStatus = z.infer<typeof CharacterStatusSchema>;
 export type CharacterState = z.infer<typeof CharacterStateSchema>;

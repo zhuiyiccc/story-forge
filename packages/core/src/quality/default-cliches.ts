@@ -44,6 +44,28 @@ export const DEFAULT_TIER2_CLICHES: readonly string[] = [
   "嘴角微微上扬",
 ];
 
+// High-frequency "deadpan LLM micro-action tics" observed in long-form Chinese prose;
+// individually fine once or twice, but repetitive and mechanical when overused per chapter.
+export const DEFAULT_MICRO_ACTION_TICS: readonly string[] = [
+  "停了一下",
+  "顿了一下",
+  "停了两秒",
+  "停了半秒",
+  "停了一秒",
+  "停了三秒",
+  "看了一眼",
+  "扫了一眼",
+  "瞥了一眼",
+  "没接话",
+  "没说话",
+  "没抬头",
+  "把手机",
+  "掏出手机",
+  "折好",
+  "塞进内袋",
+  "塞回内袋",
+];
+
 export const TELLING_CONNECTORS: readonly string[] = [
   "这意味着",
   "换句话说",

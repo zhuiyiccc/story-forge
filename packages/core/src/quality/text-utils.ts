@@ -1,4 +1,4 @@
-import type { CharacterState } from "../schemas/index.js";
+import type { BookOutline, CharacterState, ForeshadowingItem } from "../schemas/index.js";
 
 export interface SplitChannels {
   narrationParts: string[];
@@ -88,10 +88,30 @@ export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
 }
 
 const ORG_SUFFIX_REGEX = /(?:保险|港务|公司|集团|医院|支队|公估行|协管科|冷链仓|泊位|养护院)$/;
+const DOMAIN_TERM_REGEX =
+  /[\u4e00-\u9fff]{1,6}(?:放行单|通知书|登记簿|登记本|复印件|公估报告|回执单|缴费单|担保书|裁定书|委托函|起诉状|笔录|清单|底账|暗账|封条|门禁卡|副卡|结论|裁定|回执|报告|存根|凭证|合同|契约|令牌|印章|密钥|法阵|飞船)/g;
+const DOMAIN_TERM_SHORT_REGEX =
+  /[\u4e00-\u9fff]{2}(?:放行单|通知书|登记簿|登记本|复印件|公估报告|回执单|缴费单|担保书|裁定书|委托函|起诉状|清单|底账|暗账|封条|门禁卡|结论)/g;
+const QUOTED_TERM_REGEX = /(?:《([^》\n]{2,14})》|“([^”\n]{2,10})”|「([^」\n]{2,10})」)/g;
+
+export interface WhitelistExtraSources {
+  bookOutline?: BookOutline;
+  foreshadowing?: ForeshadowingItem[];
+  canonicalFacts?: Array<{ fact: string }>;
+}
+
+export function normalizeInventoryName(raw: string): string {
+  return raw
+    .replace(/（[^）]*）/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/[《》“”「」]/g, "")
+    .trim();
+}
 
 export function extractEntityWhitelist(
   characters: CharacterState[],
   extraWhitelist: string[] = [],
+  extraSources?: WhitelistExtraSources,
 ): string[] {
   const set = new Set<string>();
   const addWithShortBrand = (raw: string) => {
@@ -105,6 +125,33 @@ export function extractEntityWhitelist(
     }
   };
 
+  const extractDomainTermsFromText = (text: string) => {
+    if (!text) return;
+    for (const m of text.matchAll(DOMAIN_TERM_REGEX)) {
+      const term = m[0]?.trim();
+      if (term && term.length >= 3 && term.length <= 10) {
+        set.add(term);
+      }
+    }
+    for (const m of text.matchAll(DOMAIN_TERM_SHORT_REGEX)) {
+      const term = m[0]?.trim();
+      if (term && term.length >= 4 && term.length <= 8) {
+        set.add(term);
+      }
+    }
+    for (const m of text.matchAll(QUOTED_TERM_REGEX)) {
+      const inner = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+      // Only protect compact proper terms/phrases (no punctuation inside)
+      if (
+        inner.length >= 2 &&
+        inner.length <= 10 &&
+        !/[，。！？、；：,.!?;:\s]/.test(inner)
+      ) {
+        set.add(inner);
+      }
+    }
+  };
+
   for (const char of characters) {
     addWithShortBrand(char.name);
     for (const alias of char.aliases) {
@@ -112,13 +159,43 @@ export function extractEntityWhitelist(
     }
     addWithShortBrand(char.location);
     for (const item of char.inventory) {
-      if (item.trim().length >= 2 && item.trim().length <= 12) {
-        set.add(item.trim());
+      const trimmed = item.trim();
+      if (trimmed.length >= 2 && trimmed.length <= 12) {
+        set.add(trimmed);
       }
+      const norm = normalizeInventoryName(trimmed);
+      if (norm.length >= 2 && norm.length <= 12) {
+        set.add(norm);
+      }
+      extractDomainTermsFromText(trimmed);
     }
   }
   for (const term of extraWhitelist) {
     addWithShortBrand(term);
+  }
+  if (extraSources?.bookOutline) {
+    const bo = extraSources.bookOutline;
+    extractDomainTermsFromText(bo.premise);
+    extractDomainTermsFromText(bo.endingAnchor);
+    for (const vol of bo.volumes) {
+      extractDomainTermsFromText(vol.title);
+      extractDomainTermsFromText(vol.goal);
+      extractDomainTermsFromText(vol.climax);
+      extractDomainTermsFromText(vol.keyTurningPoint);
+    }
+  }
+  if (extraSources?.foreshadowing) {
+    for (const fs of extraSources.foreshadowing) {
+      extractDomainTermsFromText(fs.summary);
+      for (const clue of fs.clues.slice(0, 3)) {
+        extractDomainTermsFromText(clue);
+      }
+    }
+  }
+  if (extraSources?.canonicalFacts) {
+    for (const cf of extraSources.canonicalFacts) {
+      extractDomainTermsFromText(cf.fact);
+    }
   }
   return Array.from(set).sort((a, b) => b.length - a.length);
 }

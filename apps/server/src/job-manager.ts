@@ -1,6 +1,6 @@
 import type { EngineEvent } from "@story-forge/core";
 
-export type JobKind = "init" | "run";
+export type JobKind = "init" | "run" | "plan" | "revise" | "resync";
 export type JobStatus = "running" | "completed" | "failed" | "stopped";
 
 export type ServerStreamEvent =

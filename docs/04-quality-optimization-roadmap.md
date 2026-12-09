@@ -1,0 +1,98 @@
+# Story Forge 墨工坊 — 小说生成质量与写作引擎分期优化方案（v0.4）
+
+基于对 `packages/core/src/` 全流水线与 `novels/fog-harbor/`（30 章《雾港暗账》，76,204 字）全部审校日志、周期复盘与状态账本的诊断，本轮优化按以下五期逐步推进，并全链路打通 Core → CLI → Server API → Web Studio，最终在《雾港暗账》痛点章上做实测对比验证。
+
+---
+
+## 第一期（P0 + 模块 A）：流水线硬伤修复 & 文风自然度与反套路升级
+
+### P0 底座修复
+1. **打通 Critic → LineEditor 闭环**
+   - `line-editor.ts` 手术清单完整纳入 `criticReview.oocIssues` 与兜底放行时残留的 `critical` 连续性错误（含 `revisionInstructions` 中的关键修复点）。
+   - `orchestrator.ts` 的 `hasPolishTargets` 纳入 `oocIssues` 与 `critical` 连续性错误。
+   - **安全守门升级**：当 `LineEditor` 正在修复 Critic 的高优先级问题（`oocIssues` / `continuityErrors` / `naturalnessIssues`）时，允许一次快速的 Linter 清理并避免因轻微误报 `rolling_ban_hit` 丢弃全部剧情/人味修复；守门阈值更关注真实截断、过度删改和严重风格退化。
+2. **修复 3 个确定性状态 Bug**
+   - `archivist.ts` 动态传入当前 `volumeNumber`，修复第 2 卷及以后新建伏笔全部被示例误标为 `targetResolveVolume: 1` 的 Bug。
+   - `state-merger.ts` 修复 `classifyTimeSlot` 对复合时段（如“上午至傍晚”）取起点而非终点的 Bug，避免误翻天；`inventoryRemove` 增加归一化/模糊子串匹配，防止旧道具删不掉。
+   - `auditor.ts` 注入精简角色性别与身份名录，消除复盘时错用“他/她”的问题。
+
+### 模块 A：文风自然度与反套路
+1. **核心道具与剧情专词自动白名单**
+   - `extractEntityWhitelist` 扩展为同时提取 `BookOutline` / `Foreshadowing` / `CanonicalFacts` / `inventory` 中的核心短专词（自动剔除括号注释并抽取短实体名），彻底消除对「红章放行单」「赔付结论」「调取证据通知书」等核心剧情词的误杀。
+2. **新增「高频动作癖预算（`micro_tic_over_budget`）」与「跨全书收尾意象查重（`ending_motif_repeat`）」**
+   - 在 `default-cliches.ts` 与 `style-linter.ts` 中新增中文冷面 AI 高频微动作词表（如「停了一下」「顿了一下」「看了一眼」「停了两秒」「扫了一眼」「没接话」「把手机」「折好」「塞进」等），按单章预算 + 跨章频率检测，精准打击模板化微动作。
+   - 跨章检测除近 5 章外，额外维护最近 10 章的章末最后 180 字指纹查重，拦截类似 ch.16 与 ch.18 的“标签角翘起按平又弹回”微动作复刻。
+3. **Writer / Critic / LineEditor 声线分化与去汇报体强化**
+   - 在 `role-prompts.ts` 与 `writer.ts` 中明确强化：**潜台词/打断/生活毛边/情绪破绽**，禁止结案通稿式汇报对白；要求每章出场角色至少体现可辨识的声线颗粒差异。
+
+---
+
+## 第二期（模块 B）：节奏张力与情节反转引擎
+
+1. **升级 L3 细纲模型（向后兼容旧数据）**
+   - `ChapterBeatSchema` 新增可选字段：`obstacle`（阻力/反制）、`turn`（本拍意外转折/信息差揭露）、`subtext`（潜台词/人物隐含算计）。
+   - `ChapterBeatsSchema` 新增可选字段：`chapterHook`（本章悬念或反转支点）、`forbiddenClosingMotifs`（避开的近期收尾空间与道具）。
+2. **卷级情绪张弛波浪与桥段硬去重**
+   - `outliner.ts` 显式分析近 5 章 `emotionalBeat` 序列，动态生成节奏配比指令（杜绝连续 3 章以上纯 `buildup` 闷压，强制穿插 `payoff` 反杀或 `breather` 人物温度戏）。
+   - `ArcAuditReportSchema` 新增 `bannedConflictPatterns`（可选，向后兼容），审计发现同质桥段后持久化并自动硬注入后续 3–5 章 Outliner，打破“设门槛→被拒→找内线”死循环。
+   - `closingScenePattern` 禁复读窗口从 3 章扩大到 6 章，结合章末意象关键词避免“折纸+看手机+塔吊红灯”反复出现。
+3. **Outliner 强策划自检与局部 Critical 智能路由**
+   - `Outliner` Prompt 强制核对时间线算术、道具当前归属与认知边界；`orchestrator.ts` 对 Critic 标出 `pass=false` 但结构完整、仅局部硬伤（`missingBeats` 为空且 `overallScore >= 82`）的草稿，允许走定向精修/快速局部修订策略，减少无谓的整章推倒重来。
+
+---
+
+## 第三期（模块 C）：长程记忆分层与硬事实一致性架构
+
+1. **层级化角色记忆（向后兼容旧 `characters.json`）**
+   - `CharacterStateSchema` 新增可选字段：`coreFacts`（永久锁定的硬背景/软肋/关系锚点，永不被 FIFO 挤出）、`archivedItems`（已移交/销毁/归档道具，不再污染活跃 Prompt）。
+   - `state-merger.ts` 限制活跃 `inventory` 精炼化（规范去冗、超上限自动将“已交出/已丢弃/笔记类”归档或沉淀为线索，活跃随身物控制在精干规模）；`context-assembler.ts` 注入 `coreFacts`（全量）+ `knownFacts`（最近 12 条）。
+   - 角色并档防重：在 `state-merger.ts` 中基于规范化姓名/别名/身份匹配防止同角色拆档，并支持 `Archivist` 补充修正 `gender` 与 `coreFactsAdd`。
+2. **新增全书不可变硬事实账本（`state/canonical-facts.json`）**
+   - 新增 `CanonicalFactSchema`（`id`, `category`: `timeline | number | rule | identity | item_custody | location`, `fact`, `sourceChapter`, `status`: `active | superseded`）。
+   - `Archivist` 每章自动抽取/修订关键数字、日期时间戳、年龄学段、重要物证当前持有者写入账本；全量精炼注入 `Outliner`、`Writer`、`Critic`，从源头根治“时间算术矛盾、学段跳变、道具瞬移”。
+3. **扩展 FTS5 历史检索到 Outliner & Critic**
+   - `orchestrator.ts` 将历史检索结果同步注入 `Outliner`（基于卷纲简纲+相关伏笔关键词）与 `Critic`（基于细纲+出场角色），让策划和审校同样看得见 6 章前的原文细节。
+
+---
+
+## 第四期（模块 D-Core）：导演指令与人机共创核心能力
+
+1. **分层导演指令账本（`state/director-notes.json`）**
+   - 新增 `DirectorNoteSchema`：`id`, `scope`（`global | volume | chapter`）, `targetVolume?`, `targetChapter?`, `content`, `status`（`active | consumed | archived`）, `createdAt`。
+   - 全链路注入 `Outliner → Writer → Critic → LineEditor`，并在章节提交后自动将对应的 `chapter` 级指令标记为 `consumed`。
+2. **二段式共创（Outline-Gate）**
+   - `StoryOrchestrator` 新增：
+     - `planNextChapter()`（或 `runChapters({ outlineOnly: true })`）：只跑到 `OUTLINE` 阶段，落盘细纲并停在 `DRAFT` 前等待人类导演审阅/编辑；
+     - 支持人类直接修改 `outlines/chapters/ch-XXX.json`（同时刷新 `.tmp` 缓存）后再继续 `DRAFT → CRITIC → POLISH → COMMIT`。
+3. **单章导演批注返工 & 手改正文状态重同步**
+   - `orchestrator.reviseCommittedChapter({ chapterNumber, instruction, mode: "polish" | "rewrite" })`：对已提交章节按导演意见做定点精修或局部重写，自动重跑 Linter/Critic、更新正文并重抽状态账本（若为最新章直接更新状态与快照；历史章更新正文、摘要与 FTS 索引）。
+   - `orchestrator.resyncChapterState(chapterNumber)`：人工在编辑器修改完最新章正文后，可一键重跑 `Archivist` 同步角色/伏笔/硬事实/时间线/摘要，避免手改剧情导致账本漂移。
+
+---
+
+## 第五期（模块 D-Apps）：端到端打通 CLI + Server API + Web Studio
+
+1. **CLI（`packages/cli`）**
+   - 新增 `director` 子命令（`add` / `list` / `remove` 管理全局/分卷/单章导演指令）；
+   - `run` 支持 `--outline-only`（先审细纲再写正文）与 `--note <text>`（临场注入单章导演指令）；
+   - 新增 `revise <projectDir> --chapter <n> --note <text> [--mode polish|rewrite]` 与 `resync <projectDir> [--chapter <n>]`；
+   - 新增 `facts <projectDir>` 查看全书硬事实账本。
+2. **Server API（`apps/server`）**
+   - `GET/POST/DELETE /api/novels/:slug/director-notes`（管理分层导演指令）；
+   - `GET/PUT /api/novels/:slug/chapters/:num/beats`（查看/编辑待写或已写章节细纲）；
+   - `POST /api/novels/:slug/plan`（二段式：仅生成下一章细纲）；
+   - `POST /api/novels/:slug/chapters/:num/revise`（按导演批注定点精修/重写单章，走 SSE 任务流）；
+   - `POST /api/novels/:slug/chapters/:num/resync`（手改正文后重同步状态账本）；
+   - `GET/PUT /api/novels/:slug/facts`（查看/维护全书硬事实账本）；
+   - `POST /api/novels/:slug/run` 支持 `outlineOnly` 与一次性 `directorNote`。
+3. **Web Studio（`apps/web`）**
+   - **创作台（Run Tab）**：集成「导演指令面板（全局/分卷/单章）」与「二段式共创（先生成细纲 → 可视化微调细纲/节拍/反转 → 确认起草正文）」；
+   - **阅读器（Reader Tab）**：增加「导演批注返工（输入一句话意见，定点精修或重写本章）」与手动保存后的「同步记忆账本」按钮；
+   - **记忆台（Memory Tab）**：新增「全书硬事实账本」视图，支持展示与管理 `coreFacts`、精简 `inventory` 与 `canonicalFacts`。
+
+---
+
+## 验证计划
+
+1. **自动化回归**：为全部新增模块编写单元测试与集成测试（`style-linter.test.ts`、`structured-and-state.test.ts`、`orchestrator.test.ts`、`server.test.ts`），确保全部测试与全 workspace TypeScript/Vite 构建通过。
+2. **《雾港暗账》实测 A/B 对比**：在不改动原始 `novels/fog-harbor/` 的前提下，复制沙盒副本针对典型痛点章（如第 9 章、第 25 章、第 30 章）运行升级后流水线，对比 Linter 误报率、OOC/Critical 修复率、微动作复读率、自然度得分与成本变化。

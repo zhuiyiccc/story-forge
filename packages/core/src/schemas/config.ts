@@ -32,6 +32,8 @@ export const AntiRepetitionConfigSchema = z.object({
   maxExpositionWallChars: z.number().int().min(120).default(260),
   tier1HardBanLimit: z.number().int().min(0).default(0),
   tier2BudgetPerChapter: z.number().int().min(0).default(3),
+  microTicBudgetPerChapter: z.number().int().min(1).default(6),
+  endingEchoWindowChapters: z.number().int().min(1).max(20).default(10),
   extraBannedPhrases: z.array(z.string()).default([]),
   customWhitelistEntities: z.array(z.string()).default([]),
 });
@@ -142,7 +144,7 @@ export function createDefaultNovelConfig(
         model: proModel,
         thinking: isProThinking,
         temperature: isProThinking ? undefined : 0.7,
-        maxTokens: isProThinking ? 16384 : 8192,
+        maxTokens: isProThinking ? 24576 : 8192,
       },
       outliner: {
         provider: "deepseek",
@@ -163,7 +165,7 @@ export function createDefaultNovelConfig(
         model: proModel,
         thinking: isProThinking,
         temperature: isProThinking ? undefined : 0.3,
-        maxTokens: isProThinking ? 16384 : 4096,
+        maxTokens: isProThinking ? 24576 : 4096,
       },
       lineEditor: {
         provider: "deepseek",

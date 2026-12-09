@@ -39,7 +39,7 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
               : pc.red(r.verdict);
         const phaseLabel = event.phase === "draft" ? "初稿质检" : "精修复检";
         console.log(
-          `  • [LINT/${phaseLabel}] ${badge} 得分 ${pc.bold(String(r.score))}/100 | ${r.wordCount} 字 | 套话T1=${r.metrics.tier1Count} T2=${r.metrics.tier2Count} 复读=${r.metrics.intraRepeatPhrases} 回声=${r.metrics.crossChapterEchoCount} 电报体=${r.metrics.telegraphicRuns}`,
+          `  • [LINT/${phaseLabel}] ${badge} 得分 ${pc.bold(String(r.score))}/100 | ${r.wordCount} 字 | 套话T1=${r.metrics.tier1Count} T2=${r.metrics.tier2Count} 复读=${r.metrics.intraRepeatPhrases} 回声=${r.metrics.crossChapterEchoCount} 微癖=${r.metrics.microTicCount ?? 0} 尾重=${r.metrics.endingMotifEchoCount ?? 0} 电报体=${r.metrics.telegraphicRuns}`,
         );
         if (r.issues.length > 0) {
           for (const iss of r.issues.slice(0, 5)) {
@@ -96,6 +96,27 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
             ),
           ),
         );
+        break;
+      case "outline_awaiting_approval":
+        console.log(
+          pc.bold(
+            pc.yellow(
+              `⏸ 第 ${event.chapterNumber} 章《${event.title}》细纲已生成并暂停，审阅/修改后请加 --resume 继续起草正文。`,
+            ),
+          ),
+        );
+        break;
+      case "chapter_revised":
+        console.log(
+          pc.bold(
+            pc.green(
+              `✔ 第 ${event.chapterNumber} 章《${event.title}》已按导演意见完成${event.mode === "polish" ? "定点精修" : "重写"}（${event.wordCount} 字，综合分 ${event.finalScore}/100）`,
+            ),
+          ),
+        );
+        break;
+      case "chapter_resynced":
+        console.log(pc.cyan(`↻ 第 ${event.chapterNumber} 章记忆账本重同步：${event.detail}`));
         break;
       case "warning":
         console.log(pc.yellow(`  ⚠ ${event.message}`));

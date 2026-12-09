@@ -37,10 +37,15 @@ import { lintChapter } from "../quality/style-linter.js";
 import { countChineseWords, extractEntityWhitelist } from "../quality/text-utils.js";
 import { mergeChapterStateDiff } from "./state-merger.js";
 import { resolveVolumeClosingContext } from "./closing-mode.js";
+import { resolveActiveDirectorNotes } from "./director-notes.js";
 
 export interface RunOptions {
   chapters?: number;
   resume?: boolean;
+  /** Two-stage co-creation: pause after generating L3 beats so human director can review/edit before drafting */
+  outlineOnly?: boolean;
+  /** Optional one-shot director instruction applied to the next chapter in this run */
+  directorNote?: string;
   onEvent?: EngineEventListener;
   signal?: AbortSignal;
 }
@@ -50,6 +55,33 @@ export interface RunSummary {
   lastCompletedChapter: number;
   totalCompletedChapters: number;
   stoppedEarly?: boolean;
+  pausedAfterOutline?: boolean;
+  plannedChapter?: number;
+}
+
+export interface ReviseCommittedChapterOptions {
+  chapterNumber: number;
+  instruction: string;
+  mode?: "polish" | "rewrite";
+  resyncState?: boolean;
+  onEvent?: EngineEventListener;
+}
+
+export interface ReviseCommittedChapterResult {
+  chapterNumber: number;
+  title: string;
+  mode: "polish" | "rewrite";
+  wordCount: number;
+  finalScore: number;
+  lintReport: StyleLintReport;
+  criticReview?: CriticReview;
+  resynced: boolean;
+}
+
+export interface ResyncChapterStateResult {
+  chapterNumber: number;
+  mode: "full_state" | "summary_only";
+  warnings: string[];
 }
 
 const STAGE_ORDER: Record<RunStage, number> = {
@@ -66,6 +98,73 @@ const STAGE_ORDER: Record<RunStage, number> = {
 function computeCompositeScore(lint: StyleLintReport, critic?: CriticReview): number {
   if (!critic) return lint.score;
   return Math.round(lint.score * 0.35 + critic.overallScore * 0.4 + critic.naturalnessScore * 0.25);
+}
+
+export interface LineEditorGuardInput {
+  beforeLint: StyleLintReport;
+  candidateLint: StyleLintReport;
+  wordCountBefore: number;
+  wordCountAfter: number;
+  maxSafeTrimRatio: number;
+  maxSafeExpandRatio: number;
+  maxScoreDrop: number;
+}
+
+export interface LineEditorGuardResult {
+  allow: boolean;
+  reason?: string;
+}
+
+export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditorGuardResult {
+  const {
+    beforeLint,
+    candidateLint,
+    wordCountBefore,
+    wordCountAfter,
+    maxSafeTrimRatio,
+    maxSafeExpandRatio,
+    maxScoreDrop,
+  } = input;
+
+  const trimRatio =
+    wordCountBefore > 0 ? (wordCountBefore - wordCountAfter) / wordCountBefore : 0;
+  const expandRatio =
+    wordCountBefore > 0 ? (wordCountAfter - wordCountBefore) / wordCountBefore : 0;
+
+  if (candidateLint.issues.some((i) => i.code === "truncated_ending")) {
+    return { allow: false, reason: "精修稿疑似截断" };
+  }
+  if (trimRatio > maxSafeTrimRatio) {
+    return {
+      allow: false,
+      reason: `精修过度缩水 ${(trimRatio * 100).toFixed(1)}% > 上限 ${(maxSafeTrimRatio * 100).toFixed(0)}%（防削成干瘪提纲）`,
+    };
+  }
+  if (expandRatio > maxSafeExpandRatio) {
+    return {
+      allow: false,
+      reason: `精修违规扩写 +${(expandRatio * 100).toFixed(1)}%`,
+    };
+  }
+  if (candidateLint.metrics.tier1Count > beforeLint.metrics.tier1Count) {
+    return {
+      allow: false,
+      reason: `精修引入禁用 Tier-1 AI 套话 (${beforeLint.metrics.tier1Count} → ${candidateLint.metrics.tier1Count})`,
+    };
+  }
+  if (candidateLint.verdict === "HARD_FAIL" && beforeLint.verdict !== "HARD_FAIL") {
+    return {
+      allow: false,
+      reason: `精修后降级为 HARD_FAIL (${beforeLint.score} → ${candidateLint.score})`,
+    };
+  }
+  if (candidateLint.score < beforeLint.score - maxScoreDrop) {
+    return {
+      allow: false,
+      reason: `精修后 Linter 得分下降 (${beforeLint.score} → ${candidateLint.score})`,
+    };
+  }
+  return { allow: true };
 }
 
 export class StoryOrchestrator {
@@ -122,6 +221,8 @@ export class StoryOrchestrator {
     await this.repo.writeVolumeOutline(bundle.firstVolumeOutline);
     await this.repo.writeCharacters(bundle.initialCharacters);
     await this.repo.writeForeshadowing([]);
+    await this.repo.writeCanonicalFacts([]);
+    await this.repo.writeDirectorNotes([]);
     await this.repo.writeTimeline({
       ...bundle.initialTimeline,
       recentEvents: [],
@@ -231,11 +332,13 @@ export class StoryOrchestrator {
     this.gateway.loadUsage(runState.usage);
 
     const remainingTotal = Math.max(0, config.targetTotalChapters - runState.completedChapters);
-    const toRun =
-      options.chapters !== undefined ? Math.min(options.chapters, remainingTotal) : remainingTotal;
+    const requested = options.outlineOnly ? 1 : (options.chapters ?? remainingTotal);
+    const toRun = Math.min(requested, remainingTotal);
 
     let completedThisRun = 0;
     let stoppedEarly = false;
+    let pausedAfterOutline = false;
+    let plannedChapter: number | undefined;
 
     for (let i = 0; i < toRun; i++) {
       if (options.signal?.aborted) {
@@ -254,7 +357,21 @@ export class StoryOrchestrator {
         ? runState.currentStage
         : undefined;
 
-      await this.runSingleChapter(config, chapterNumber, runState.completedChapters, resumeStage);
+      const outcome = await this.runSingleChapter(
+        config,
+        chapterNumber,
+        runState.completedChapters,
+        resumeStage,
+        {
+          outlineOnly: Boolean(options.outlineOnly),
+          adHocDirectorNote: i === 0 ? options.directorNote : undefined,
+        },
+      );
+      if (outcome.pausedAfterOutline) {
+        pausedAfterOutline = true;
+        plannedChapter = chapterNumber;
+        break;
+      }
       completedThisRun += 1;
     }
 
@@ -264,7 +381,28 @@ export class StoryOrchestrator {
       lastCompletedChapter: finalState.completedChapters,
       totalCompletedChapters: finalState.completedChapters,
       stoppedEarly,
+      pausedAfterOutline: pausedAfterOutline || undefined,
+      plannedChapter,
     };
+  }
+
+  async planNextChapter(options?: {
+    directorNote?: string;
+    onEvent?: EngineEventListener;
+  }): Promise<ChapterBeats> {
+    const summary = await this.runChapters({
+      chapters: 1,
+      resume: false,
+      outlineOnly: true,
+      directorNote: options?.directorNote,
+      onEvent: options?.onEvent,
+    });
+    const targetChapter = summary.plannedChapter ?? summary.lastCompletedChapter + 1;
+    const beats = await this.repo.readChapterBeats(targetChapter);
+    if (!beats) {
+      throw new Error(`Failed to load planned beats for chapter ${targetChapter}`);
+    }
+    return beats;
   }
 
   private async runSingleChapter(
@@ -272,7 +410,8 @@ export class StoryOrchestrator {
     chapterNumber: number,
     completedChapters: number,
     resumeStage?: RunStage,
-  ): Promise<void> {
+    execOpts?: { outlineOnly?: boolean; adHocDirectorNote?: string },
+  ): Promise<{ pausedAfterOutline?: boolean }> {
     this.emit({
       type: "chapter_started",
       chapterNumber,
@@ -287,6 +426,14 @@ export class StoryOrchestrator {
     const volumeSummaries = await this.repo.readVolumeSummaries();
     const characters = await this.repo.readCharacters();
     const foreshadowing = await this.repo.readForeshadowing();
+    const canonicalFacts = await this.repo.readCanonicalFacts();
+    const directorNotes = await this.repo.readDirectorNotes();
+    const { text: directorDirectivesText, appliedChapterNoteIds } = resolveActiveDirectorNotes(
+      directorNotes,
+      chapterNumber,
+      volumeNumber,
+      execOpts?.adHocDirectorNote,
+    );
     const timeline = await this.repo.readTimeline();
     const allSummaries = await this.repo.readChapterSummaries();
     const closingContext = resolveVolumeClosingContext({
@@ -300,7 +447,7 @@ export class StoryOrchestrator {
       chapterNumber > 1 && (chapterNumber - 1) % config.auditIntervalChapters === 0;
     const minStageOrder = resumeStage ? STAGE_ORDER[resumeStage] : 0;
 
-    // 1. Periodic Arc Audit
+    // 1. Periodic Arc Audit (and carry forward latest active audit across the audit interval)
     let latestAudit: ArcAuditReport | undefined;
     if (shouldAudit) {
       const cachedAudit = await this.repo.readTempFile(chapterNumber, "audit.json");
@@ -316,6 +463,7 @@ export class StoryOrchestrator {
           volumeOutline,
           recentSummaries: allSummaries,
           foreshadowing,
+          characters,
         });
         if (reasoning) {
           await this.repo.writeReasoningLog(`audit-ch-${chapterNumber}`, reasoning);
@@ -369,19 +517,38 @@ export class StoryOrchestrator {
           detail: `${report.driftAssessment} (overdue fs: ${report.overdueForeshadowingIds.length})`,
         });
       }
+    } else {
+      const priorAudits = await this.repo.listAuditReports();
+      const recentAudit = priorAudits
+        .filter(
+          (a) =>
+            a.auditedAtChapter <= chapterNumber &&
+            chapterNumber - a.auditedAtChapter < config.auditIntervalChapters,
+        )
+        .sort((a, b) => b.auditedAtChapter - a.auditedAtChapter)[0];
+      if (recentAudit) {
+        latestAudit = recentAudit;
+      }
     }
 
-    // Collect recent chapters for tail continuity, rolling banlist & cross-chapter echo check
+    // Collect recent chapters for tail continuity, rolling banlist, cross-chapter echo & ending motif check
     const banWindow = config.style.antiRepetition.rollingBanWindowChapters;
+    const endingWindow = Math.max(banWindow, config.style.antiRepetition.endingEchoWindowChapters);
     const recentChapterObjs: Array<{ chapterNumber: number; body: string }> = [];
-    for (let ch = Math.max(1, chapterNumber - banWindow); ch < chapterNumber; ch++) {
+    const recentChapterEndings: Array<{ chapterNumber: number; tail: string }> = [];
+    for (let ch = Math.max(1, chapterNumber - endingWindow); ch < chapterNumber; ch++) {
       const body = await this.repo.readChapterText(ch);
-      if (body) recentChapterObjs.push({ chapterNumber: ch, body });
+      if (body) {
+        recentChapterEndings.push({ chapterNumber: ch, tail: body.trim().slice(-200) });
+        if (ch >= chapterNumber - banWindow) {
+          recentChapterObjs.push({ chapterNumber: ch, body });
+        }
+      }
     }
     const prevChapterBody = recentChapterObjs.find((c) => c.chapterNumber === chapterNumber - 1)?.body;
     const previousChapterTail = prevChapterBody ? prevChapterBody.slice(-850) : undefined;
 
-    // 2. OUTLINE stage
+    // 2. OUTLINE stage (with pre-outline FTS5 history recall for long-range continuity)
     let beats: ChapterBeats;
     const existingBeats = await this.repo.readChapterBeats(chapterNumber);
     if (existingBeats && minStageOrder > STAGE_ORDER.OUTLINE) {
@@ -389,6 +556,20 @@ export class StoryOrchestrator {
     } else {
       await this.persistStage(chapterNumber, "OUTLINE", completedChapters);
       this.emit({ type: "stage_started", chapterNumber, stage: "OUTLINE" });
+      const sketchForSearch = volumeOutline.chapterSketches.find(
+        (sk) => sk.chapterNumber === chapterNumber,
+      );
+      const outlineKeywords = [
+        ...(sketchForSearch ? [sketchForSearch.workingTitle, sketchForSearch.conflictPattern] : []),
+        ...characters
+          .filter((c) => c.status !== "dead")
+          .slice(0, 6)
+          .map((c) => c.name),
+      ];
+      const outlineHistoryHits =
+        chapterNumber > 6
+          ? await this.repo.searchHistory(outlineKeywords, chapterNumber - 6, 3)
+          : [];
       const { beats: generatedBeats, reasoning } = await generateChapterBeats({
         gateway: this.gateway,
         config,
@@ -401,10 +582,13 @@ export class StoryOrchestrator {
         timeline,
         characters,
         foreshadowing,
+        canonicalFacts,
         recentSummaries: allSummaries,
         previousChapterTail,
+        historyHits: outlineHistoryHits,
         latestAudit,
         closingContext,
+        directorDirectivesText,
       });
       if (reasoning) {
         await this.repo.writeReasoningLog(`outliner-ch-${chapterNumber}`, reasoning);
@@ -420,10 +604,21 @@ export class StoryOrchestrator {
       });
     }
 
+    if (execOpts?.outlineOnly) {
+      await this.persistStage(chapterNumber, "DRAFT", completedChapters);
+      this.emit({
+        type: "outline_awaiting_approval",
+        chapterNumber,
+        title: beats.title,
+      });
+      return { pausedAfterOutline: true };
+    }
+
     // Build dynamic rolling banlist & FTS5 history retrieval
     const whitelist = extractEntityWhitelist(
       characters,
       config.style.antiRepetition.customWhitelistEntities,
+      { bookOutline, foreshadowing, canonicalFacts },
     );
     const rollingBanlist = buildDynamicRollingBanlist(
       recentChapterObjs.map((c) => c.body),
@@ -471,6 +666,7 @@ export class StoryOrchestrator {
         whitelistEntities: whitelist,
         rollingBanlist,
         recentChapters: recentChapterObjs,
+        recentChapterEndings,
       });
       attemptsUsed = 1;
     } else {
@@ -497,11 +693,13 @@ export class StoryOrchestrator {
             timeline,
             characters,
             relevantForeshadowing: relevantFs,
-            recentSummaries: allSummaries.slice(-5),
+            canonicalFacts,
+            recentSummaries: allSummaries.slice(-6),
             previousChapterTail,
             historyHits,
             rollingBanlist,
             closingContext,
+            directorDirectivesText,
           });
           if (drafted.reasoning) {
             await this.repo.writeReasoningLog(`writer-ch-${chapterNumber}-a1`, drafted.reasoning);
@@ -519,7 +717,8 @@ export class StoryOrchestrator {
             timeline,
             characters,
             relevantForeshadowing: relevantFs,
-            recentSummaries: allSummaries.slice(-5),
+            canonicalFacts,
+            recentSummaries: allSummaries.slice(-6),
             previousChapterTail,
             historyHits,
             rollingBanlist,
@@ -527,6 +726,7 @@ export class StoryOrchestrator {
             lintReport,
             criticReview,
             closingContext,
+            directorDirectivesText,
           });
           if (revised.reasoning) {
             await this.repo.writeReasoningLog(
@@ -555,6 +755,7 @@ export class StoryOrchestrator {
           whitelistEntities: whitelist,
           rollingBanlist,
           recentChapters: recentChapterObjs,
+          recentChapterEndings,
         });
         this.emit({
           type: "lint_completed",
@@ -585,10 +786,13 @@ export class StoryOrchestrator {
           timeline,
           characters,
           relevantForeshadowing: relevantFs,
-          recentSummaries: allSummaries.slice(-5),
+          canonicalFacts,
+          recentSummaries: allSummaries.slice(-6),
+          historyHits,
           draftBody,
           lintReport,
           closingContext,
+          directorDirectivesText,
         });
         if (reviewed.reasoning) {
           await this.repo.writeReasoningLog(
@@ -614,12 +818,29 @@ export class StoryOrchestrator {
           };
         }
 
+        const criticalErrors = criticReview.continuityErrors.filter(
+          (e) => e.severity === "critical",
+        );
+        const canRouteLocalCriticalToLineEditor =
+          !criticReview.pass &&
+          lintReport.verdict !== "HARD_FAIL" &&
+          criticReview.beatCoverage.missingBeats.length === 0 &&
+          criticReview.overallScore >= 82 &&
+          criticalErrors.length <= 1 &&
+          criticReview.oocIssues.length <= 2 &&
+          /不必整章重写|不做整章重写|不必回炉重写|留给\s*LineEditor|定点(?:手术|返工)/.test(
+            criticReview.revisionInstructions,
+          );
+
         const hasCriticalLogicError =
           !criticReview.pass ||
-          criticReview.continuityErrors.some((e) => e.severity === "critical") ||
+          criticalErrors.length > 0 ||
           criticReview.beatCoverage.missingBeats.length > 0;
 
-        if (!hasCriticalLogicError && lintReport.verdict !== "HARD_FAIL") {
+        if (
+          (!hasCriticalLogicError && lintReport.verdict !== "HARD_FAIL") ||
+          canRouteLocalCriticalToLineEditor
+        ) {
           break;
         }
 
@@ -653,17 +874,21 @@ export class StoryOrchestrator {
         whitelistEntities: whitelist,
         rollingBanlist,
         recentChapters: recentChapterObjs,
+        recentChapterEndings,
       });
     } else {
       await this.persistStage(chapterNumber, "POLISH", completedChapters);
       const mode = config.style.antiRepetition.lineEditorMode;
-      const hasMinorContinuity = criticReview.continuityErrors.some((e) => e.severity === "minor");
+      const hasAnyContinuity = criticReview.continuityErrors.length > 0;
+      const hasOoc = criticReview.oocIssues.length > 0;
       const hasActionableLintIssue = lintReport.issues.some((i) => i.code !== "word_count_low");
       const hasPolishTargets =
         hasActionableLintIssue ||
         criticReview.bloatIssues.length > 0 ||
         criticReview.naturalnessIssues.length > 0 ||
-        hasMinorContinuity;
+        hasAnyContinuity ||
+        hasOoc ||
+        (!criticReview.pass && criticReview.revisionInstructions.trim().length > 0);
 
       if (mode === "off") {
         lineEditorDecision = "skipped_off";
@@ -695,6 +920,7 @@ export class StoryOrchestrator {
           lintReport,
           criticReview,
           rollingBanlist,
+          directorInstruction: directorDirectivesText,
         });
         if (polished.reasoning) {
           await this.repo.writeReasoningLog(`line-editor-ch-${chapterNumber}`, polished.reasoning);
@@ -718,17 +944,25 @@ export class StoryOrchestrator {
           whitelistEntities: whitelist,
           rollingBanlist,
           recentChapters: recentChapterObjs,
+          recentChapterEndings,
         });
 
         // If LineEditor kept safe length & fixed Critic's issues, but accidentally introduced a
         // minor Linter dip (e.g., 1 rolling-ban phrase), give it 1 fast Linter-only cleanup pass
-        // instead of discarding all Critic continuity/naturalness improvements.
+        // instead of discarding all Critic continuity/naturalness/OOC improvements.
+        const hasHighValueCriticFixes =
+          criticReview.continuityErrors.length > 0 ||
+          criticReview.oocIssues.length > 0 ||
+          criticReview.naturalnessIssues.length >= 2;
+        const maxScoreDrop = hasHighValueCriticFixes ? 12 : 8;
         const initialTruncated = candidateLint.issues.some((i) => i.code === "truncated_ending");
         const initialOverTrimmed = trimRatio > config.style.antiRepetition.maxSafeTrimRatio;
         const initialOverExpanded = expandRatio > config.style.antiRepetition.maxSafeExpandRatio;
-        const initialRegressed = candidateLint.score < lintReport.score - 8;
+        const initialNeedsCleanup =
+          candidateLint.score < lintReport.score - 8 ||
+          candidateLint.verdict === "HARD_FAIL";
 
-        if (!initialTruncated && !initialOverTrimmed && !initialOverExpanded && initialRegressed) {
+        if (!initialTruncated && !initialOverTrimmed && !initialOverExpanded && initialNeedsCleanup) {
           const cleanupCritic: CriticReview = {
             pass: true,
             overallScore: criticReview.overallScore,
@@ -757,19 +991,12 @@ export class StoryOrchestrator {
             whitelistEntities: whitelist,
             rollingBanlist,
             recentChapters: recentChapterObjs,
+            recentChapterEndings,
           });
           if (cleanedLint.score > candidateLint.score) {
             candidateBody = cleaned.body;
             candidateWords = cleanedWords;
             candidateLint = cleanedLint;
-            trimRatio =
-              wordCountBeforePolish > 0
-                ? (wordCountBeforePolish - candidateWords) / wordCountBeforePolish
-                : 0;
-            expandRatio =
-              wordCountBeforePolish > 0
-                ? (candidateWords - wordCountBeforePolish) / wordCountBeforePolish
-                : 0;
           }
         }
 
@@ -780,20 +1007,19 @@ export class StoryOrchestrator {
           report: candidateLint,
         });
 
-        const isTruncated = candidateLint.issues.some((i) => i.code === "truncated_ending");
-        const overTrimmed = trimRatio > config.style.antiRepetition.maxSafeTrimRatio;
-        const overExpanded = expandRatio > config.style.antiRepetition.maxSafeExpandRatio;
-        const scoreRegressed = candidateLint.score < lintReport.score - 8;
+        const guard = evaluateLineEditorGuard({
+          beforeLint: lintReport,
+          candidateLint,
+          wordCountBefore: wordCountBeforePolish,
+          wordCountAfter: candidateWords,
+          maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
+          maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
+          maxScoreDrop,
+        });
 
-        if (isTruncated || overTrimmed || overExpanded || scoreRegressed) {
+        if (!guard.allow) {
           lineEditorDecision = "reverted_guard";
-          const reason = isTruncated
-            ? "精修稿疑似截断"
-            : overTrimmed
-              ? `精修过度缩水 ${(trimRatio * 100).toFixed(1)}% > 上限 ${(config.style.antiRepetition.maxSafeTrimRatio * 100).toFixed(0)}%（防削成干瘪提纲）`
-              : overExpanded
-                ? `精修违规扩写 +${(expandRatio * 100).toFixed(1)}%`
-                : `精修后 Linter 得分下降 (${lintReport.score} → ${candidateLint.score})`;
+          const reason = guard.reason ?? "精修未通过安全守门";
           const warnMsg = `第 ${chapterNumber} 章 LineEditor 触发安全守门并自动回退原稿：${reason}`;
           chapterWarnings.push(warnMsg);
           this.emit({
@@ -840,6 +1066,7 @@ export class StoryOrchestrator {
         finalBody,
         characters,
         foreshadowing,
+        canonicalFacts,
         timeline,
         closingContext,
       });
@@ -852,7 +1079,7 @@ export class StoryOrchestrator {
         type: "stage_completed",
         chapterNumber,
         stage: "EXTRACT",
-        detail: `${stateDiff.characterUpdates.length} 角色更新, +${stateDiff.newForeshadowing.length} 伏笔`,
+        detail: `${stateDiff.characterUpdates.length} 角色更新, +${stateDiff.newForeshadowing.length} 伏笔, +${stateDiff.canonicalFactsAdd?.length ?? 0} 硬事实`,
       });
     }
 
@@ -869,6 +1096,7 @@ export class StoryOrchestrator {
       diff: stateDiff,
       characters,
       foreshadowing,
+      canonicalFacts,
       timeline,
       forbidNewForeshadowing:
         closingContext.mode === "book_finale" && !closingContext.openEnding,
@@ -881,8 +1109,20 @@ export class StoryOrchestrator {
     await this.repo.writeChapterText(chapterNumber, beats.title, finalBody);
     await this.repo.writeCharacters(merged.characters);
     await this.repo.writeForeshadowing(merged.foreshadowing);
+    await this.repo.writeCanonicalFacts(merged.canonicalFacts);
     await this.repo.writeTimeline(merged.timeline);
     await this.repo.appendChapterSummary(merged.chapterSummary);
+
+    // Mark any chapter-scoped director notes as consumed once committed
+    if (appliedChapterNoteIds.length > 0) {
+      const consumedSet = new Set(appliedChapterNoteIds);
+      const updatedNotes = directorNotes.map((n) =>
+        consumedSet.has(n.id)
+          ? { ...n, status: "consumed" as const, consumedAtChapter: chapterNumber }
+          : n,
+      );
+      await this.repo.writeDirectorNotes(updatedNotes);
+    }
 
     const reviewLog: ChapterReviewLog = {
       chapterNumber,
@@ -924,5 +1164,436 @@ export class StoryOrchestrator {
       wordCount: finalWordCount,
       finalScore,
     });
+    return {};
+  }
+
+  /**
+   * Re-runs Archivist on an existing chapter after manual human edits or targeted revision.
+   * For the latest committed chapter (when snapshot N-1 exists), cleanly rebuilds state from snapshot N-1
+   * so there is zero double-counting of items, facts, or days. For older chapters, refreshes the summary & FTS index.
+   */
+  async resyncChapterState(
+    chapterNumber: number,
+    onEvent?: EngineEventListener,
+  ): Promise<ResyncChapterStateResult> {
+    if (onEvent) {
+      this.listener = onEvent;
+      this.gateway.setEventListener(onEvent);
+    }
+
+    const config = await this.repo.readConfig();
+    const runState = await this.repo.readRunState();
+    this.gateway.loadUsage(runState.usage);
+
+    const body = await this.repo.readChapterText(chapterNumber);
+    if (!body) {
+      throw new Error(`第 ${chapterNumber} 章不存在，无法重同步状态账本。`);
+    }
+
+    const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
+    const bookOutline = await this.repo.readBookOutline();
+    const closingContext = resolveVolumeClosingContext({
+      config,
+      bookOutline,
+      chapterNumber,
+      volumeNumber,
+    });
+
+    const summaries = await this.repo.readChapterSummaries();
+    const existingSummary = summaries.find((s) => s.chapterNumber === chapterNumber);
+    const existingBeats = await this.repo.readChapterBeats(chapterNumber);
+    const beats: ChapterBeats = existingBeats ?? {
+      chapterNumber,
+      volumeNumber,
+      title: existingSummary?.title ?? `第${chapterNumber}章`,
+      povCharacter: "主角",
+      openingType: existingSummary?.openingType ?? "detail",
+      endingType: existingSummary?.endingType ?? "reveal",
+      emotionalBeat: existingSummary?.emotionalBeat ?? "buildup",
+      conflictPattern: existingSummary?.conflictPattern ?? "推进",
+      forbiddenClosingMotifs: [],
+      featuredCharacters: (await this.repo.readCharacters()).slice(0, 4).map((c) => c.id),
+      beats: [
+        { order: 1, sceneLocation: "现场", characters: ["主角"], action: "推进主线", delta: "完成本章剧情推进" },
+        { order: 2, sceneLocation: "现场", characters: ["主角"], action: "冲突交锋", delta: "局势产生新变化" },
+        { order: 3, sceneLocation: "现场", characters: ["主角"], action: "章末落点", delta: "留下后续悬念或结果" },
+      ],
+      doNotRecap: ["无"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [config.style.targetWords.min, config.style.targetWords.max],
+    };
+
+    const isLatestChapter = chapterNumber === runState.completedChapters;
+    const prevSnapshot = isLatestChapter
+      ? await this.repo.readSnapshotState(chapterNumber - 1)
+      : null;
+
+    this.emit({ type: "stage_started", chapterNumber, stage: "EXTRACT" });
+
+    if (isLatestChapter && prevSnapshot) {
+      const extracted = await extractChapterStateDiff({
+        gateway: this.gateway,
+        beats,
+        finalBody: body,
+        characters: prevSnapshot.characters,
+        foreshadowing: prevSnapshot.foreshadowing,
+        canonicalFacts: prevSnapshot.canonicalFacts,
+        timeline: prevSnapshot.timeline,
+        closingContext,
+      });
+      const wordCount = countChineseWords(body);
+      const merged = mergeChapterStateDiff({
+        chapterNumber,
+        volumeNumber,
+        wordCount,
+        beats,
+        diff: extracted.diff,
+        characters: prevSnapshot.characters,
+        foreshadowing: prevSnapshot.foreshadowing,
+        canonicalFacts: prevSnapshot.canonicalFacts,
+        timeline: prevSnapshot.timeline,
+        forbidNewForeshadowing:
+          closingContext.mode === "book_finale" && !closingContext.openEnding,
+      });
+
+      await this.repo.writeCharacters(merged.characters);
+      await this.repo.writeForeshadowing(merged.foreshadowing);
+      await this.repo.writeCanonicalFacts(merged.canonicalFacts);
+      await this.repo.writeTimeline(merged.timeline);
+      await this.repo.appendChapterSummary(merged.chapterSummary);
+      await this.repo.saveSnapshot(chapterNumber);
+      await this.repo.writeRunState({
+        ...runState,
+        usage: this.gateway.getUsage(),
+        updatedAt: new Date().toISOString(),
+      });
+      await this.repo.rebuildSearchIndex();
+
+      const detail = `已基于第 ${chapterNumber - 1} 章快照完整重建状态账本（${merged.characters.length} 角色 / ${merged.foreshadowing.length} 伏笔 / ${merged.canonicalFacts.length} 硬事实）`;
+      this.emit({ type: "chapter_resynced", chapterNumber, detail });
+      return { chapterNumber, mode: "full_state", warnings: merged.warnings };
+    }
+
+    // Historical chapter (< completedChapters): refresh chapter summary & FTS index safely
+    const characters = await this.repo.readCharacters();
+    const foreshadowing = await this.repo.readForeshadowing();
+    const canonicalFacts = await this.repo.readCanonicalFacts();
+    const timeline = await this.repo.readTimeline();
+    const extracted = await extractChapterStateDiff({
+      gateway: this.gateway,
+      beats,
+      finalBody: body,
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      timeline,
+      closingContext,
+    });
+    const wordCount = countChineseWords(body);
+    await this.repo.appendChapterSummary({
+      chapterNumber,
+      volumeNumber,
+      title: existingSummary?.title ?? beats.title,
+      wordCount,
+      openingType: beats.openingType,
+      endingType: beats.endingType,
+      emotionalBeat: beats.emotionalBeat,
+      conflictPattern: beats.conflictPattern,
+      summary: extracted.diff.chapterSummary.summary,
+      keyEvents: extracted.diff.chapterSummary.keyEvents,
+      unresolvedThreads: extracted.diff.chapterSummary.unresolvedThreads,
+      closingScenePattern: extracted.diff.chapterSummary.closingScenePattern,
+    });
+    await this.repo.writeRunState({
+      ...runState,
+      usage: this.gateway.getUsage(),
+      updatedAt: new Date().toISOString(),
+    });
+    await this.repo.rebuildSearchIndex();
+
+    const warn = `第 ${chapterNumber} 章非最新已提交章（当前已写至第 ${runState.completedChapters} 章），已安全刷新本章摘要与全文索引；若修改影响了后续章节设定，请手动微调记忆账本或回滚重跑。`;
+    this.emit({ type: "chapter_resynced", chapterNumber, detail: warn });
+    return { chapterNumber, mode: "summary_only", warnings: [warn] };
+  }
+
+  /**
+   * Revises an already committed chapter with explicit human director feedback,
+   * either via targeted LineEditor polish ("polish") or Writer rewrite + Critic check ("rewrite").
+   */
+  async reviseCommittedChapter(
+    options: ReviseCommittedChapterOptions,
+  ): Promise<ReviseCommittedChapterResult> {
+    if (options.onEvent) {
+      this.listener = options.onEvent;
+      this.gateway.setEventListener(options.onEvent);
+    }
+
+    const mode = options.mode ?? "polish";
+    const { chapterNumber, instruction } = options;
+    const config = await this.repo.readConfig();
+    const runState = await this.repo.readRunState();
+    this.gateway.loadUsage(runState.usage);
+
+    const existingBody = await this.repo.readChapterText(chapterNumber);
+    if (!existingBody) {
+      throw new Error(`第 ${chapterNumber} 章不存在，无法返工修订。`);
+    }
+
+    const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
+    const volumeOutline = await this.ensureVolumeOutline(config, volumeNumber);
+    const worldBible = await this.repo.readWorldBible();
+    const styleGuide = await this.repo.readStyleGuide();
+    const bookOutline = await this.repo.readBookOutline();
+    const volumeSummaries = await this.repo.readVolumeSummaries();
+    const prevSnapshot = await this.repo.readSnapshotState(chapterNumber - 1);
+    const characters = prevSnapshot?.characters ?? (await this.repo.readCharacters());
+    const foreshadowing = prevSnapshot?.foreshadowing ?? (await this.repo.readForeshadowing());
+    const canonicalFacts = prevSnapshot?.canonicalFacts ?? (await this.repo.readCanonicalFacts());
+    const timeline = prevSnapshot?.timeline ?? (await this.repo.readTimeline());
+    const allSummaries = (await this.repo.readChapterSummaries()).filter(
+      (s) => s.chapterNumber < chapterNumber,
+    );
+    const existingReview = await this.repo.readReviewLog(chapterNumber);
+    const existingSummary = (await this.repo.readChapterSummaries()).find(
+      (s) => s.chapterNumber === chapterNumber,
+    );
+    const existingBeats = await this.repo.readChapterBeats(chapterNumber);
+    const beats: ChapterBeats = existingBeats ?? {
+      chapterNumber,
+      volumeNumber,
+      title: existingSummary?.title ?? `第${chapterNumber}章`,
+      povCharacter: characters[0]?.name ?? "主角",
+      openingType: existingSummary?.openingType ?? "detail",
+      endingType: existingSummary?.endingType ?? "reveal",
+      emotionalBeat: existingSummary?.emotionalBeat ?? "buildup",
+      conflictPattern: existingSummary?.conflictPattern ?? "推进",
+      forbiddenClosingMotifs: [],
+      featuredCharacters: characters.slice(0, 4).map((c) => c.id),
+      beats: [
+        { order: 1, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "推进主线", delta: "落实本章核心剧情" },
+        { order: 2, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "冲突推进", delta: "产生局势变化" },
+        { order: 3, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "章末收束", delta: "形成本章落点" },
+      ],
+      doNotRecap: ["无"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [config.style.targetWords.min, config.style.targetWords.max],
+    };
+
+    const closingContext = resolveVolumeClosingContext({
+      config,
+      bookOutline,
+      chapterNumber,
+      volumeNumber,
+    });
+
+    const banWindow = config.style.antiRepetition.rollingBanWindowChapters;
+    const endingWindow = Math.max(banWindow, config.style.antiRepetition.endingEchoWindowChapters);
+    const recentChapterObjs: Array<{ chapterNumber: number; body: string }> = [];
+    const recentChapterEndings: Array<{ chapterNumber: number; tail: string }> = [];
+    for (let ch = Math.max(1, chapterNumber - endingWindow); ch < chapterNumber; ch++) {
+      const text = await this.repo.readChapterText(ch);
+      if (text) {
+        recentChapterEndings.push({ chapterNumber: ch, tail: text.trim().slice(-200) });
+        if (ch >= chapterNumber - banWindow) {
+          recentChapterObjs.push({ chapterNumber: ch, body: text });
+        }
+      }
+    }
+    const previousChapterTail = recentChapterObjs
+      .find((c) => c.chapterNumber === chapterNumber - 1)
+      ?.body.slice(-850);
+
+    const whitelist = extractEntityWhitelist(
+      characters,
+      config.style.antiRepetition.customWhitelistEntities,
+      { bookOutline, foreshadowing, canonicalFacts },
+    );
+    const rollingBanlist = buildDynamicRollingBanlist(
+      recentChapterObjs.map((c) => c.body),
+      whitelist,
+      config.style.antiRepetition.rollingBanTopK,
+      [...DEFAULT_TIER1_CLICHES, ...config.style.antiRepetition.extraBannedPhrases],
+    );
+
+    const preLint = lintChapter({
+      body: existingBody,
+      styleConfig: config.style,
+      beatCount: beats.beats.length,
+      whitelistEntities: whitelist,
+      rollingBanlist,
+      recentChapters: recentChapterObjs,
+      recentChapterEndings,
+    });
+
+    let updatedBody = existingBody;
+    let updatedCritic: CriticReview | undefined = existingReview?.criticReview;
+
+    if (mode === "polish") {
+      this.emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
+      const baseCritic: CriticReview = existingReview?.criticReview ?? {
+        pass: true,
+        overallScore: 85,
+        naturalnessScore: 85,
+        continuityErrors: [],
+        oocIssues: [],
+        bloatIssues: [],
+        naturalnessIssues: [],
+        beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
+        revisionInstructions: "",
+      };
+      const polished = await polishChapter({
+        gateway: this.gateway,
+        beats,
+        characters,
+        draftBody: existingBody,
+        lintReport: preLint,
+        criticReview: baseCritic,
+        rollingBanlist,
+        directorInstruction: instruction,
+      });
+      updatedBody = polished.body;
+    } else {
+      this.emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
+      const relevantFs = foreshadowing.filter(
+        (f) =>
+          (f.status === "open" || f.status === "hinted") &&
+          (f.targetResolveVolume === undefined || f.targetResolveVolume <= volumeNumber),
+      );
+      const historyHits =
+        chapterNumber > 6
+          ? await this.repo.searchHistory(
+              [...beats.featuredCharacters, ...beats.beats.map((b) => b.sceneLocation)],
+              chapterNumber - 6,
+              3,
+            )
+          : [];
+      const revised = await reviseChapter({
+        gateway: this.gateway,
+        worldBible,
+        styleGuide,
+        bookOutline,
+        volumeOutline,
+        volumeSummaries,
+        beats,
+        timeline,
+        characters,
+        relevantForeshadowing: relevantFs,
+        canonicalFacts,
+        recentSummaries: allSummaries.slice(-6),
+        previousChapterTail,
+        historyHits,
+        rollingBanlist,
+        previousDraft: existingBody,
+        lintReport: preLint,
+        criticReview: existingReview?.criticReview,
+        closingContext,
+        customRevisionFeedback: instruction,
+      });
+      updatedBody = revised.body;
+
+      const draftLint = lintChapter({
+        body: updatedBody,
+        styleConfig: config.style,
+        beatCount: beats.beats.length,
+        whitelistEntities: whitelist,
+        rollingBanlist,
+        recentChapters: recentChapterObjs,
+        recentChapterEndings,
+      });
+      this.emit({ type: "stage_started", chapterNumber, stage: "CRITIC" });
+      const reviewed = await reviewChapter({
+        gateway: this.gateway,
+        worldBible,
+        styleGuide,
+        bookOutline,
+        volumeOutline,
+        volumeSummaries,
+        beats,
+        timeline,
+        characters,
+        relevantForeshadowing: relevantFs,
+        canonicalFacts,
+        recentSummaries: allSummaries.slice(-6),
+        historyHits,
+        draftBody: updatedBody,
+        lintReport: draftLint,
+        closingContext,
+        directorDirectivesText: instruction,
+      });
+      updatedCritic = reviewed.review;
+      this.emit({ type: "critic_completed", chapterNumber, review: updatedCritic });
+    }
+
+    const postLint = lintChapter({
+      body: updatedBody,
+      styleConfig: config.style,
+      beatCount: beats.beats.length,
+      whitelistEntities: whitelist,
+      rollingBanlist,
+      recentChapters: recentChapterObjs,
+      recentChapterEndings,
+    });
+    const finalWordCount = countChineseWords(updatedBody);
+    const finalScore = computeCompositeScore(postLint, updatedCritic);
+
+    await this.repo.writeChapterText(chapterNumber, beats.title, updatedBody);
+
+    if (updatedCritic) {
+      await this.repo.writeReviewLog({
+        chapterNumber,
+        title: beats.title,
+        attempts: (existingReview?.attempts ?? 1) + 1,
+        prePolishLint: preLint,
+        criticReview: updatedCritic,
+        lineEditorApplied: mode === "polish",
+        lineEditorDecision: mode === "polish" ? "applied" : "skipped_clean",
+        postPolishLint: postLint,
+        wordCountBeforePolish: countChineseWords(existingBody),
+        wordCountAfterPolish: finalWordCount,
+        finalScore,
+        warnings:
+          postLint.verdict === "HARD_FAIL"
+            ? [`第 ${chapterNumber} 章返工后 Linter 仍偏低（${postLint.score}/100）`]
+            : [],
+        recordedAt: new Date().toISOString(),
+      });
+    }
+
+    await this.repo.writeRunState({
+      ...runState,
+      usage: this.gateway.getUsage(),
+      updatedAt: new Date().toISOString(),
+    });
+    await this.repo.rebuildSearchIndex();
+
+    const shouldResync =
+      options.resyncState ?? chapterNumber === runState.completedChapters;
+    if (shouldResync) {
+      await this.resyncChapterState(chapterNumber, options.onEvent);
+    }
+
+    this.emit({
+      type: "chapter_revised",
+      chapterNumber,
+      title: beats.title,
+      mode,
+      wordCount: finalWordCount,
+      finalScore,
+    });
+
+    return {
+      chapterNumber,
+      title: beats.title,
+      mode,
+      wordCount: finalWordCount,
+      finalScore,
+      lintReport: postLint,
+      criticReview: updatedCritic,
+      resynced: shouldResync,
+    };
   }
 }

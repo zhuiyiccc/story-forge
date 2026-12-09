@@ -3,6 +3,7 @@ import {
   type ArcAuditReport,
   type BookOutline,
   type ChapterSummary,
+  type CharacterState,
   type ForeshadowingItem,
   type VolumeOutline,
 } from "../schemas/index.js";
@@ -19,6 +20,7 @@ const ARC_AUDIT_HINT = `{
     { "id": "fs_011", "status": "abandoned | resolved", "reason": "与fs_010重复合并 / 已在前文证实" }
   ],
   "repeatedPatternsWarning": ["近期重复的桥段/节奏或章末收尾模板提示"],
+  "bannedConflictPatterns": ["未来 3-5 章硬禁用的同质桥段/收尾套路短句(0-3条，供 Outliner 强约束避让)"],
   "pacingAdjustments": ["对接下来 3-5 章的节奏与变奏建议"],
   "updatedUpcomingSketches": [
     { "chapterNumber": 6, "workingTitle": "调整后章名", "summary": "调整后简纲", "conflictPattern": "新冲突模式" }
@@ -32,6 +34,7 @@ export interface AuditStoryArcInput {
   volumeOutline: VolumeOutline;
   recentSummaries: ChapterSummary[];
   foreshadowing: ForeshadowingItem[];
+  characters?: CharacterState[];
 }
 
 export async function auditStoryArc(
@@ -42,11 +45,23 @@ export async function auditStoryArc(
     (sk) => sk.chapterNumber >= input.upcomingChapter && sk.chapterNumber < input.upcomingChapter + 5,
   );
 
+  const charRoster =
+    input.characters && input.characters.length > 0
+      ? input.characters
+          .slice(0, 16)
+          .map((c) => {
+            const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
+            return `- ${c.name}（${c.id}，性别:${g}，身份:${c.role}，状态:${c.status}）`;
+          })
+          .join("\n")
+      : "";
+
   const userPrompt = [
     `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移复盘：`,
     "",
     `【全书结局锚点】${input.bookOutline.endingAnchor}`,
     `【本卷核心矛盾】${input.volumeOutline.mainConflict}`,
+    ...(charRoster ? ["", "【主要角色性别与状态表（撰写简纲时严格区分他/她与生死状态）】", charRoster] : []),
     "【本卷里程碑】",
     input.volumeOutline.milestones
       .map((m) => `- 约第${m.targetChapter}章：${m.event}（伏笔：${m.mustResolveForeshadowing.join(",") || "无"}）`)

@@ -17,6 +17,7 @@ export interface PolishChapterInput {
   lintReport: StyleLintReport;
   criticReview: CriticReview;
   rollingBanlist: string[];
+  directorInstruction?: string;
 }
 
 function cleanPolishedOutput(raw: string): string {
@@ -49,13 +50,15 @@ export async function polishChapter(
     .join("\n");
 
   const surgeryList: string[] = [];
-  for (const iss of input.lintReport.issues) {
-    const pLoc = iss.paragraphIndex !== undefined ? `P${iss.paragraphIndex}` : "整章";
-    surgeryList.push(`- [Linter/${iss.code}] (${pLoc}) ${iss.detail}｜片段：「${iss.snippet}」`);
+  // Prioritize critical/minor continuity errors & OOC voice fixes FIRST so they are never dropped
+  for (const err of input.criticReview.continuityErrors) {
+    const pLoc = err.paragraphIndex !== undefined ? `P${err.paragraphIndex}` : "局部";
+    const tag = err.severity === "critical" ? "必须修复/逻辑硬伤" : "连续性小瑕疵修正";
+    surgeryList.push(`- [${tag}] (${pLoc}) ${err.description} → 修改建议：${err.fixSuggestion}`);
   }
-  for (const b of input.criticReview.bloatIssues) {
+  for (const ooc of input.criticReview.oocIssues) {
     surgeryList.push(
-      `- [去废话/${b.type}] (P${b.paragraphIndex}) 原句：「${b.quote}」→ 建议：${b.trimAdvice}`,
+      `- [修正OOC/声线跑偏] (${ooc.character}) ${ooc.description} → 请严格对照上方该角色的 speechStyle 与 voiceSamples 改写其台词或举止，切勿留用原句。`,
     );
   }
   for (const n of input.criticReview.naturalnessIssues) {
@@ -63,9 +66,19 @@ export async function polishChapter(
       `- [保人味/${n.type}] (P${n.paragraphIndex}) 原句：「${n.quote}」→ 润色建议：${n.polishAdvice}`,
     );
   }
-  for (const err of input.criticReview.continuityErrors.filter((e) => e.severity === "minor")) {
-    const pLoc = err.paragraphIndex !== undefined ? `P${err.paragraphIndex}` : "局部";
-    surgeryList.push(`- [小瑕疵修正] (${pLoc}) ${err.description} → ${err.fixSuggestion}`);
+  for (const b of input.criticReview.bloatIssues) {
+    surgeryList.push(
+      `- [去废话/${b.type}] (P${b.paragraphIndex}) 原句：「${b.quote}」→ 建议：${b.trimAdvice}`,
+    );
+  }
+  for (const iss of input.lintReport.issues) {
+    const pLoc = iss.paragraphIndex !== undefined ? `P${iss.paragraphIndex}` : "整章";
+    surgeryList.push(`- [Linter/${iss.code}] (${pLoc}) ${iss.detail}｜片段：「${iss.snippet}」`);
+  }
+  if (!input.criticReview.pass && input.criticReview.revisionInstructions.trim()) {
+    surgeryList.push(
+      `- [审稿编辑兜底综合指令] ${input.criticReview.revisionInstructions.trim()}`,
+    );
   }
 
   const featuredVoices = formatFeaturedCharacters(
@@ -77,13 +90,16 @@ export async function polishChapter(
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
     "",
-    "【出场角色声线参考（润色对白时务必贴合）】",
+    "【出场角色声线参考（润色对白与修正 OOC 时务必严格贴合）】",
     featuredVoices,
     "",
+    input.directorInstruction?.trim()
+      ? `【人类导演本轮精修要求（最高优先级）】\n${input.directorInstruction.trim()}\n`
+      : "",
     input.rollingBanlist.length > 0
       ? `【旁白近期禁词（替换套话时避免踩入）】${input.rollingBanlist.join("、")}\n`
       : "",
-    "【本次定点手术病灶清单（请只修改这些标出的段落/句段，其余自然段落保持原样）】",
+    "【本次定点手术病灶清单（请逐项彻底修复以下标出的段落/句段，尤其不可漏掉逻辑硬伤与 OOC；其余自然段落原封不动保留）】",
     surgeryList.length > 0 ? surgeryList.join("\n") : "无明确硬伤，仅做极轻度的语感顺滑。",
     "",
     "================ 待精修原稿（输出时请去掉 [P0] 编号标记） ================",

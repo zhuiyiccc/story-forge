@@ -1,5 +1,6 @@
 import type {
   BookOutline,
+  CanonicalFact,
   ChapterBeats,
   ChapterSummary,
   CharacterState,
@@ -34,17 +35,20 @@ export interface DraftChapterInput {
   timeline: TimelineState;
   characters: CharacterState[];
   relevantForeshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
   previousChapterTail?: string;
   historyHits?: HistorySearchHit[];
   rollingBanlist: string[];
   closingContext?: VolumeClosingContext;
+  directorDirectivesText?: string;
 }
 
 export interface ReviseChapterInput extends DraftChapterInput {
   previousDraft: string;
   lintReport: StyleLintReport;
   criticReview?: CriticReview;
+  customRevisionFeedback?: string;
 }
 
 function cleanChapterOutput(raw: string): string {
@@ -85,11 +89,13 @@ export async function draftChapter(
     characters: input.characters,
     featuredNamesOrIds: input.beats.featuredCharacters,
     relevantForeshadowing: input.relevantForeshadowing,
+    canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
     rollingBanlist: input.rollingBanlist,
+    directorDirectivesText: input.directorDirectivesText,
   });
 
   const closingDirective = input.closingContext
@@ -140,11 +146,13 @@ export async function reviseChapter(
     characters: input.characters,
     featuredNamesOrIds: input.beats.featuredCharacters,
     relevantForeshadowing: input.relevantForeshadowing,
+    canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
     rollingBanlist: input.rollingBanlist,
+    directorDirectivesText: input.directorDirectivesText,
   });
 
   const problemLines: string[] = [];
@@ -180,6 +188,10 @@ export async function reviseChapter(
     if (input.criticReview.revisionInstructions.trim()) {
       problemLines.push(`【综合返工指令】\n${input.criticReview.revisionInstructions}`);
     }
+  }
+
+  if (input.customRevisionFeedback?.trim()) {
+    problemLines.unshift(`【人类导演定点返工意见（最高优先级）】\n${input.customRevisionFeedback.trim()}`);
   }
 
   const closingDirective = input.closingContext

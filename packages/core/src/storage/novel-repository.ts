@@ -4,10 +4,12 @@ import YAML from "yaml";
 import {
   ArcAuditReportSchema,
   BookOutlineSchema,
+  CanonicalFactSchema,
   ChapterBeatsSchema,
   ChapterReviewLogSchema,
   ChapterSummarySchema,
   CharacterStateSchema,
+  DirectorNoteSchema,
   ForeshadowingItemSchema,
   NovelConfigSchema,
   RunStateSchema,
@@ -16,10 +18,12 @@ import {
   VolumeSummarySchema,
   type ArcAuditReport,
   type BookOutline,
+  type CanonicalFact,
   type ChapterBeats,
   type ChapterReviewLog,
   type ChapterSummary,
   type CharacterState,
+  type DirectorNote,
   type ForeshadowingItem,
   type NovelConfig,
   type RunState,
@@ -42,6 +46,15 @@ export interface ChapterTempWorkspace {
   draft?: string;
   polished?: string;
   rewriteAttempt?: number;
+}
+
+export interface SnapshotState {
+  characters: CharacterState[];
+  foreshadowing: ForeshadowingItem[];
+  canonicalFacts: CanonicalFact[];
+  timeline: TimelineState;
+  chapterSummaries: ChapterSummary[];
+  volumeSummaries: VolumeSummary[];
 }
 
 export interface NovelRepository {
@@ -72,6 +85,12 @@ export interface NovelRepository {
 
   readForeshadowing(): Promise<ForeshadowingItem[]>;
   writeForeshadowing(items: ForeshadowingItem[]): Promise<void>;
+
+  readCanonicalFacts(): Promise<CanonicalFact[]>;
+  writeCanonicalFacts(facts: CanonicalFact[]): Promise<void>;
+
+  readDirectorNotes(): Promise<DirectorNote[]>;
+  writeDirectorNotes(notes: DirectorNote[]): Promise<void>;
 
   readTimeline(): Promise<TimelineState>;
   writeTimeline(timeline: TimelineState): Promise<void>;
@@ -107,6 +126,7 @@ export interface NovelRepository {
 
   // Snapshots & Rollback
   saveSnapshot(chapterNumber: number): Promise<void>;
+  readSnapshotState(chapterNumber: number): Promise<SnapshotState | null>;
   rollbackToChapter(targetChapter: number): Promise<void>;
 
   // History Search (SQLite FTS5 when available, pure TS fallback otherwise)
@@ -282,6 +302,36 @@ export class FileSystemNovelRepository implements NovelRepository {
     const validated = z.array(ForeshadowingItemSchema).parse(items);
     await atomicWrite(
       this.p("state", "foreshadowing.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readCanonicalFacts(): Promise<CanonicalFact[]> {
+    const filePath = this.p("state", "canonical-facts.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(CanonicalFactSchema).parse(JSON.parse(raw));
+  }
+
+  async writeCanonicalFacts(facts: CanonicalFact[]): Promise<void> {
+    const validated = z.array(CanonicalFactSchema).parse(facts);
+    await atomicWrite(
+      this.p("state", "canonical-facts.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readDirectorNotes(): Promise<DirectorNote[]> {
+    const filePath = this.p("state", "director-notes.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(DirectorNoteSchema).parse(JSON.parse(raw));
+  }
+
+  async writeDirectorNotes(notes: DirectorNote[]): Promise<void> {
+    const validated = z.array(DirectorNoteSchema).parse(notes);
+    await atomicWrite(
+      this.p("state", "director-notes.json"),
       JSON.stringify(validated, null, 2) + "\n",
     );
   }
@@ -484,6 +534,7 @@ export class FileSystemNovelRepository implements NovelRepository {
     const filesToCopy: Array<[string, string]> = [
       [this.p("state", "characters.json"), path.join(snapDir, "characters.json")],
       [this.p("state", "foreshadowing.json"), path.join(snapDir, "foreshadowing.json")],
+      [this.p("state", "canonical-facts.json"), path.join(snapDir, "canonical-facts.json")],
       [this.p("state", "timeline.json"), path.join(snapDir, "timeline.json")],
       [this.p("summaries", "chapters.jsonl"), path.join(snapDir, "chapters.jsonl")],
       [this.p("summaries", "volumes.json"), path.join(snapDir, "volumes.json")],
@@ -494,6 +545,49 @@ export class FileSystemNovelRepository implements NovelRepository {
         await atomicWrite(dest, content);
       }
     }
+  }
+
+  async readSnapshotState(chapterNumber: number): Promise<SnapshotState | null> {
+    if (chapterNumber < 0) return null;
+    const snapDir = this.p("state", "snapshots", `ch-${pad3(chapterNumber)}`);
+    if (!(await fileExists(snapDir))) return null;
+
+    const readJson = async <T>(name: string, schema: z.ZodType<T>, fallback: T): Promise<T> => {
+      const fp = path.join(snapDir, name);
+      if (!(await fileExists(fp))) return fallback;
+      const raw = await fs.readFile(fp, "utf8");
+      return schema.parse(JSON.parse(raw));
+    };
+
+    const characters = await readJson("characters.json", z.array(CharacterStateSchema), []);
+    const foreshadowing = await readJson("foreshadowing.json", z.array(ForeshadowingItemSchema), []);
+    const canonicalFacts = await readJson("canonical-facts.json", z.array(CanonicalFactSchema), []);
+    const timeline = await readJson(
+      "timeline.json",
+      TimelineStateSchema,
+      TimelineStateSchema.parse({}),
+    );
+    const volumeSummaries = await readJson("volumes.json", z.array(VolumeSummarySchema), []);
+
+    let chapterSummaries: ChapterSummary[] = [];
+    const sumPath = path.join(snapDir, "chapters.jsonl");
+    if (await fileExists(sumPath)) {
+      const raw = await fs.readFile(sumPath, "utf8");
+      chapterSummaries = raw
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((line) => ChapterSummarySchema.parse(JSON.parse(line)));
+    }
+
+    return {
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      timeline,
+      chapterSummaries,
+      volumeSummaries,
+    };
   }
 
   async rollbackToChapter(targetChapter: number): Promise<void> {
@@ -510,6 +604,7 @@ export class FileSystemNovelRepository implements NovelRepository {
     const restoreMap: Array<[string, string]> = [
       [path.join(snapDir, "characters.json"), this.p("state", "characters.json")],
       [path.join(snapDir, "foreshadowing.json"), this.p("state", "foreshadowing.json")],
+      [path.join(snapDir, "canonical-facts.json"), this.p("state", "canonical-facts.json")],
       [path.join(snapDir, "timeline.json"), this.p("state", "timeline.json")],
       [path.join(snapDir, "chapters.jsonl"), this.p("summaries", "chapters.jsonl")],
       [path.join(snapDir, "volumes.json"), this.p("summaries", "volumes.json")],
@@ -518,6 +613,8 @@ export class FileSystemNovelRepository implements NovelRepository {
       if (await fileExists(src)) {
         const content = await fs.readFile(src, "utf8");
         await atomicWrite(dest, content);
+      } else if (src.endsWith("canonical-facts.json") && (await fileExists(dest))) {
+        await atomicWrite(dest, "[]\n");
       }
     }
 

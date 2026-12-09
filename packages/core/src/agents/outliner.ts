@@ -2,6 +2,7 @@ import {
   ChapterBeatsSchema,
   type ArcAuditReport,
   type BookOutline,
+  type CanonicalFact,
   type ChapterBeats,
   type ChapterSummary,
   type CharacterState,
@@ -11,6 +12,7 @@ import {
   type VolumeOutline,
   type VolumeSummary,
 } from "../schemas/index.js";
+import type { HistorySearchHit } from "../storage/novel-repository.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import {
@@ -33,6 +35,8 @@ const CHAPTER_BEATS_HINT = `{
   "endingType": "hook_dialogue | freeze_action | reveal | reversal | quiet_aftermath",
   "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
   "conflictPattern": "本章核心冲突模式简述",
+  "chapterHook": "本章具体的悬念落点或反转支点(具象动作/信息差，严禁空泛标签)",
+  "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "beats": [
     {
@@ -40,6 +44,9 @@ const CHAPTER_BEATS_HINT = `{
       "sceneLocation": "具体地点",
       "characters": ["人物A", "人物B"],
       "action": "本节拍发生的具体动作或交锋",
+      "obstacle": "对手反制、环境限制或人情阻力(至少核心节拍必须填写)",
+      "turn": "本节拍内的意外转折、反杀或信息差揭露(全章至少2拍要有清晰turn)",
+      "subtext": "人物没说出口的算计、顾忌或情绪暗流",
       "delta": "必须达成的实质变化（局势/关系/认知/物品，不少于10字）"
     }
   ],
@@ -62,10 +69,13 @@ export interface GenerateBeatsInput {
   timeline: TimelineState;
   characters: CharacterState[];
   foreshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
   previousChapterTail?: string;
+  historyHits?: HistorySearchHit[];
   latestAudit?: ArcAuditReport;
   closingContext?: VolumeClosingContext;
+  directorDirectivesText?: string;
 }
 
 export async function generateChapterBeats(
@@ -83,11 +93,16 @@ export async function generateChapterBeats(
     volumeSummaries: input.volumeSummaries,
   });
 
-  const last3 = input.recentSummaries.slice(-3);
+  const last5 = input.recentSummaries.slice(-5);
+  const last3 = last5.slice(-3);
   const bannedOpenings = Array.from(new Set(last3.slice(-2).map((s) => s.openingType)));
   const bannedEndings = Array.from(new Set(last3.slice(-2).map((s) => s.endingType)));
-  const recentPatterns = last3.map((s) => s.conflictPattern);
-  const recentEmotions = last3.map((s) => s.emotionalBeat ?? "buildup");
+  const recentPatterns = last5.map((s) => s.conflictPattern);
+  const recentEmotions = last5.map((s) => s.emotionalBeat ?? "buildup");
+  const recentClosingMotifs = input.recentSummaries
+    .slice(-6)
+    .map((s) => s.closingScenePattern)
+    .filter((x): x is string => Boolean(x && x.trim()));
 
   const sketch = input.volumeOutline.chapterSketches.find(
     (sk) => sk.chapterNumber === input.chapterNumber,
@@ -104,9 +119,12 @@ export async function generateChapterBeats(
     timeline: input.timeline,
     characters: input.characters,
     featuredNamesOrIds: allActiveNames,
-    relevantForeshadowing: openFs.slice(0, 10),
-    recentSummaries: input.recentSummaries.slice(-5),
+    relevantForeshadowing: openFs.slice(0, 12),
+    canonicalFacts: input.canonicalFacts,
+    recentSummaries: input.recentSummaries.slice(-6),
     previousChapterTail: input.previousChapterTail,
+    historyHits: input.historyHits,
+    directorDirectivesText: input.directorDirectivesText,
   });
 
   const directives: string[] = [
@@ -124,16 +142,32 @@ export async function generateChapterBeats(
     directives.push(`【收尾轮换硬禁令】本章 endingType 严禁选用：${bannedEndings.join("、")}`);
   }
   if (recentPatterns.length > 0) {
-    directives.push(`【桥段多样性】近 3 章已用冲突模式：${recentPatterns.join(" → ")}，本章请主动变奏。`);
+    directives.push(`【桥段多样性】近 ${recentPatterns.length} 章已用冲突模式：${recentPatterns.join(" → ")}，本章必须主动变奏，禁止换皮重复相同流程。`);
   }
-  if (
-    input.closingContext?.mode === "normal" &&
-    recentEmotions.length >= 2 &&
-    recentEmotions.slice(-2).every((e) => e === "buildup")
-  ) {
+  if (recentClosingMotifs.length > 0) {
     directives.push(
-      "【情绪张弛调节】最近已连续多章处于蓄压/受阻状态（buildup），本章 emotionalBeat 请优先安排 payoff（阶段性反杀/解气突破）或 breather（人物温情缓冲），避免全书一直闷压无释放！",
+      `【收尾意象硬避让】近 6 章收尾空间/动作已使用：${recentClosingMotifs.join(" ｜ ")}。请在 forbiddenClosingMotifs 中列出须避开的意象，并为本章设计完全不同空间与动作落点的 chapterHook。`,
     );
+  }
+  if (input.closingContext?.mode === "normal" && recentEmotions.length >= 2) {
+    const tail2 = recentEmotions.slice(-2);
+    const tail3 = recentEmotions.slice(-3);
+    const hasRecentPayoffOrReversal = tail3.some((e) => e === "payoff" || e === "reversal");
+    const hasRecentBreather = recentEmotions.some((e) => e === "breather");
+
+    if (tail2.every((e) => e === "buildup")) {
+      directives.push(
+        "【情绪波浪硬调节】最近已连续 2+ 章处于蓄压/受阻（buildup），本章 emotionalBeat 禁止继续选 buildup！请安排 payoff（主角主动反制、小高潮破局）或 reversal（对手出招引发格局翻盘）！",
+      );
+    } else if (tail3.length >= 3 && !hasRecentPayoffOrReversal) {
+      directives.push(
+        "【张力兑现调节】近 3 章均未出现明显反杀（payoff）或反转（reversal），本章请设计一处可感的情报反制或局势反转。",
+      );
+    } else if (recentEmotions.length >= 4 && !hasRecentBreather) {
+      directives.push(
+        "【呼吸感调节】近 4+ 章全程高压紧绷，本章可优先选用 breather（或在高压间隙嵌入 1 个生活毛边/人物关系升温节拍），让角色人味与情感代价真正落地。",
+      );
+    }
   }
   if (input.closingContext) {
     const closingDirective = formatClosingModeDirective(input.closingContext, "outliner");
@@ -142,9 +176,21 @@ export async function generateChapterBeats(
     }
   }
   if (input.latestAudit) {
-    if (input.latestAudit.overdueForeshadowingIds.length > 0) {
+    const openIds = new Set(openFs.map((f) => f.id));
+    const stillOverdue = input.latestAudit.overdueForeshadowingIds.filter((id) => openIds.has(id));
+    if (stillOverdue.length > 0) {
       directives.push(
-        `【周期校准催收】请优先在本章或近期安排推进/回收以下临期伏笔：${input.latestAudit.overdueForeshadowingIds.join("、")}`,
+        `【周期校准催收（源自第 ${input.latestAudit.auditedAtChapter} 章复盘）】请优先在本章安排推进/回收以下仍未解决的临期伏笔：${stillOverdue.join("、")}`,
+      );
+    }
+    if (input.latestAudit.bannedConflictPatterns && input.latestAudit.bannedConflictPatterns.length > 0) {
+      directives.push(
+        `【周期复盘桥段硬禁令】严禁再次使用以下同质化桥段模板：${input.latestAudit.bannedConflictPatterns.join("；")}`,
+      );
+    }
+    if (input.latestAudit.repeatedPatternsWarning.length > 0) {
+      directives.push(
+        `【重复套路警示】${input.latestAudit.repeatedPatternsWarning.slice(0, 3).join("；")}`,
       );
     }
     if (input.latestAudit.pacingAdjustments.length > 0) {
@@ -180,6 +226,9 @@ export async function generateChapterBeats(
       input.closingContext?.mode === "book_finale" && !input.closingContext.openEnding
         ? []
         : result.data.foreshadowingToPlant,
+    forbiddenClosingMotifs: Array.from(
+      new Set([...(result.data.forbiddenClosingMotifs ?? []), ...recentClosingMotifs]),
+    ),
   };
 
   return {

@@ -41,6 +41,24 @@ export type EngineEvent =
       wordCount: number;
       finalScore: number;
     }
+  | {
+      type: "outline_awaiting_approval";
+      chapterNumber: number;
+      title: string;
+    }
+  | {
+      type: "chapter_revised";
+      chapterNumber: number;
+      title: string;
+      mode: "polish" | "rewrite";
+      wordCount: number;
+      finalScore: number;
+    }
+  | {
+      type: "chapter_resynced";
+      chapterNumber: number;
+      detail: string;
+    }
   | { type: "warning"; chapterNumber?: number; message: string }
   | { type: "budget_exceeded"; spentUsd: number; limitUsd: number };
 

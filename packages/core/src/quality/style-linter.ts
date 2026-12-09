@@ -6,6 +6,7 @@ import type {
 import { dedupeSuperstrings, extractNarrationNgrams } from "./banlist-tracker.js";
 import {
   COMMON_SENTENCE_OPENERS,
+  DEFAULT_MICRO_ACTION_TICS,
   DEFAULT_TIER1_CLICHES,
   DEFAULT_TIER2_CLICHES,
   ENDING_CLICHE_PATTERNS,
@@ -29,6 +30,8 @@ export interface LintChapterInput {
   whitelistEntities?: string[];
   rollingBanlist?: string[];
   recentChapters?: Array<{ chapterNumber: number; body: string }>;
+  /** Optional wider window of recent chapter endings (e.g. last 10 chapters) for closing motif echo check */
+  recentChapterEndings?: Array<{ chapterNumber: number; tail: string }>;
 }
 
 const VALID_ENDING_CHARS = /[。！？…”」』’）》"—…!?"'\u4e00-\u9fff]$/;
@@ -114,8 +117,11 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
   let expositionWallCount = 0;
   let telegraphicRuns = 0;
   let lectureDialogueCount = 0;
+  let microTicCount = 0;
+  let endingMotifEchoCount = 0;
 
   const tier2PerPhrase = new Map<string, number>();
+  const microTicPerPhrase = new Map<string, { count: number; firstPara: number }>();
   const openerCounts = new Map<string, { count: number; firstPara: number }>();
   const rollingHitMap = new Map<string, { count: number; firstPara: number }>();
 
@@ -157,6 +163,20 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
             snippet: phrase,
             detail: `旁白动作套话「${phrase}」在单章内重复出现 ${prev + hits} 次（上限 1 次）`,
           });
+        }
+      }
+    }
+
+    // 4b. Deadpan micro-action tic budget (narration only)
+    for (const tic of DEFAULT_MICRO_ACTION_TICS) {
+      const hits = countOccurrences(narr, tic);
+      if (hits > 0) {
+        microTicCount += hits;
+        const entry = microTicPerPhrase.get(tic);
+        if (entry) {
+          entry.count += hits;
+        } else {
+          microTicPerPhrase.set(tic, { count: hits, firstPara: pIdx });
         }
       }
     }
@@ -291,6 +311,36 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     });
   }
 
+  // Check deadpan micro-action tic budget (per-phrase >= 3 OR chapter total > budget)
+  const overusedTics: string[] = [];
+  for (const [tic, info] of microTicPerPhrase.entries()) {
+    if (info.count >= 3) {
+      overusedTics.push(`${tic}(${info.count}次)`);
+      issues.push({
+        code: "micro_tic_over_budget",
+        severity: "warn",
+        channel: "narration",
+        paragraphIndex: info.firstPara,
+        snippet: tic,
+        detail: `旁白高频微动作癖「${tic}」单章出现 ${info.count} 次（建议 <= 2 次），请替换为具象场景动作`,
+      });
+    }
+  }
+  if (microTicCount > antiRep.microTicBudgetPerChapter) {
+    const topTics = Array.from(microTicPerPhrase.entries())
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 5)
+      .map(([k, v]) => `${k}×${v.count}`)
+      .join("、");
+    issues.push({
+      code: "micro_tic_over_budget",
+      severity: "warn",
+      channel: "narration",
+      snippet: `微动作癖总计 ${microTicCount} 次`,
+      detail: `单章冷面微动作癖总量超标（${microTicCount} 次 > 上限 ${antiRep.microTicBudgetPerChapter} 次：${topTics}），请多样化肢体与环境细节`,
+    });
+  }
+
   // Check sentence opener repeat
   for (const [opener, info] of openerCounts.entries()) {
     if (info.count >= 3) {
@@ -408,26 +458,91 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     }
   }
 
+  // 12. Cross-chapter ending motif / imagery / micro-action echo check (last 180 chars)
+  const endingSources: Array<{ chapterNumber: number; tail: string }> =
+    input.recentChapterEndings && input.recentChapterEndings.length > 0
+      ? input.recentChapterEndings
+      : (input.recentChapters ?? []).map((c) => ({
+          chapterNumber: c.chapterNumber,
+          tail: c.body.trim().slice(-180),
+        }));
+
+  if (endingSources.length > 0 && trimmedBody.length >= 60) {
+    const currentEndTail = trimmedBody.slice(-180);
+    const currentEndNgrams = extractNarrationNgrams(currentEndTail, whitelist, 4, 7);
+    const currentEndShingles = buildCharShingles(
+      splitNarrationAndDialogue(currentEndTail).narrationText,
+      3,
+    );
+
+    for (const prevEnd of endingSources) {
+      const prevTail = prevEnd.tail.trim().slice(-180);
+      if (prevTail.length < 40) continue;
+      const prevNgrams = extractNarrationNgrams(prevTail, whitelist, 4, 7);
+      const sharedPhrases: string[] = [];
+      let longestContentShared = "";
+      for (const phrase of currentEndNgrams.keys()) {
+        if (prevNgrams.has(phrase)) {
+          // Trim leading/trailing ultra-common glue chars so "的灯还亮着" doesn't count as a 5-char motif
+          const core = phrase.replace(/^[的了着在把被从和与他她它完]+|[的了着在]+$/g, "");
+          if (core.length < 4) continue;
+          sharedPhrases.push(core);
+          if (core.length > longestContentShared.length) longestContentShared = core;
+        }
+      }
+      const dedupedShared = dedupeSuperstrings(
+        sharedPhrases.map((p) => ({ phrase: p, score: p.length, count: 1 })),
+      ).map((x) => x.phrase);
+
+      const prevShingles = buildCharShingles(
+        splitNarrationAndDialogue(prevTail).narrationText,
+        3,
+      );
+      const endSim = jaccardSimilarity(currentEndShingles, prevShingles);
+
+      if (longestContentShared.length >= 6 || dedupedShared.length >= 2 || endSim >= 0.25) {
+        endingMotifEchoCount += 1;
+        const sample = dedupedShared.slice(0, 3).join("、") || currentEndTail.slice(-30);
+        issues.push({
+          code: "ending_motif_repeat",
+          severity: "warn",
+          channel: "chapter",
+          paragraphIndex: Math.max(0, paragraphs.length - 1),
+          snippet: sample,
+          detail: `章末收尾意象/动作与第 ${prevEnd.chapterNumber} 章高度复读（重合「${sample}」，相似度 ${(endSim * 100).toFixed(0)}%），请更换收尾空间、道具或落点动作`,
+        });
+        break;
+      }
+    }
+  }
+
   // Compute composite score (0-100); cap rolling_ban_hit total penalty so rolling-ban hits
   // route smoothly to surgical LineEditor instead of discarding an otherwise strong draft.
   let penalty = 0;
   let rollingPenalty = 0;
+  let microTicPenalty = 0;
   for (const issue of issues) {
     if (issue.severity === "hard") {
       penalty += 24;
     } else if (issue.code === "rolling_ban_hit") {
       rollingPenalty += 6;
+    } else if (issue.code === "micro_tic_over_budget") {
+      microTicPenalty += 5;
     } else if (issue.code === "tier1_cliche") {
       penalty += 7;
-    } else if (issue.code === "cross_chapter_echo" || issue.code === "cliche_ending_wrap") {
-      penalty += 10;
+    } else if (
+      issue.code === "cross_chapter_echo" ||
+      issue.code === "cliche_ending_wrap" ||
+      issue.code === "ending_motif_repeat"
+    ) {
+      penalty += 9;
     } else if (issue.code === "telegraphic_prose" || issue.code === "lecture_dialogue") {
       penalty += 8;
     } else {
       penalty += 5;
     }
   }
-  penalty += Math.min(18, rollingPenalty);
+  penalty += Math.min(18, rollingPenalty) + Math.min(12, microTicPenalty);
   const score = Math.max(0, Math.min(100, Math.round(100 - penalty)));
 
   const hasHard = issues.some((i) => i.severity === "hard");
@@ -453,6 +568,8 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
       telegraphicRuns,
       lectureDialogueCount,
       avgWordsPerBeat,
+      microTicCount,
+      endingMotifEchoCount,
     },
     issues,
   };

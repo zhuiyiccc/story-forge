@@ -1,11 +1,14 @@
 import type {
+  CanonicalFact,
   ChapterBeats,
   ChapterSummary,
+  CharacterGender,
   CharacterState,
   ForeshadowingItem,
   StateExtractionDiff,
   TimelineState,
 } from "../schemas/index.js";
+import { normalizeInventoryName } from "../quality/text-utils.js";
 
 export interface MergeStateInput {
   chapterNumber: number;
@@ -15,6 +18,7 @@ export interface MergeStateInput {
   diff: StateExtractionDiff;
   characters: CharacterState[];
   foreshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   timeline: TimelineState;
   forbidNewForeshadowing?: boolean;
 }
@@ -22,6 +26,7 @@ export interface MergeStateInput {
 export interface MergeStateOutput {
   characters: CharacterState[];
   foreshadowing: ForeshadowingItem[];
+  canonicalFacts: CanonicalFact[];
   timeline: TimelineState;
   chapterSummary: ChapterSummary;
   warnings: string[];
@@ -40,16 +45,32 @@ function dedupeStrings(items: string[]): string[] {
   return result;
 }
 
-function classifyTimeSlot(timeOfDay: string): number | null {
+function classifySingleTimeSlot(segment: string): number | null {
   // Ordered progression within a calendar day: 0=凌晨, 1=早/晨, 2=上午, 3=中午, 4=下午, 5=傍晚/黄昏, 6=晚/夜/深夜
-  if (/凌晨|半夜|午夜/.test(timeOfDay)) return 0;
-  if (/清晨|早晨|早上|清早|拂晓|黎明/.test(timeOfDay)) return 1;
-  if (/上午/.test(timeOfDay)) return 2;
-  if (/中午|正午|午间/.test(timeOfDay)) return 3;
-  if (/下午|午后/.test(timeOfDay)) return 4;
-  if (/傍晚|黄昏|日落/.test(timeOfDay)) return 5;
-  if (/深夜|夜里|夜晚|晚上|入夜|晚间|夜深/.test(timeOfDay)) return 6;
+  if (/凌晨|半夜|午夜/.test(segment)) return 0;
+  if (/清晨|早晨|早上|清早|拂晓|黎明/.test(segment)) return 1;
+  if (/上午/.test(segment)) return 2;
+  if (/中午|正午|午间/.test(segment)) return 3;
+  if (/下午|午后/.test(segment)) return 4;
+  if (/傍晚|黄昏|日落/.test(segment)) return 5;
+  if (/深夜|夜里|夜晚|晚上|入夜|晚间|夜深/.test(segment)) return 6;
   return null;
+}
+
+function splitTimeSpan(timeOfDay: string): { startSlot: number | null; endSlot: number | null } {
+  const parts = timeOfDay
+    .split(/[至到—\-～~→]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return { startSlot: null, endSlot: null };
+  const slots = parts
+    .map((p) => classifySingleTimeSlot(p))
+    .filter((s): s is number => s !== null);
+  if (slots.length === 0) return { startSlot: null, endSlot: null };
+  return {
+    startSlot: slots[0] ?? null,
+    endSlot: slots[slots.length - 1] ?? null,
+  };
 }
 
 function resolveDaysElapsed(
@@ -61,18 +82,51 @@ function resolveDaysElapsed(
   if (reportedDaysElapsed > 0) {
     return { daysElapsed: reportedDaysElapsed, autoRolledOver: false };
   }
-  const prevSlot = classifyTimeSlot(prevTimeOfDay);
-  const nextSlot = classifyTimeSlot(newTimeOfDay);
-  // If time clearly rolled backward across midnight (e.g. 晚上/傍晚 -> 凌晨/清晨/上午, or 下午 -> 上午),
-  // or chapter summary explicitly starts on 次日/第二天, auto-increment by 1 day.
-  if (
-    (prevSlot !== null && nextSlot !== null && prevSlot >= 4 && nextSlot <= 2) ||
-    (prevSlot !== null && nextSlot !== null && prevSlot === 6 && nextSlot === 0) ||
-    /次日|第二天一早|翌日|隔天/.test(summaryText)
-  ) {
+  const prevSpan = splitTimeSpan(prevTimeOfDay);
+  const nextSpan = splitTimeSpan(newTimeOfDay);
+  const prevEnd = prevSpan.endSlot;
+  const nextStart = nextSpan.startSlot;
+
+  // Roll over day when the new chapter clearly starts in an earlier time slot after midnight
+  // (e.g. prev ends at 傍晚/深夜 [5-6], next starts at 凌晨/清晨/上午 [0-2]),
+  // OR summary explicitly opens on 次日/第二天一早/翌日 when time slot didn't strictly advance same-day.
+  const crossedMidnight =
+    (prevEnd !== null && nextStart !== null && prevEnd >= 4 && nextStart <= 2) ||
+    (prevEnd !== null && nextStart !== null && prevEnd === 6 && nextStart === 0);
+  const summaryIndicatesNextDay =
+    /(?<!约定|定于|将于|打算|准备|计划|决定|要求|改到|延至|推至)(?:次日(?:一早|清晨|早上|上午|清晨|中午|下午|傍晚|凌晨)|第二天(?:一早|清晨|早上|上午)|翌日(?:一早|清晨|早上|上午)?|隔天(?:一早|清晨|早上|上午)?)/.test(
+      summaryText.trim().slice(0, 32),
+    ) && !(prevEnd !== null && nextStart !== null && nextStart > prevEnd);
+
+  if (crossedMidnight || summaryIndicatesNextDay) {
     return { daysElapsed: 1, autoRolledOver: true };
   }
   return { daysElapsed: 0, autoRolledOver: false };
+}
+
+const MAX_ACTIVE_INVENTORY = 18;
+const MAX_ARCHIVED_ITEMS = 40;
+const DISCARDED_ITEM_REGEX = /(?:已交出|已丢弃|已掰断|已销毁|已归档|已上交|已退还|已注销|已遗失|已损坏丢弃)/;
+const NOTE_ENTRY_REGEX = /^(?:笔记本新增|清单背面手写|作废.*笔记|A4纸手写|手机相册新建)/;
+
+function inferGenderFromName(name: string, current: CharacterGender): CharacterGender {
+  if (current !== "unknown") return current;
+  if (/(?:（女）|\(女\)|女士|大姐|阿姨|太太|姑娘|小姐|女工|女法务)$/.test(name)) return "female";
+  if (/(?:（男）|\(男\)|先生|大爷|老汉|老爷子|大叔)$/.test(name)) return "male";
+  return "unknown";
+}
+
+function matchesInventoryRemoval(item: string, removeTarget: string): boolean {
+  const a = item.trim();
+  const b = removeTarget.trim();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const na = normalizeInventoryName(a);
+  const nb = normalizeInventoryName(b);
+  if (na && nb && na === nb) return true;
+  if (nb.length >= 4 && na.includes(nb)) return true;
+  if (na.length >= 4 && nb.includes(na)) return true;
+  return false;
 }
 
 export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput {
@@ -82,6 +136,8 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     aliases: [...c.aliases],
     voiceSamples: [...c.voiceSamples],
     inventory: [...c.inventory],
+    archivedItems: [...(c.archivedItems ?? [])],
+    coreFacts: [...(c.coreFacts ?? [])],
     knownFacts: [...c.knownFacts],
     relationships: { ...c.relationships },
   }));
@@ -113,18 +169,78 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       );
       continue;
     }
+    if (upd.gender && upd.gender !== "unknown" && target.gender === "unknown") {
+      target.gender = upd.gender;
+    }
     if (upd.status) target.status = upd.status;
     if (upd.location) target.location = upd.location;
     if (upd.currentGoal) target.currentGoal = upd.currentGoal;
+    const archived = [...(target.archivedItems ?? [])];
     if (upd.inventoryRemove.length > 0) {
-      const removeSet = new Set(upd.inventoryRemove.map((s) => s.trim()));
-      target.inventory = target.inventory.filter((item) => !removeSet.has(item.trim()));
+      const kept: string[] = [];
+      for (const item of target.inventory) {
+        if (upd.inventoryRemove.some((rem) => matchesInventoryRemoval(item, rem))) {
+          archived.push(item);
+        } else {
+          kept.push(item);
+        }
+      }
+      target.inventory = kept;
     }
+    const overflowFactsFromInventory: string[] = [];
     if (upd.inventoryAdd.length > 0) {
-      target.inventory = dedupeStrings([...target.inventory, ...upd.inventoryAdd]);
+      const nextInv = [...target.inventory];
+      for (const rawItem of upd.inventoryAdd) {
+        const trimmed = rawItem.trim();
+        if (!trimmed) continue;
+        // Route explicitly surrendered/discarded entries to archivedItems and remove matching active item
+        if (DISCARDED_ITEM_REGEX.test(trimmed)) {
+          const base = normalizeInventoryName(trimmed);
+          for (let i = nextInv.length - 1; i >= 0; i--) {
+            const existing = nextInv[i];
+            if (existing && base.length >= 2 && matchesInventoryRemoval(existing, base)) {
+              nextInv.splice(i, 1);
+            }
+          }
+          archived.push(trimmed);
+          continue;
+        }
+        // Route verbose note-log sentences to knownFacts instead of bloating inventory
+        if (NOTE_ENTRY_REGEX.test(trimmed) || trimmed.length > 36) {
+          overflowFactsFromInventory.push(trimmed);
+          continue;
+        }
+        // Deduplicate by normalized item name so updated descriptions replace stale entries
+        const normNew = normalizeInventoryName(trimmed);
+        const dupIdx = nextInv.findIndex(
+          (x) => x.trim() === trimmed || (normNew.length >= 3 && normalizeInventoryName(x) === normNew),
+        );
+        if (dupIdx >= 0) {
+          nextInv[dupIdx] = trimmed;
+        } else {
+          nextInv.push(trimmed);
+        }
+      }
+      target.inventory = dedupeStrings(nextInv);
     }
-    if (upd.knownFactsAdd.length > 0) {
-      target.knownFacts = dedupeStrings([...target.knownFacts, ...upd.knownFactsAdd]).slice(-30);
+    // Keep active inventory compact: migrate oldest overflow items into archivedItems
+    if (target.inventory.length > MAX_ACTIVE_INVENTORY) {
+      const overflow = target.inventory.slice(0, target.inventory.length - MAX_ACTIVE_INVENTORY);
+      archived.push(...overflow);
+      target.inventory = target.inventory.slice(-MAX_ACTIVE_INVENTORY);
+    }
+    if (archived.length > 0) {
+      target.archivedItems = dedupeStrings(archived).slice(-MAX_ARCHIVED_ITEMS);
+    }
+    if (upd.coreFactsAdd && upd.coreFactsAdd.length > 0) {
+      target.coreFacts = dedupeStrings([...(target.coreFacts ?? []), ...upd.coreFactsAdd]).slice(0, 20);
+    }
+    if (upd.knownFactsAdd.length > 0 || overflowFactsFromInventory.length > 0) {
+      target.knownFacts = dedupeStrings([
+        ...target.knownFacts,
+        ...upd.knownFactsAdd,
+        ...overflowFactsFromInventory,
+      ]).slice(-30);
     }
     for (const [otherId, relation] of Object.entries(upd.relationshipUpdates)) {
       if (relation.trim()) {
@@ -134,21 +250,28 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     target.lastAppearedChapter = input.chapterNumber;
   }
 
-  // Add newly introduced characters (avoiding duplicate IDs or exact duplicate names)
+  // Add newly introduced characters (avoiding duplicate IDs, exact duplicate names, or colliding aliases)
   for (const created of input.diff.newCharacters) {
-    if (byId.has(created.id) || byName.has(created.name)) {
+    const aliasCollision = created.aliases.find((a) => byName.has(a.trim()));
+    if (byId.has(created.id) || byName.has(created.name) || aliasCollision) {
       warnings.push(
-        `State merge warning (ch.${input.chapterNumber}): newCharacter "${created.name}" (${created.id}) already exists, skipped duplicate insert.`,
+        `State merge warning (ch.${input.chapterNumber}): newCharacter "${created.name}" (${created.id}) already exists${aliasCollision ? ` via alias "${aliasCollision}"` : ""}, skipped duplicate insert.`,
       );
       continue;
     }
     const added: CharacterState = {
       ...created,
+      gender: inferGenderFromName(created.name, created.gender),
+      coreFacts: dedupeStrings(created.coreFacts ?? []),
+      archivedItems: dedupeStrings(created.archivedItems ?? []),
       lastAppearedChapter: input.chapterNumber,
     };
     nextCharacters.push(added);
     byId.set(added.id, added);
     byName.set(added.name, added);
+    for (const alias of added.aliases) {
+      byName.set(alias, added);
+    }
   }
 
   // Update foreshadowing ledger
@@ -190,16 +313,59 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
   for (const created of newForeshadowingToApply) {
     nextFsNum += 1;
     const id = `fs_${String(nextFsNum).padStart(3, "0")}`;
+    const resolvedTargetVol =
+      created.targetResolveVolume !== undefined
+        ? Math.max(input.volumeNumber, created.targetResolveVolume)
+        : input.volumeNumber;
     const item: ForeshadowingItem = {
       id,
       plantedChapter: input.chapterNumber,
       summary: created.summary,
       clues: dedupeStrings(created.clues),
       status: "open",
-      targetResolveVolume: created.targetResolveVolume,
+      targetResolveVolume: resolvedTargetVol,
     };
     nextForeshadowing.push(item);
     fsById.set(id, item);
+  }
+
+  // Update canonical hard facts ledger
+  const nextCanonicalFacts: CanonicalFact[] = (input.canonicalFacts ?? []).map((f) => ({ ...f }));
+  const cfById = new Map(nextCanonicalFacts.map((f) => [f.id, f]));
+  for (const sup of input.diff.canonicalFactsSupersede ?? []) {
+    const target = cfById.get(sup.id);
+    if (!target) {
+      warnings.push(
+        `State merge warning (ch.${input.chapterNumber}): canonicalFact supersede referenced unknown id "${sup.id}", skipped.`,
+      );
+      continue;
+    }
+    target.status = "superseded";
+    target.supersededNote = sup.reason.trim();
+  }
+  let nextCfNum = nextCanonicalFacts.reduce((max, item) => {
+    const match = item.id.match(/(\d+)$/);
+    const n = match?.[1] ? Number.parseInt(match[1], 10) : 0;
+    return Math.max(max, n);
+  }, 0);
+  const activeFactTexts = new Set(
+    nextCanonicalFacts.filter((f) => f.status === "active").map((f) => f.fact.trim()),
+  );
+  for (const created of input.diff.canonicalFactsAdd ?? []) {
+    const factText = created.fact.trim();
+    if (!factText || activeFactTexts.has(factText)) continue;
+    nextCfNum += 1;
+    const id = `cf_${String(nextCfNum).padStart(3, "0")}`;
+    const item: CanonicalFact = {
+      id,
+      category: created.category ?? "number",
+      fact: factText,
+      sourceChapter: input.chapterNumber,
+      status: "active",
+    };
+    nextCanonicalFacts.push(item);
+    cfById.set(id, item);
+    activeFactTexts.add(factText);
   }
 
   // Advance timeline with deterministic day-rollover safeguard
@@ -248,6 +414,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
   return {
     characters: nextCharacters,
     foreshadowing: nextForeshadowing,
+    canonicalFacts: nextCanonicalFacts,
     timeline: nextTimeline,
     chapterSummary,
     warnings,

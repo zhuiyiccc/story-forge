@@ -1,7 +1,10 @@
 import type {
   BiblePayload,
+  CanonicalFactItem,
+  ChapterBeatsData,
   ChapterDetail,
   CharacterItem,
+  DirectorNoteItem,
   HealthInfo,
   JobSnapshot,
   LintReport,
@@ -94,11 +97,82 @@ export const api = {
 
   startRun: (
     slug: string,
-    payload: { chapters: number; resume: boolean; maxBudgetUsd?: number },
+    payload: {
+      chapters: number;
+      resume: boolean;
+      outlineOnly?: boolean;
+      directorNote?: string;
+      maxBudgetUsd?: number;
+    },
   ) =>
     requestJson<{ job: JobSnapshot }>(`/api/novels/${slug}/run`, {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  planNextChapter: (slug: string, payload?: { directorNote?: string }) =>
+    requestJson<{ job: JobSnapshot }>(`/api/novels/${slug}/plan`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getChapterBeats: (slug: string, num: number) =>
+    requestJson<{ beats: ChapterBeatsData }>(`/api/novels/${slug}/chapters/${num}/beats`),
+
+  saveChapterBeats: (slug: string, num: number, beats: ChapterBeatsData) =>
+    requestJson<{ ok: boolean; beats: ChapterBeatsData }>(
+      `/api/novels/${slug}/chapters/${num}/beats`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ beats }),
+      },
+    ),
+
+  listDirectorNotes: (slug: string) =>
+    requestJson<{ notes: DirectorNoteItem[] }>(`/api/novels/${slug}/director-notes`),
+
+  addDirectorNote: (
+    slug: string,
+    payload: {
+      scope: "global" | "volume" | "chapter";
+      targetVolume?: number;
+      targetChapter?: number;
+      content: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; note: DirectorNoteItem; notes: DirectorNoteItem[] }>(
+      `/api/novels/${slug}/director-notes`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteDirectorNote: (slug: string, id: string) =>
+    requestJson<{ ok: boolean; notes: DirectorNoteItem[] }>(
+      `/api/novels/${slug}/director-notes/${id}`,
+      { method: "DELETE" },
+    ),
+
+  reviseChapter: (
+    slug: string,
+    num: number,
+    payload: { instruction: string; mode: "polish" | "rewrite"; resyncState?: boolean },
+  ) =>
+    requestJson<{ job: JobSnapshot }>(`/api/novels/${slug}/chapters/${num}/revise`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  resyncChapter: (slug: string, num: number) =>
+    requestJson<{ job: JobSnapshot }>(`/api/novels/${slug}/chapters/${num}/resync`, {
+      method: "POST",
+    }),
+
+  saveCanonicalFacts: (slug: string, facts: CanonicalFactItem[]) =>
+    requestJson<{ ok: boolean; count: number }>(`/api/novels/${slug}/facts`, {
+      method: "PUT",
+      body: JSON.stringify({ facts }),
     }),
 
   stopRun: (slug: string) =>

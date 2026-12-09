@@ -7,9 +7,11 @@ import {
   FileCheck2,
   List,
   Moon,
+  RefreshCw,
   Save,
   ShieldCheck,
   Sun,
+  Wand2,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -86,6 +88,12 @@ export function ReaderView({
   const [saving, setSaving] = useState(false);
   const [editLint, setEditLint] = useState<LintReport | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [showReviseBox, setShowReviseBox] = useState(false);
+  const [reviseNote, setReviseNote] = useState("");
+  const [reviseMode, setReviseMode] = useState<"polish" | "rewrite">("polish");
+  const [revising, setRevising] = useState(false);
+  const [resyncing, setResyncing] = useState(false);
+  const [justManualSaved, setJustManualSaved] = useState(false);
 
   const palette = THEME_CLASSES[theme];
 
@@ -135,12 +143,51 @@ export function ReaderView({
       setDetail({ ...detail, title: editTitle.trim(), body: editBody });
       setEditLint(res.lintReport);
       setEditing(false);
+      setJustManualSaved(true);
       setSaveMessage(`已保存，实时双向 Linter 得分：${res.lintReport.score}/100 (${res.lintReport.verdict})`);
       onChapterEdited();
     } catch (err) {
       setSaveMessage(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDirectorRevise = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !reviseNote.trim()) return;
+    setRevising(true);
+    setSaveMessage(null);
+    try {
+      await api.reviseChapter(slug, detail.chapterNumber, {
+        instruction: reviseNote.trim(),
+        mode: reviseMode,
+      });
+      setShowReviseBox(false);
+      setReviseNote("");
+      setSaveMessage(
+        `已提交第 ${detail.chapterNumber} 章${reviseMode === "polish" ? "定点精修" : "带意见重写"}任务，可在「自动创作」查看实时流，完成后自动刷新。`,
+      );
+      onChapterEdited();
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRevising(false);
+    }
+  };
+
+  const handleResyncState = async () => {
+    if (!detail) return;
+    setResyncing(true);
+    try {
+      await api.resyncChapter(slug, detail.chapterNumber);
+      setJustManualSaved(false);
+      setSaveMessage(`已启动第 ${detail.chapterNumber} 章记忆账本重同步（Archivist），完成后自动更新。`);
+      onChapterEdited();
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResyncing(false);
     }
   };
 
@@ -308,6 +355,18 @@ export function ReaderView({
 
             <button
               type="button"
+              onClick={() => setShowReviseBox((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                showReviseBox ? "bg-amber-600 text-white border-amber-600" : ""
+              }`}
+              title="输入一句话导演意见，让 AI 定点精修或重写本章"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">批注返工</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setEditing((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
                 editing ? "bg-amber-500 text-white border-amber-500" : ""
@@ -333,9 +392,73 @@ export function ReaderView({
         {/* Chapter Content */}
         <article className="mx-auto w-full max-w-[72ch] flex-1 px-5 py-8 sm:px-8 sm:py-10">
           {saveMessage && (
-            <div className="mb-4 rounded-xl bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-700">
-              {saveMessage}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-700">
+              <span>{saveMessage}</span>
+              {justManualSaved && (
+                <button
+                  type="button"
+                  disabled={resyncing}
+                  onClick={() => void handleResyncState()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${resyncing ? "animate-spin" : ""}`} />
+                  同步记忆账本 (Archivist)
+                </button>
+              )}
             </div>
+          )}
+
+          {showReviseBox && detail && (
+            <form
+              onSubmit={handleDirectorRevise}
+              className={`mb-5 space-y-2.5 rounded-2xl border p-4 text-xs ${palette.border} ${palette.card}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">导演批注返工 · 第 {detail.chapterNumber} 章</span>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1">
+                    <input
+                      type="radio"
+                      checked={reviseMode === "polish"}
+                      onChange={() => setReviseMode("polish")}
+                    />
+                    定点精修（保原结构，快）
+                  </label>
+                  <label className="inline-flex items-center gap-1">
+                    <input
+                      type="radio"
+                      checked={reviseMode === "rewrite"}
+                      onChange={() => setReviseMode("rewrite")}
+                    />
+                    带意见重写（含 Critic 复审）
+                  </label>
+                </div>
+              </div>
+              <textarea
+                rows={3}
+                value={reviseNote}
+                onChange={(e) => setReviseNote(e.target.value)}
+                placeholder="输入具体修改意见，例如：把结尾改成温雨棠当面反问；加强邵家栋的礼貌威胁腔调，去掉最后一段折纸动作..."
+                className={`w-full rounded-xl border p-2.5 text-xs ${palette.border} ${palette.bg}`}
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReviseBox(false)}
+                  className={`rounded-lg border px-3 py-1.5 ${palette.border}`}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={revising || !reviseNote.trim()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3.5 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  {revising ? "提交中..." : "执行导演返工"}
+                </button>
+              </div>
+            </form>
           )}
 
           {loading ? (
@@ -505,6 +628,8 @@ export function ReaderView({
                     <span>解释墙：{activeLint.metrics.expositionWallCount}</span>
                     <span>电报体：{activeLint.metrics.telegraphicRuns}</span>
                     <span>汇报对白：{activeLint.metrics.lectureDialogueCount}</span>
+                    <span>微动作癖：{activeLint.metrics.microTicCount ?? 0}</span>
+                    <span>收尾复读：{activeLint.metrics.endingMotifEchoCount ?? 0}</span>
                   </div>
                   {activeLint.issues.length > 0 && (
                     <ul className="mt-2 space-y-1 border-t border-stone-500/15 pt-2 text-[11px] text-amber-700">
@@ -513,6 +638,20 @@ export function ReaderView({
                       ))}
                     </ul>
                   )}
+                </div>
+              )}
+
+              {detail.review.criticReview.oocIssues.length > 0 && (
+                <div className={`rounded-xl border p-3 ${palette.border}`}>
+                  <div className="mb-1.5 font-semibold">Critic 标出的声线/OOC 修正点</div>
+                  <ul className="space-y-1.5">
+                    {detail.review.criticReview.oocIssues.map((o, i) => (
+                      <li key={i} className="leading-relaxed">
+                        <span className="font-medium text-purple-700">[{o.character}]</span>{" "}
+                        {o.description}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -559,6 +698,8 @@ export function ReaderView({
                 {detail.beats.beats.map((b) => (
                   <li key={b.order} className="leading-relaxed">
                     <strong>{b.order}. [{b.sceneLocation}]</strong> {b.action}
+                    {b.obstacle && <div className="text-rose-600">↳ 阻力：{b.obstacle}</div>}
+                    {b.turn && <div className="text-amber-700">↳ 转折：{b.turn}</div>}
                     <div className="text-emerald-700">↳ 变化：{b.delta}</div>
                   </li>
                 ))}

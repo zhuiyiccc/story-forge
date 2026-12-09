@@ -8,6 +8,7 @@ export * from "./quality/banlist-tracker.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/closing-mode.js";
+export * from "./core/director-notes.js";
 export * from "./core/state-merger.js";
 export * from "./core/orchestrator.js";
 export * from "./export/epub.js";

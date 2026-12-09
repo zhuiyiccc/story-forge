@@ -4,13 +4,64 @@ export type FontSize = "sm" | "md" | "lg";
 export interface JobSnapshot {
   jobId: string;
   slug: string;
-  kind: "init" | "run";
+  kind: "init" | "run" | "plan" | "revise" | "resync";
   status: "running" | "completed" | "failed" | "stopped";
   startedAt: string;
   finishedAt?: string;
   error?: string;
   targetChapters?: number;
   stopRequested: boolean;
+}
+
+export interface DirectorNoteItem {
+  id: string;
+  scope: "global" | "volume" | "chapter";
+  targetVolume?: number;
+  targetChapter?: number;
+  content: string;
+  status: "active" | "consumed" | "archived";
+  createdAt: string;
+  consumedAtChapter?: number;
+}
+
+export interface CanonicalFactItem {
+  id: string;
+  category: "timeline" | "number" | "rule" | "identity" | "item_custody" | "location";
+  fact: string;
+  sourceChapter: number;
+  status: "active" | "superseded";
+  supersededNote?: string;
+}
+
+export interface ChapterBeatItem {
+  order: number;
+  sceneLocation: string;
+  characters: string[];
+  action: string;
+  obstacle?: string;
+  turn?: string;
+  subtext?: string;
+  delta: string;
+}
+
+export interface ChapterBeatsData {
+  chapterNumber: number;
+  volumeNumber: number;
+  title: string;
+  povCharacter: string;
+  openingType: string;
+  endingType: string;
+  emotionalBeat?: string;
+  conflictPattern: string;
+  chapterHook?: string;
+  forbiddenClosingMotifs?: string[];
+  featuredCharacters: string[];
+  beats: ChapterBeatItem[];
+  doNotRecap: string[];
+  secretsDoNotRevealYet?: string[];
+  foreshadowingToPlant?: string[];
+  foreshadowingToAdvanceOrResolve?: string[];
+  targetWordRange: [number, number];
 }
 
 export interface HealthInfo {
@@ -102,12 +153,15 @@ export interface NovelOverview {
     recentEvents: Array<{ chapter: number; day: number; event: string }>;
   };
   chapters: ChapterListItem[];
+  pendingOutlineChapter?: number | null;
   stats: {
     totalWords: number;
     characterCount: number;
     foreshadowingTotal: number;
     foreshadowingOpen: number;
     foreshadowingResolved: number;
+    canonicalFactCount?: number;
+    activeDirectorNotes?: number;
   };
   warnings: string[];
   job: JobSnapshot | null;
@@ -128,6 +182,8 @@ export interface LintReport {
     telegraphicRuns: number;
     lectureDialogueCount: number;
     avgWordsPerBeat: number;
+    microTicCount?: number;
+    endingMotifEchoCount?: number;
   };
   issues: Array<{
     code: string;
@@ -144,22 +200,7 @@ export interface ChapterDetail {
   title: string;
   body: string;
   summary: ChapterListItem | null;
-  beats: {
-    povCharacter: string;
-    openingType: string;
-    endingType: string;
-    emotionalBeat?: string;
-    conflictPattern: string;
-    featuredCharacters: string[];
-    beats: Array<{
-      order: number;
-      sceneLocation: string;
-      characters: string[];
-      action: string;
-      delta: string;
-    }>;
-    doNotRecap: string[];
-  } | null;
+  beats: ChapterBeatsData | null;
   review: {
     attempts: number;
     prePolishLint: LintReport;
@@ -270,6 +311,8 @@ export interface CharacterItem {
   voiceSamples: string[];
   currentGoal: string;
   inventory: string[];
+  archivedItems?: string[];
+  coreFacts?: string[];
   knownFacts: string[];
   relationships: Record<string, string>;
   lastAppearedChapter: number;
@@ -293,12 +336,15 @@ export interface AuditReport {
   overdueForeshadowingIds: string[];
   foreshadowingIdsToClose?: Array<{ id: string; status: string; reason: string }>;
   repeatedPatternsWarning: string[];
+  bannedConflictPatterns?: string[];
   pacingAdjustments: string[];
 }
 
 export interface MemoryPayload {
   characters: CharacterItem[];
   foreshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFactItem[];
+  directorNotes?: DirectorNoteItem[];
   timeline: NovelOverview["timeline"];
   audits: AuditReport[];
   volumeSummaries: Array<{

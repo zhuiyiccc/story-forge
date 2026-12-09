@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   StyleConfigSchema,
   buildDynamicRollingBanlist,
+  extractEntityWhitelist,
   lintChapter,
 } from "../src/index.js";
 
@@ -174,5 +175,95 @@ describe("Bidirectional StyleLinter & Rolling Banlist", () => {
     expect(banned.some((p) => p.includes("雨水敲打") || p.includes("斑驳窗棂"))).toBe(true);
     // Quoted dialogue phrase must NOT be banned
     expect(banned.some((p) => p.includes("铁皮箱归我"))).toBe(false);
+  });
+
+  it("catches deadpan micro-action tic overuse and cross-chapter ending motif repeats", () => {
+    const withTics =
+      makeCleanLivelyParagraphs() +
+      "\n\n他停了一下，看了一眼表盘，没接话。他又停了一下，扫了一眼门口，把手机折好塞进内袋。走廊里他停了一下，没说话，低头把手机按亮看了一眼。";
+    const ticReport = lintChapter({
+      body: withTics,
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "三号泊位", "仁济医院"],
+    });
+    expect(ticReport.metrics.microTicCount).toBeGreaterThan(5);
+    expect(ticReport.issues.some((i) => i.code === "micro_tic_over_budget")).toBe(true);
+
+    // Reproduces Fog Harbor ch.16 vs ch.18 verbatim ending motif echo
+    const ch16Tail =
+      "陈砚站在站台上把纸折好，夹回文件夹。文件夹脊背上“2019年卷”的标签翘起一个角，他用指甲按平，没按牢，又翘起来。";
+    const ch18Body =
+      makeCleanLivelyParagraphs() +
+      "\n\n风从路口灌过来，文件夹脊背上贴的标签角又翘了。他伸手按平，没按牢，标签角弹回来，一翘一翘的。";
+    const endReport = lintChapter({
+      body: ch18Body,
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "三号泊位", "仁济医院"],
+      recentChapterEndings: [{ chapterNumber: 16, tail: ch16Tail }],
+    });
+    expect(endReport.metrics.endingMotifEchoCount).toBe(1);
+    expect(endReport.issues.some((i) => i.code === "ending_motif_repeat")).toBe(true);
+  });
+
+  it("auto-protects core plot documents and domain terms from rollingBanlist false positives", () => {
+    const wl = extractEntityWhitelist(
+      [
+        {
+          id: "char_chenyan",
+          name: "陈砚",
+          gender: "male",
+          aliases: [],
+          role: "protagonist",
+          status: "alive",
+          location: "雾港",
+          personalityCore: "冷静",
+          speechStyle: "短句",
+          voiceSamples: ["看单子。"],
+          currentGoal: "查账",
+          inventory: [
+            "红章放行单复印件（章号前六位与恒汐理赔案号一致，章沿有缺口）",
+            "韩沐签发的《调取证据通知书》第一联（复写纸蓝印）",
+          ],
+          knownFacts: [],
+          relationships: {},
+          lastAppearedChapter: 10,
+        },
+      ],
+      [],
+      {
+        bookOutline: {
+          premise: "查暗账",
+          theme: "底线",
+          protagonistArc: "成长",
+          endingAnchor: "提交《三账对照公估报告》，赔付结论栏写“不予赔付”。",
+          volumes: [
+            {
+              volumeNumber: 1,
+              title: "卷一",
+              chapterRange: [1, 15],
+              goal: "查案",
+              climax: "对质",
+              keyTurningPoint: "反转",
+            },
+          ],
+        },
+        foreshadowing: [
+          {
+            id: "fs_001",
+            plantedChapter: 1,
+            summary: "红章放行单章沿缺口与押品清单对码",
+            clues: ["出库预排异常"],
+            status: "open",
+          },
+        ],
+      },
+    );
+
+    expect(wl).toContain("红章放行单");
+    expect(wl).toContain("调取证据通知书");
+    expect(wl).toContain("不予赔付");
+    expect(wl).toContain("赔付结论");
   });
 });

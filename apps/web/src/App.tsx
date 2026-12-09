@@ -112,6 +112,9 @@ export function App() {
           t === "job_started" ||
           t === "init_completed" ||
           t === "chapter_committed" ||
+          t === "outline_awaiting_approval" ||
+          t === "chapter_revised" ||
+          t === "chapter_resynced" ||
           t === "job_finished"
         ) {
           void refreshOverview(selectedSlug);

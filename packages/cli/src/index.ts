@@ -76,7 +76,9 @@ program
   .description("自动连续创作指定章数（支持断点续跑与预算熔断）")
   .argument("<projectDir>", "小说项目目录路径")
   .option("-n, --chapters <number>", "本次运行生成的章数（默认 1）", "1")
-  .option("--resume", "从上次中断的章节原子阶段精确续跑", false)
+  .option("--resume", "从上次中断的章节原子阶段精确续跑（含审完细纲后继续起草）", false)
+  .option("--outline-only", "二段式共创：仅生成下一章 L3 细纲后暂停等待审阅/修改", false)
+  .option("--note <text>", "临场注入一条单章导演指令（应用于本次下一章）")
   .option("--budget <usd>", "临时覆盖预算熔断上限（USD）")
   .option("-v, --verbose", "打印每次 LLM 调用的 Token、缓存命中率与耗时", false)
   .action(async (projectDirArg: string, opts) => {
@@ -100,6 +102,8 @@ program
     const summary = await orchestrator.runChapters({
       chapters: Number.parseInt(opts.chapters, 10),
       resume: Boolean(opts.resume),
+      outlineOnly: Boolean(opts.outlineOnly),
+      directorNote: opts.note ? String(opts.note) : undefined,
       onEvent: renderer,
     });
 
@@ -109,13 +113,25 @@ program
         ? ((usage.totalCacheHitTokens / usage.totalPromptTokens) * 100).toFixed(1)
         : "0.0";
 
-    console.log(
-      pc.bold(
-        pc.cyan(
-          `\n完成本次任务：新提交 ${summary.chaptersCompletedThisRun} 章，当前总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters} 章`,
+    if (summary.pausedAfterOutline && summary.plannedChapter) {
+      const padded = String(summary.plannedChapter).padStart(3, "0");
+      console.log(
+        pc.bold(
+          pc.yellow(
+            `\n已生成第 ${summary.plannedChapter} 章细纲：${path.join(projectDir, "outlines", "chapters", `ch-${padded}.json`)}`,
+          ),
         ),
-      ),
-    );
+      );
+      console.log(pc.dim(`审阅/微调细纲后，执行：npm run cli -- run "${projectDir}" --resume -n 1 -v`));
+    } else {
+      console.log(
+        pc.bold(
+          pc.cyan(
+            `\n完成本次任务：新提交 ${summary.chaptersCompletedThisRun} 章，当前总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters} 章`,
+          ),
+        ),
+      );
+    }
     console.log(
       pc.dim(
         `累计 Token：in=${usage.totalPromptTokens} (cache命中 ${hitRate}%) / out=${usage.totalCompletionTokens} | 估算累计费用 $${usage.estimatedCostUsd.toFixed(4)}`,
@@ -136,11 +152,13 @@ program
       return;
     }
 
-    const [config, runState, chars, fsList, timeline, summaries, warnings] = await Promise.all([
+    const [config, runState, chars, fsList, canonicalFacts, directorNotes, timeline, summaries, warnings] = await Promise.all([
       repo.readConfig(),
       repo.readRunState(),
       repo.readCharacters(),
       repo.readForeshadowing(),
+      repo.readCanonicalFacts(),
+      repo.readDirectorNotes(),
       repo.readTimeline(),
       repo.readChapterSummaries(),
       repo.readWarnings(),
@@ -148,6 +166,8 @@ program
 
     const totalWords = summaries.reduce((acc, s) => acc + s.wordCount, 0);
     const openFs = fsList.filter((f) => f.status === "open" || f.status === "hinted");
+    const activeFacts = canonicalFacts.filter((f) => f.status === "active");
+    const activeNotes = directorNotes.filter((n) => n.status === "active");
     const hitRate =
       runState.usage.totalPromptTokens > 0
         ? ((runState.usage.totalCacheHitTokens / runState.usage.totalPromptTokens) * 100).toFixed(1)
@@ -157,7 +177,9 @@ program
     console.log(`进度：${runState.completedChapters} / ${config.targetTotalChapters} 章（累计 ${totalWords} 字）`);
     console.log(`断点状态：第 ${runState.currentChapter} 章 · ${runState.currentStage}`);
     console.log(`故事时间线：第 ${timeline.currentDay} 天 · ${timeline.timeOfDay}（${timeline.seasonOrDate}）`);
-    console.log(`角色档案：${chars.length} 位 | 未回收伏笔：${openFs.length} 条（总计 ${fsList.length} 条）`);
+    console.log(
+      `角色档案：${chars.length} 位 | 未回收伏笔：${openFs.length}/${fsList.length} | 有效硬事实：${activeFacts.length} 条 | 活跃导演指令：${activeNotes.length} 条`,
+    );
     console.log(
       `累计用量：prompt=${runState.usage.totalPromptTokens}（缓存命中 ${hitRate}%）, completion=${runState.usage.totalCompletionTokens}, 估算费用 $${runState.usage.estimatedCostUsd.toFixed(4)} / 上限 $${config.limits.maxBudgetUsd}`,
     );
@@ -277,6 +299,174 @@ program
         const color = iss.severity === "hard" ? pc.red : pc.yellow;
         console.log(color(`  - (${iss.severity}/${iss.code}/${iss.channel}) ${pTag} ${iss.detail}`));
       }
+    }
+  });
+
+program
+  .command("director")
+  .description("管理分层导演指令（全局偏好 / 分卷方向 / 单章反转与节奏指令）")
+  .argument("<projectDir>", "小说项目目录路径")
+  .option("--add <content>", "新增一条导演指令")
+  .option("--scope <scope>", "作用域（global | volume | chapter）", "chapter")
+  .option("--volume <number>", "目标卷号（scope=volume 时可选）")
+  .option("--chapter <number>", "目标章号（scope=chapter 时可选，默认下一待写章）")
+  .option("--remove <id>", "删除指定 ID 的导演指令")
+  .action(async (projectDirArg: string, opts) => {
+    const projectDir = path.resolve(projectDirArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
+
+    const notes = await repo.readDirectorNotes();
+    if (opts.remove) {
+      const next = notes.filter((n) => n.id !== String(opts.remove));
+      if (next.length === notes.length) {
+        console.error(pc.yellow(`未找到指令 ID: ${opts.remove}`));
+        return;
+      }
+      await repo.writeDirectorNotes(next);
+      console.log(pc.green(`✔ 已删除导演指令 ${opts.remove}`));
+      return;
+    }
+
+    if (opts.add) {
+      const scope =
+        opts.scope === "global" || opts.scope === "volume" ? opts.scope : "chapter";
+      const runState = await repo.readRunState();
+      const targetChapter =
+        scope === "chapter"
+          ? opts.chapter
+            ? Number.parseInt(opts.chapter, 10)
+            : runState.completedChapters + 1
+          : undefined;
+      const targetVolume =
+        scope === "volume" && opts.volume ? Number.parseInt(opts.volume, 10) : undefined;
+      const id = `dir_${Date.now().toString(36)}`;
+      notes.push({
+        id,
+        scope,
+        targetVolume,
+        targetChapter,
+        content: String(opts.add).trim(),
+        status: "active",
+        createdAt: new Date().toISOString(),
+      });
+      await repo.writeDirectorNotes(notes);
+      console.log(pc.green(`✔ 已添加导演指令 [${id}] (${scope}${targetChapter ? ` ch.${targetChapter}` : ""}${targetVolume ? ` vol.${targetVolume}` : ""})`));
+      return;
+    }
+
+    if (notes.length === 0) {
+      console.log(pc.dim("当前暂无导演指令。使用 --add \"...\" --scope chapter|volume|global 添加。"));
+      return;
+    }
+    console.log(pc.bold(`\n导演指令清单（共 ${notes.length} 条）：`));
+    for (const n of notes) {
+      const target =
+        n.scope === "chapter"
+          ? `第${n.targetChapter ?? "下"}章`
+          : n.scope === "volume"
+            ? `第${n.targetVolume ?? "当前"}卷`
+            : "全书";
+      const badge = n.status === "active" ? pc.green(n.status) : pc.dim(n.status);
+      console.log(`  - [${n.id}] (${badge}/${n.scope}/${target}) ${n.content}`);
+    }
+  });
+
+program
+  .command("revise")
+  .description("对已提交章节下达导演批注，执行定点精修（polish）或带意见重写（rewrite）")
+  .argument("<projectDir>", "小说项目目录路径")
+  .requiredOption("--chapter <number>", "目标章节号")
+  .requiredOption("--note <text>", "导演修改意见")
+  .option("--mode <mode>", "修订模式（polish | rewrite）", "polish")
+  .option("--no-resync", "修订后不自动重同步状态账本")
+  .option("-v, --verbose", "打印每次 LLM 调用明细", false)
+  .action(async (projectDirArg: string, opts) => {
+    const projectDir = path.resolve(projectDirArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
+    const config = await repo.readConfig();
+    const renderer = createCliEventRenderer(Boolean(opts.verbose));
+    const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
+    const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
+
+    const res = await orchestrator.reviseCommittedChapter({
+      chapterNumber: Number.parseInt(opts.chapter, 10),
+      instruction: String(opts.note),
+      mode: opts.mode === "rewrite" ? "rewrite" : "polish",
+      resyncState: Boolean(opts.resync),
+      onEvent: renderer,
+    });
+    console.log(
+      pc.green(
+        `\n✔ 第 ${res.chapterNumber} 章《${res.title}》修订完成（${res.wordCount} 字，综合分 ${res.finalScore}/100，状态重同步=${res.resynced ? "是" : "否"}）`,
+      ),
+    );
+  });
+
+program
+  .command("resync")
+  .description("人工手改章节正文后，重跑 Archivist 同步角色、伏笔、硬事实与摘要账本")
+  .argument("<projectDir>", "小说项目目录路径")
+  .option("--chapter <number>", "目标章节号（默认最新已提交章）")
+  .option("-v, --verbose", "打印每次 LLM 调用明细", false)
+  .action(async (projectDirArg: string, opts) => {
+    const projectDir = path.resolve(projectDirArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
+    const config = await repo.readConfig();
+    const runState = await repo.readRunState();
+    const chNum = opts.chapter ? Number.parseInt(opts.chapter, 10) : runState.completedChapters;
+    if (!chNum || chNum < 1) {
+      console.error(pc.red("项目中尚无已提交章节。"));
+      process.exitCode = 1;
+      return;
+    }
+    const renderer = createCliEventRenderer(Boolean(opts.verbose));
+    const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
+    const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
+    const res = await orchestrator.resyncChapterState(chNum, renderer);
+    console.log(pc.green(`✔ 第 ${res.chapterNumber} 章账本同步完成（模式：${res.mode}）`));
+    for (const w of res.warnings) {
+      console.log(pc.yellow(`  ⚠ ${w}`));
+    }
+  });
+
+program
+  .command("facts")
+  .description("查看全书不可变硬事实账本（数字、时间戳、身份与道具归属）")
+  .argument("<projectDir>", "小说项目目录路径")
+  .action(async (projectDirArg: string) => {
+    const projectDir = path.resolve(projectDirArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
+    const facts = await repo.readCanonicalFacts();
+    if (facts.length === 0) {
+      console.log(pc.dim("当前暂无硬事实记录。"));
+      return;
+    }
+    console.log(pc.bold(`\n全书硬事实账本（共 ${facts.length} 条）：`));
+    for (const f of facts) {
+      const badge = f.status === "active" ? pc.green("active") : pc.dim("superseded");
+      console.log(
+        `  - [${f.id}/${f.category}/${badge}] (第${f.sourceChapter}章) ${f.fact}${f.supersededNote ? `（已更新：${f.supersededNote}）` : ""}`,
+      );
     }
   });
 

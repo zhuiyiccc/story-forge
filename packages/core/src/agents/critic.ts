@@ -1,6 +1,7 @@
 import {
   CriticReviewSchema,
   type BookOutline,
+  type CanonicalFact,
   type ChapterBeats,
   type ChapterSummary,
   type CharacterState,
@@ -11,6 +12,7 @@ import {
   type VolumeOutline,
   type VolumeSummary,
 } from "../schemas/index.js";
+import type { HistorySearchHit } from "../storage/novel-repository.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import {
@@ -66,10 +68,13 @@ export interface ReviewChapterInput {
   timeline: TimelineState;
   characters: CharacterState[];
   relevantForeshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
+  historyHits?: HistorySearchHit[];
   draftBody: string;
   lintReport: StyleLintReport;
   closingContext?: VolumeClosingContext;
+  directorDirectivesText?: string;
 }
 
 export async function reviewChapter(
@@ -93,8 +98,11 @@ export async function reviewChapter(
     characters: input.characters,
     featuredNamesOrIds: input.beats.featuredCharacters,
     relevantForeshadowing: input.relevantForeshadowing,
+    canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,
+    historyHits: input.historyHits,
     beats: input.beats,
+    directorDirectivesText: input.directorDirectivesText,
   });
 
   const numberedDraft = splitParagraphs(input.draftBody)

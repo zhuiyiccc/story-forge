@@ -71,6 +71,9 @@ export const ChapterBeatSchema = z.object({
   sceneLocation: z.string().min(1),
   characters: z.array(z.string().min(1)).min(1),
   action: z.string().min(1),
+  obstacle: z.string().optional(),
+  turn: z.string().optional(),
+  subtext: z.string().optional(),
   delta: z.string().min(6),
 });
 
@@ -83,6 +86,8 @@ export const ChapterBeatsSchema = z.object({
   endingType: EndingTypeSchema,
   emotionalBeat: EmotionalBeatSchema.default("buildup"),
   conflictPattern: z.string().min(1),
+  chapterHook: z.string().optional(),
+  forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
   beats: z.array(ChapterBeatSchema).min(3).max(5),
   doNotRecap: z.array(z.string().min(1)).min(1),
@@ -107,6 +112,7 @@ export const ArcAuditReportSchema = z.object({
     )
     .default([]),
   repeatedPatternsWarning: z.array(z.string()).default([]),
+  bannedConflictPatterns: z.array(z.string()).default([]),
   pacingAdjustments: z.array(z.string()).default([]),
   updatedUpcomingSketches: z
     .array(

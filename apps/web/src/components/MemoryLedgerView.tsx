@@ -3,13 +3,20 @@ import {
   Clock,
   GitBranch,
   History,
+  Plus,
   RotateCcw,
   Search,
+  ShieldAlert,
   Sparkles,
   Users,
 } from "lucide-react";
 import { api } from "../api";
-import type { ChapterListItem, ForeshadowingItem, MemoryPayload } from "../types";
+import type {
+  CanonicalFactItem,
+  ChapterListItem,
+  ForeshadowingItem,
+  MemoryPayload,
+} from "../types";
 
 interface MemoryLedgerViewProps {
   slug: string;
@@ -18,7 +25,7 @@ interface MemoryLedgerViewProps {
   onJumpToChapter: (num: number) => void;
 }
 
-type SubTab = "characters" | "foreshadowing" | "audits" | "rollback" | "search";
+type SubTab = "characters" | "facts" | "foreshadowing" | "audits" | "rollback" | "search";
 
 const FS_STATUS_BADGE: Record<ForeshadowingItem["status"], string> = {
   open: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -43,6 +50,9 @@ export function MemoryLedgerView({
   const [searching, setSearching] = useState(false);
   const [rollbackBusy, setRollbackBusy] = useState(false);
   const [rollbackMsg, setRollbackMsg] = useState<string | null>(null);
+  const [newFactCategory, setNewFactCategory] = useState<CanonicalFactItem["category"]>("number");
+  const [newFactText, setNewFactText] = useState("");
+  const [factBusy, setFactBusy] = useState(false);
 
   const loadMemory = () => {
     api
@@ -86,6 +96,50 @@ export function MemoryLedgerView({
     }
   };
 
+  const handleAddFact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memory || !newFactText.trim()) return;
+    setFactBusy(true);
+    try {
+      const existing = memory.canonicalFacts ?? [];
+      const nextNum =
+        existing.reduce((m, f) => {
+          const hit = f.id.match(/(\d+)$/);
+          return Math.max(m, hit?.[1] ? Number.parseInt(hit[1], 10) : 0);
+        }, 0) + 1;
+      const nextFacts: CanonicalFactItem[] = [
+        ...existing,
+        {
+          id: `cf_${String(nextNum).padStart(3, "0")}`,
+          category: newFactCategory,
+          fact: newFactText.trim(),
+          sourceChapter: chapters[chapters.length - 1]?.chapterNumber ?? 0,
+          status: "active",
+        },
+      ];
+      await api.saveCanonicalFacts(slug, nextFacts);
+      setMemory({ ...memory, canonicalFacts: nextFacts });
+      setNewFactText("");
+    } finally {
+      setFactBusy(false);
+    }
+  };
+
+  const handleToggleFactStatus = async (id: string) => {
+    if (!memory) return;
+    const nextFacts: CanonicalFactItem[] = (memory.canonicalFacts ?? []).map((f) =>
+      f.id === id
+        ? {
+            ...f,
+            status: f.status === "active" ? "superseded" : "active",
+            supersededNote: f.status === "active" ? "人工标记过期" : undefined,
+          }
+        : f,
+    );
+    await api.saveCanonicalFacts(slug, nextFacts);
+    setMemory({ ...memory, canonicalFacts: nextFacts });
+  };
+
   if (!memory) {
     return <div className="py-16 text-center text-sm text-stone-500">正在加载记忆账本...</div>;
   }
@@ -102,6 +156,11 @@ export function MemoryLedgerView({
       <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
         {[
           { id: "characters" as const, label: `人物声线 (${memory.characters.length})`, icon: Users },
+          {
+            id: "facts" as const,
+            label: `硬事实账本 (${(memory.canonicalFacts ?? []).filter((f) => f.status === "active").length})`,
+            icon: ShieldAlert,
+          },
           { id: "foreshadowing" as const, label: `伏笔账本 (${memory.foreshadowing.length})`, icon: GitBranch },
           { id: "audits" as const, label: `时间线与审计 (${memory.audits.length})`, icon: Clock },
           { id: "search" as const, label: "全文检索", icon: Search },
@@ -168,15 +227,104 @@ export function MemoryLedgerView({
                   <strong className="text-stone-900">当前目标：</strong>
                   {c.currentGoal}
                 </div>
+                {c.coreFacts && c.coreFacts.length > 0 && (
+                  <div className="rounded-lg bg-amber-50/70 p-2 text-amber-950">
+                    <strong className="text-amber-900">永久核心事实：</strong>
+                    {c.coreFacts.join("；")}
+                  </div>
+                )}
                 {c.inventory.length > 0 && (
                   <div>
-                    <strong className="text-stone-900">随身物：</strong>
-                    {c.inventory.join("、")}
+                    <strong className="text-stone-900">
+                      活跃随身物（{c.inventory.length}
+                      {c.archivedItems && c.archivedItems.length > 0
+                        ? `，已归档 ${c.archivedItems.length}`
+                        : ""}
+                      ）：
+                    </strong>
+                    {c.inventory.slice(-18).join("、")}
                   </div>
                 )}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === "facts" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs text-stone-600">
+            全书不可变硬事实账本（数字、时间戳、人物年龄学段、重要道具当前归属）会自动注入每章 Outliner / Writer / Critic，防止长篇连载后期遗忘早期关键锚点。
+          </div>
+
+          <form onSubmit={handleAddFact} className="flex flex-wrap gap-2">
+            <select
+              value={newFactCategory}
+              onChange={(e) => setNewFactCategory(e.target.value as CanonicalFactItem["category"])}
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium"
+            >
+              <option value="number">数字/金额/尺寸</option>
+              <option value="timeline">时间戳/日期</option>
+              <option value="identity">身份/年龄/学段</option>
+              <option value="item_custody">道具归属</option>
+              <option value="rule">世界硬规则</option>
+              <option value="location">地理空间</option>
+            </select>
+            <input
+              value={newFactText}
+              onChange={(e) => setNewFactText(e.target.value)}
+              placeholder="手动补充一条硬事实，例如：温雨棠儿子6岁，就读幼儿园大班（非小学）..."
+              className="min-w-[220px] flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={factBusy || !newFactText.trim()}
+              className="inline-flex items-center gap-1 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              记录硬事实
+            </button>
+          </form>
+
+          <div className="space-y-2">
+            {(memory.canonicalFacts ?? []).length === 0 ? (
+              <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-xs text-stone-400">
+                暂无硬事实记录。新生成或重同步章节时将由 Archivist 自动抽取，也可在上方手动补充。
+              </div>
+            ) : (
+              (memory.canonicalFacts ?? []).map((f) => (
+                <div
+                  key={f.id}
+                  className={`flex items-start justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
+                    f.status === "active"
+                      ? "border-stone-200 bg-white text-stone-800"
+                      : "border-stone-100 bg-stone-50 text-stone-400"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-stone-700">{f.id}</span>
+                      <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        {f.category}
+                      </span>
+                      <span className="text-[11px] text-stone-400">第 {f.sourceChapter} 章确立</span>
+                    </div>
+                    <p className="mt-1 text-sm font-medium">{f.fact}</p>
+                    {f.supersededNote && (
+                      <p className="mt-0.5 text-[11px] text-stone-400">变更说明：{f.supersededNote}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFactStatus(f.id)}
+                    className="shrink-0 rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] hover:bg-stone-100"
+                  >
+                    {f.status === "active" ? "标记过期" : "恢复生效"}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -277,6 +425,16 @@ export function MemoryLedgerView({
                   <ul className="space-y-1">
                     {audit.repeatedPatternsWarning.map((w, i) => (
                       <li key={i}>• {w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {audit.bannedConflictPatterns && audit.bannedConflictPatterns.length > 0 && (
+                <div className="mt-3 rounded-xl bg-rose-50 p-3 text-rose-900">
+                  <div className="mb-1 font-semibold">硬禁用同质桥段（已自动注入后续 Outliner）</div>
+                  <ul className="space-y-1">
+                    {audit.bannedConflictPatterns.map((b, i) => (
+                      <li key={i}>• {b}</li>
                     ))}
                   </ul>
                 </div>

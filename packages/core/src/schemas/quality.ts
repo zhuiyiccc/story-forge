@@ -16,6 +16,8 @@ export const LintIssueCodeSchema = z.enum([
   "telegraphic_prose",
   "lecture_dialogue",
   "dry_summary_pacing",
+  "micro_tic_over_budget",
+  "ending_motif_repeat",
 ]);
 
 export const LintIssueSchema = z.object({
@@ -42,6 +44,8 @@ export const StyleLintReportSchema = z.object({
     telegraphicRuns: z.number().int().nonnegative(),
     lectureDialogueCount: z.number().int().nonnegative(),
     avgWordsPerBeat: z.number().nonnegative(),
+    microTicCount: z.number().int().nonnegative().default(0),
+    endingMotifEchoCount: z.number().int().nonnegative().default(0),
   }),
   issues: z.array(LintIssueSchema),
 });

@@ -1,6 +1,7 @@
 import {
   StateExtractionDiffSchema,
   VolumeSummarySchema,
+  type CanonicalFact,
   type ChapterBeats,
   type ChapterSummary,
   type CharacterState,
@@ -18,7 +19,8 @@ import {
 } from "../core/closing-mode.js";
 import { ARCHIVIST_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
-const STATE_DIFF_HINT = `{
+function buildStateDiffHint(currentVolumeNumber: number): string {
+  return `{
   "chapterSummary": {
     "summary": "150-300字紧凑客观剧情摘要",
     "keyEvents": ["关键事件1", "关键事件2"],
@@ -28,12 +30,14 @@ const STATE_DIFF_HINT = `{
   "characterUpdates": [
     {
       "id": "现有角色id",
+      "gender": "male | female (仅当原档案为 unknown 且本章正文已明确性别时补充，否则省略)",
       "status": "alive | injured | missing | dead | captured (无变化可省略)",
       "location": "新地点(无变化可省略)",
       "currentGoal": "新目标(无变化可省略)",
-      "inventoryAdd": ["新获得物品"],
-      "inventoryRemove": ["失去/消耗物品"],
-      "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的情报"],
+      "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，禁止塞入整句笔记或已丢弃物品)"],
+      "inventoryRemove": ["失去/交出/消耗/归档的物品名称"],
+      "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的近期动态(精炼短句)"],
+      "coreFactsAdd": ["仅当出现影响全书的永久性硬设定/家庭软肋/身份真相时填入，普通进展勿填"],
       "relationshipUpdates": { "char_xxx": "变化后的关系简述" }
     }
   ],
@@ -41,7 +45,7 @@ const STATE_DIFF_HINT = `{
     {
       "id": "char_new_id",
       "name": "新出场重要角色姓名",
-      "gender": "male | female | unknown",
+      "gender": "male | female | unknown (尽量根据正文称呼与描写明确 male 或 female)",
       "aliases": [],
       "role": "supporting | minor | antagonist | major",
       "status": "alive",
@@ -52,14 +56,21 @@ const STATE_DIFF_HINT = `{
       "currentGoal": "当前目标",
       "inventory": [],
       "knownFacts": [],
+      "coreFacts": [],
       "relationships": {}
     }
   ],
   "newForeshadowing": [
-    { "summary": "仅填真正全新的核心伏笔(每章最多0-2条，已有线索请用foreshadowingUpdates)", "clues": ["具体线索"], "targetResolveVolume": 1 }
+    { "summary": "仅填真正全新的核心伏笔(每章最多0-2条，已有线索请用foreshadowingUpdates)", "clues": ["具体线索"], "targetResolveVolume": ${currentVolumeNumber} }
   ],
   "foreshadowingUpdates": [
     { "id": "现有伏笔id如fs_001", "status": "hinted | resolved | abandoned", "clueAdd": "新进展", "resolutionNote": "回收或关闭说明" }
+  ],
+  "canonicalFactsAdd": [
+    { "category": "timeline | number | rule | identity | item_custody | location", "fact": "本章首次确立的全书硬事实(如精确案号/时间戳/人物年龄学段/关键道具当前持有者，0-4条)" }
+  ],
+  "canonicalFactsSupersede": [
+    { "id": "旧硬事实id如cf_001", "reason": "仅当原道具归属变更或旧信息被推翻时填写" }
   ],
   "timelineAdvance": {
     "daysElapsed": 0,
@@ -67,6 +78,7 @@ const STATE_DIFF_HINT = `{
     "majorEventNote": "若发生重大事件可记一句，否则省略"
   }
 }`;
+}
 
 const VOLUME_SUMMARY_HINT = `{
   "volumeNumber": 1,
@@ -82,6 +94,7 @@ export interface ExtractStateInput {
   finalBody: string;
   characters: CharacterState[];
   foreshadowing: ForeshadowingItem[];
+  canonicalFacts?: CanonicalFact[];
   timeline: TimelineState;
   closingContext?: VolumeClosingContext;
 }
@@ -89,16 +102,22 @@ export interface ExtractStateInput {
 export async function extractChapterStateDiff(
   input: ExtractStateInput,
 ): Promise<{ diff: StateExtractionDiff; reasoning?: string }> {
+  const stateDiffHint = buildStateDiffHint(input.beats.volumeNumber);
   const existingChars = input.characters
-    .map(
-      (c) =>
-        `- ${c.id} | ${c.name} | 状态:${c.status} | 位置:${c.location} | 物品:[${c.inventory.join("、")}]`,
-    )
+    .map((c) => {
+      const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
+      return `- ${c.id} | ${c.name}(性别:${g}) | 状态:${c.status} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
+    })
     .join("\n");
 
   const openFs = input.foreshadowing
     .filter((f) => f.status === "open" || f.status === "hinted")
     .map((f) => `- ${f.id}（第${f.plantedChapter}章，${f.status}）：${f.summary}`)
+    .join("\n");
+
+  const activeCanonicalFacts = (input.canonicalFacts ?? [])
+    .filter((f) => f.status === "active")
+    .map((f) => `- ${f.id}（${f.category}，第${f.sourceChapter}章）：${f.fact}`)
     .join("\n");
 
   const closingDirective = input.closingContext
@@ -115,11 +134,14 @@ export async function extractChapterStateDiff(
     "【当前未回收伏笔清单（更新时请使用精确 id）】",
     openFs || "无",
     "",
+    "【当前已确立的全书硬事实账本（勿重复新增，仅在变更/推翻时用 canonicalFactsSupersede）】",
+    activeCanonicalFacts || "无",
+    "",
     `================ 第 ${input.beats.chapterNumber} 章《${input.beats.title}》终稿正文 ================`,
     input.finalBody,
     "",
     "请严格抽取本章增量状态变更包（仅输出纯 JSON）：",
-    STATE_DIFF_HINT,
+    stateDiffHint,
   ].join("\n");
 
   const result = await generateStructured({
@@ -130,7 +152,7 @@ export async function extractChapterStateDiff(
       { role: "user", content: userPrompt },
     ],
     schema: StateExtractionDiffSchema,
-    schemaHint: STATE_DIFF_HINT,
+    schemaHint: stateDiffHint,
     label: `archivist:ch-${input.beats.chapterNumber}`,
   });
 

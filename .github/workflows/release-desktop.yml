@@ -24,7 +24,7 @@ jobs:
             artifact_paths: |
               apps/desktop/release/*.exe
           - name: macos-arm64-x64
-            os: macos-14
+            os: macos-latest
             electron_builder_args: --mac --arm64 --x64 -c electron-builder.yml --publish never
             artifact_name: story-forge-macos
             artifact_paths: |

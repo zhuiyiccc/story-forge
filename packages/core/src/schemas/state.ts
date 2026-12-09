@@ -31,7 +31,7 @@ export const CharacterStateSchema = z.object({
   currentGoal: z.string().min(1),
   inventory: z.array(z.string()).default([]),
   knownFacts: z.array(z.string()).default([]),
-  relationships: z.record(z.string()).default({}),
+  relationships: z.record(z.string(), z.string()).default({}),
   lastAppearedChapter: z.number().int().nonnegative().default(0),
 });
 
@@ -101,7 +101,7 @@ export const StateExtractionDiffSchema = z.object({
         inventoryAdd: z.array(z.string()).default([]),
         inventoryRemove: z.array(z.string()).default([]),
         knownFactsAdd: z.array(z.string()).default([]),
-        relationshipUpdates: z.record(z.string()).default({}),
+        relationshipUpdates: z.record(z.string(), z.string()).default({}),
       }),
     )
     .default([]),

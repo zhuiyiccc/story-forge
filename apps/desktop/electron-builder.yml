@@ -1,7 +1,7 @@
 appId: ai.storyforge.desktop
 productName: Story Forge
 copyright: Copyright © 2026 Story Forge
-electronVersion: "35.7.5"
+electronVersion: "45.6.2"
 npmRebuild: false
 buildDependenciesFromSource: false
 directories:

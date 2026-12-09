@@ -1,4 +1,4 @@
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import type { AgentRole } from "../schemas/index.js";
 import type { ChatMessage, LLMCallResult, LLMGateway } from "./gateway.js";
 
@@ -6,7 +6,7 @@ export interface StructuredGenerateOptions<T> {
   gateway: LLMGateway;
   role: AgentRole;
   messages: ChatMessage[];
-  schema: ZodType<T, ZodTypeDef, unknown>;
+  schema: ZodType<T>;
   schemaHint: string;
   maxRepairAttempts?: number;
   maxTokensOverride?: number;
@@ -35,10 +35,10 @@ export function extractJsonText(raw: string): string {
   return trimmed;
 }
 
-function formatZodError(error: { issues: Array<{ path: (string | number)[]; message: string }> }): string {
+function formatZodError(error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
   return error.issues
     .slice(0, 15)
-    .map((issue) => `- ${issue.path.length > 0 ? issue.path.join(".") : "<root>"}: ${issue.message}`)
+    .map((issue) => `- ${issue.path.length > 0 ? issue.path.map(String).join(".") : "<root>"}: ${issue.message}`)
     .join("\n");
 }
 

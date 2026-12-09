@@ -16,7 +16,7 @@
     "test:watch": "vitest",
     "cli": "tsx packages/cli/src/index.ts",
     "server": "tsx apps/server/src/index.ts",
-    "dev:web": "vite --config apps/web/vite.config.ts apps/web",
+    "dev:web": "npm run dev --workspace=@story-forge/web",
     "start": "node apps/server/dist/index.js",
     "desktop:dev": "npm run dev --workspace=@story-forge/desktop",
     "desktop:pack": "npm run pack --workspace=@story-forge/desktop",
@@ -27,7 +27,7 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.3",
-    "vitest": "^3.1.1"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

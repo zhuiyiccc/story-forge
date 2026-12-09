@@ -23,7 +23,7 @@ export const RunStateSchema = z.object({
   currentStage: RunStageSchema.default("OUTLINE"),
   completedChapters: z.number().int().nonnegative().default(0),
   rewriteAttempt: z.number().int().nonnegative().default(0),
-  usage: UsageStatsSchema.default({}),
+  usage: UsageStatsSchema.prefault({}),
   updatedAt: z.string(),
 });
 

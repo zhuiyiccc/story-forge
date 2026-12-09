@@ -68,7 +68,7 @@ const RollbackBodySchema = z.object({
 });
 
 const UpdateModelsBodySchema = z.object({
-  providers: z.record(ProviderConfigSchema),
+  providers: z.record(z.string(), ProviderConfigSchema),
   models: z.object({
     architect: ModelRouteSchema,
     outliner: ModelRouteSchema,

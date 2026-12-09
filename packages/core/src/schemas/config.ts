@@ -50,9 +50,9 @@ export const StyleConfigSchema = z.object({
       ideal: z.number().int().min(1000).default(2600),
       max: z.number().int().min(1200).default(3400),
     })
-    .default({}),
-  antiRepetition: AntiRepetitionConfigSchema.default({}),
-  antiDryness: AntiDrynessConfigSchema.default({}),
+    .prefault({}),
+  antiRepetition: AntiRepetitionConfigSchema.prefault({}),
+  antiDryness: AntiDrynessConfigSchema.prefault({}),
 });
 
 export const NovelConfigSchema = z.object({
@@ -65,7 +65,7 @@ export const NovelConfigSchema = z.object({
   auditIntervalChapters: z.number().int().min(3).max(15).default(5),
   volumeClosingWindow: z.number().int().min(1).max(3).default(1),
   openEnding: z.boolean().default(false),
-  providers: z.record(ProviderConfigSchema),
+  providers: z.record(z.string(), ProviderConfigSchema),
   models: z.object({
     architect: ModelRouteSchema,
     outliner: ModelRouteSchema,
@@ -82,8 +82,8 @@ export const NovelConfigSchema = z.object({
       requestTimeoutMs: z.number().int().min(10_000).default(120_000),
       maxApiRetries: z.number().int().min(0).max(8).default(4),
     })
-    .default({}),
-  style: StyleConfigSchema.default({}),
+    .prefault({}),
+  style: StyleConfigSchema.prefault({}),
 });
 
 export type ModelRoute = z.infer<typeof ModelRouteSchema>;

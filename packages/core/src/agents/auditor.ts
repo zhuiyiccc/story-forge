@@ -1,0 +1,102 @@
+import {
+  ArcAuditReportSchema,
+  type ArcAuditReport,
+  type BookOutline,
+  type ChapterSummary,
+  type ForeshadowingItem,
+  type VolumeOutline,
+} from "../schemas/index.js";
+import type { LLMGateway } from "../llm/gateway.js";
+import { generateStructured } from "../llm/structured.js";
+import { AUDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+
+const ARC_AUDIT_HINT = `{
+  "auditedAtChapter": 6,
+  "driftAssessment": "on_track | minor_drift | major_drift",
+  "summary": "当前进度与本卷大纲偏差评估(100-250字)",
+  "overdueForeshadowingIds": ["fs_001"],
+  "foreshadowingIdsToClose": [
+    { "id": "fs_011", "status": "abandoned | resolved", "reason": "与fs_010重复合并 / 已在前文证实" }
+  ],
+  "repeatedPatternsWarning": ["近期重复的桥段/节奏或章末收尾模板提示"],
+  "pacingAdjustments": ["对接下来 3-5 章的节奏与变奏建议"],
+  "updatedUpcomingSketches": [
+    { "chapterNumber": 6, "workingTitle": "调整后章名", "summary": "调整后简纲", "conflictPattern": "新冲突模式" }
+  ]
+}`;
+
+export interface AuditStoryArcInput {
+  gateway: LLMGateway;
+  upcomingChapter: number;
+  bookOutline: BookOutline;
+  volumeOutline: VolumeOutline;
+  recentSummaries: ChapterSummary[];
+  foreshadowing: ForeshadowingItem[];
+}
+
+export async function auditStoryArc(
+  input: AuditStoryArcInput,
+): Promise<{ report: ArcAuditReport; reasoning?: string }> {
+  const openFs = input.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted");
+  const upcomingSketches = input.volumeOutline.chapterSketches.filter(
+    (sk) => sk.chapterNumber >= input.upcomingChapter && sk.chapterNumber < input.upcomingChapter + 5,
+  );
+
+  const userPrompt = [
+    `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移复盘：`,
+    "",
+    `【全书结局锚点】${input.bookOutline.endingAnchor}`,
+    `【本卷核心矛盾】${input.volumeOutline.mainConflict}`,
+    "【本卷里程碑】",
+    input.volumeOutline.milestones
+      .map((m) => `- 约第${m.targetChapter}章：${m.event}（伏笔：${m.mustResolveForeshadowing.join(",") || "无"}）`)
+      .join("\n"),
+    "",
+    "【近期实际已写章节摘要与桥段标签】",
+    input.recentSummaries
+      .slice(-8)
+      .map(
+        (s) =>
+          `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}/桥段:${s.conflictPattern}]：${s.summary}`,
+      )
+      .join("\n"),
+    "",
+    "【尚未回收的伏笔账本】",
+    openFs.length > 0
+      ? openFs
+          .map(
+            (f) =>
+              `- ${f.id}（第${f.plantedChapter}章埋设，目标卷=${f.targetResolveVolume ?? "未定"}，状态=${f.status}）：${f.summary}`,
+          )
+          .join("\n")
+      : "无",
+    "",
+    "【原计划未来 5 章简纲】",
+    upcomingSketches
+      .map((sk) => `- 第${sk.chapterNumber}章《${sk.workingTitle}》[${sk.conflictPattern}]：${sk.summary}`)
+      .join("\n") || "无",
+    "",
+    "请严格按以下 JSON 结构输出复盘报告：",
+    ARC_AUDIT_HINT,
+  ].join("\n");
+
+  const result = await generateStructured({
+    gateway: input.gateway,
+    role: "auditor",
+    messages: [
+      { role: "system", content: AUDITOR_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    schema: ArcAuditReportSchema,
+    schemaHint: ARC_AUDIT_HINT,
+    label: `auditor:ch-${input.upcomingChapter}`,
+  });
+
+  return {
+    report: {
+      ...result.data,
+      auditedAtChapter: input.upcomingChapter,
+    },
+    reasoning: result.reasoningContent,
+  };
+}

@@ -1,0 +1,741 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import YAML from "yaml";
+import {
+  ArcAuditReportSchema,
+  BookOutlineSchema,
+  ChapterBeatsSchema,
+  ChapterReviewLogSchema,
+  ChapterSummarySchema,
+  CharacterStateSchema,
+  ForeshadowingItemSchema,
+  NovelConfigSchema,
+  RunStateSchema,
+  TimelineStateSchema,
+  VolumeOutlineSchema,
+  VolumeSummarySchema,
+  type ArcAuditReport,
+  type BookOutline,
+  type ChapterBeats,
+  type ChapterReviewLog,
+  type ChapterSummary,
+  type CharacterState,
+  type ForeshadowingItem,
+  type NovelConfig,
+  type RunState,
+  type TimelineState,
+  type VolumeOutline,
+  type VolumeSummary,
+} from "../schemas/index.js";
+import { z } from "zod";
+import { buildEpubBuffer } from "../export/epub.js";
+
+export interface HistorySearchHit {
+  chapterNumber: number;
+  title: string;
+  excerpt: string;
+  score: number;
+}
+
+export interface ChapterTempWorkspace {
+  beats?: ChapterBeats;
+  draft?: string;
+  polished?: string;
+  rewriteAttempt?: number;
+}
+
+export interface NovelRepository {
+  readonly rootDir: string;
+  exists(): Promise<boolean>;
+  initStructure(): Promise<void>;
+
+  readConfig(): Promise<NovelConfig>;
+  writeConfig(config: NovelConfig): Promise<void>;
+
+  readWorldBible(): Promise<string>;
+  writeWorldBible(markdown: string): Promise<void>;
+
+  readStyleGuide(): Promise<string>;
+  writeStyleGuide(markdown: string): Promise<void>;
+
+  readBookOutline(): Promise<BookOutline>;
+  writeBookOutline(outline: BookOutline): Promise<void>;
+
+  readVolumeOutline(volumeNumber: number): Promise<VolumeOutline | null>;
+  writeVolumeOutline(outline: VolumeOutline): Promise<void>;
+
+  readChapterBeats(chapterNumber: number): Promise<ChapterBeats | null>;
+  writeChapterBeats(beats: ChapterBeats): Promise<void>;
+
+  readCharacters(): Promise<CharacterState[]>;
+  writeCharacters(characters: CharacterState[]): Promise<void>;
+
+  readForeshadowing(): Promise<ForeshadowingItem[]>;
+  writeForeshadowing(items: ForeshadowingItem[]): Promise<void>;
+
+  readTimeline(): Promise<TimelineState>;
+  writeTimeline(timeline: TimelineState): Promise<void>;
+
+  readRunState(): Promise<RunState>;
+  writeRunState(state: RunState): Promise<void>;
+
+  readChapterSummaries(): Promise<ChapterSummary[]>;
+  appendChapterSummary(summary: ChapterSummary): Promise<void>;
+  writeChapterSummaries(summaries: ChapterSummary[]): Promise<void>;
+
+  readVolumeSummaries(): Promise<VolumeSummary[]>;
+  writeVolumeSummaries(summaries: VolumeSummary[]): Promise<void>;
+
+  readChapterText(chapterNumber: number): Promise<string | null>;
+  writeChapterText(chapterNumber: number, title: string, body: string): Promise<void>;
+  listChapterNumbers(): Promise<number[]>;
+
+  writeReviewLog(log: ChapterReviewLog): Promise<void>;
+  readReviewLog(chapterNumber: number): Promise<ChapterReviewLog | null>;
+  listVolumeNumbers(): Promise<number[]>;
+
+  writeAuditReport(report: ArcAuditReport): Promise<void>;
+  listAuditReports(): Promise<ArcAuditReport[]>;
+  writeReasoningLog(label: string, content: string): Promise<void>;
+  appendWarning(message: string): Promise<void>;
+  readWarnings(): Promise<string[]>;
+
+  // Temp staging for crash recovery
+  readTempFile(chapterNumber: number, name: string): Promise<string | null>;
+  writeTempFile(chapterNumber: number, name: string, content: string): Promise<void>;
+  clearTempDir(chapterNumber: number): Promise<void>;
+
+  // Snapshots & Rollback
+  saveSnapshot(chapterNumber: number): Promise<void>;
+  rollbackToChapter(targetChapter: number): Promise<void>;
+
+  // History Search (SQLite FTS5 when available, pure TS fallback otherwise)
+  rebuildSearchIndex(): Promise<void>;
+  searchHistory(keywords: string[], excludeAfterChapter: number, limit?: number): Promise<HistorySearchHit[]>;
+
+  // Export manuscript
+  exportManuscript(format: "txt" | "md"): Promise<string>;
+  exportEpub(): Promise<Buffer>;
+}
+
+function pad3(n: number): string {
+  return String(n).padStart(3, "0");
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+async function fileExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function atomicWrite(targetPath: string, content: string): Promise<void> {
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`,
+  );
+  await fs.writeFile(tmpPath, content, "utf8");
+  await fs.rename(tmpPath, targetPath);
+}
+
+interface SqliteDatabaseLike {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    run(...params: unknown[]): unknown;
+    all(...params: unknown[]): Array<Record<string, unknown>>;
+  };
+  close(): void;
+}
+
+async function openNodeSqlite(dbPath: string): Promise<SqliteDatabaseLike | null> {
+  try {
+    const mod = (await import("node:sqlite")) as {
+      DatabaseSync?: new (location: string) => SqliteDatabaseLike;
+    };
+    if (!mod.DatabaseSync) return null;
+    return new mod.DatabaseSync(dbPath);
+  } catch {
+    return null;
+  }
+}
+
+export class FileSystemNovelRepository implements NovelRepository {
+  constructor(public readonly rootDir: string) {}
+
+  private p(...parts: string[]): string {
+    return path.join(this.rootDir, ...parts);
+  }
+
+  async exists(): Promise<boolean> {
+    return fileExists(this.p("novel.config.yaml"));
+  }
+
+  async initStructure(): Promise<void> {
+    const dirs = [
+      this.p("bible"),
+      this.p("outlines", "chapters"),
+      this.p("state", "snapshots"),
+      this.p("summaries"),
+      this.p("chapters"),
+      this.p("logs", "reviews"),
+      this.p("logs", "audits"),
+      this.p("logs", "reasoning"),
+      this.p(".tmp"),
+    ];
+    await Promise.all(dirs.map((d) => fs.mkdir(d, { recursive: true })));
+  }
+
+  async readConfig(): Promise<NovelConfig> {
+    const raw = await fs.readFile(this.p("novel.config.yaml"), "utf8");
+    return NovelConfigSchema.parse(YAML.parse(raw));
+  }
+
+  async writeConfig(config: NovelConfig): Promise<void> {
+    const validated = NovelConfigSchema.parse(config);
+    await atomicWrite(this.p("novel.config.yaml"), YAML.stringify(validated));
+  }
+
+  async readWorldBible(): Promise<string> {
+    return fs.readFile(this.p("bible", "world.md"), "utf8");
+  }
+
+  async writeWorldBible(markdown: string): Promise<void> {
+    await atomicWrite(this.p("bible", "world.md"), markdown.trim() + "\n");
+  }
+
+  async readStyleGuide(): Promise<string> {
+    return fs.readFile(this.p("bible", "style-guide.md"), "utf8");
+  }
+
+  async writeStyleGuide(markdown: string): Promise<void> {
+    await atomicWrite(this.p("bible", "style-guide.md"), markdown.trim() + "\n");
+  }
+
+  async readBookOutline(): Promise<BookOutline> {
+    const raw = await fs.readFile(this.p("bible", "book-outline.json"), "utf8");
+    return BookOutlineSchema.parse(JSON.parse(raw));
+  }
+
+  async writeBookOutline(outline: BookOutline): Promise<void> {
+    const validated = BookOutlineSchema.parse(outline);
+    await atomicWrite(this.p("bible", "book-outline.json"), JSON.stringify(validated, null, 2) + "\n");
+  }
+
+  async readVolumeOutline(volumeNumber: number): Promise<VolumeOutline | null> {
+    const filePath = this.p("outlines", `vol-${pad2(volumeNumber)}.json`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    return VolumeOutlineSchema.parse(JSON.parse(raw));
+  }
+
+  async writeVolumeOutline(outline: VolumeOutline): Promise<void> {
+    const validated = VolumeOutlineSchema.parse(outline);
+    await atomicWrite(
+      this.p("outlines", `vol-${pad2(outline.volumeNumber)}.json`),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readChapterBeats(chapterNumber: number): Promise<ChapterBeats | null> {
+    const filePath = this.p("outlines", "chapters", `ch-${pad3(chapterNumber)}.json`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    return ChapterBeatsSchema.parse(JSON.parse(raw));
+  }
+
+  async writeChapterBeats(beats: ChapterBeats): Promise<void> {
+    const validated = ChapterBeatsSchema.parse(beats);
+    await atomicWrite(
+      this.p("outlines", "chapters", `ch-${pad3(beats.chapterNumber)}.json`),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readCharacters(): Promise<CharacterState[]> {
+    const filePath = this.p("state", "characters.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(CharacterStateSchema).parse(JSON.parse(raw));
+  }
+
+  async writeCharacters(characters: CharacterState[]): Promise<void> {
+    const validated = z.array(CharacterStateSchema).parse(characters);
+    await atomicWrite(this.p("state", "characters.json"), JSON.stringify(validated, null, 2) + "\n");
+  }
+
+  async readForeshadowing(): Promise<ForeshadowingItem[]> {
+    const filePath = this.p("state", "foreshadowing.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(ForeshadowingItemSchema).parse(JSON.parse(raw));
+  }
+
+  async writeForeshadowing(items: ForeshadowingItem[]): Promise<void> {
+    const validated = z.array(ForeshadowingItemSchema).parse(items);
+    await atomicWrite(
+      this.p("state", "foreshadowing.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readTimeline(): Promise<TimelineState> {
+    const filePath = this.p("state", "timeline.json");
+    if (!(await fileExists(filePath))) {
+      return TimelineStateSchema.parse({});
+    }
+    const raw = await fs.readFile(filePath, "utf8");
+    return TimelineStateSchema.parse(JSON.parse(raw));
+  }
+
+  async writeTimeline(timeline: TimelineState): Promise<void> {
+    const validated = TimelineStateSchema.parse(timeline);
+    await atomicWrite(this.p("state", "timeline.json"), JSON.stringify(validated, null, 2) + "\n");
+  }
+
+  async readRunState(): Promise<RunState> {
+    const filePath = this.p("state", "run-state.json");
+    if (!(await fileExists(filePath))) {
+      return RunStateSchema.parse({ updatedAt: new Date().toISOString() });
+    }
+    const raw = await fs.readFile(filePath, "utf8");
+    return RunStateSchema.parse(JSON.parse(raw));
+  }
+
+  async writeRunState(state: RunState): Promise<void> {
+    const validated = RunStateSchema.parse({
+      ...state,
+      updatedAt: new Date().toISOString(),
+    });
+    await atomicWrite(this.p("state", "run-state.json"), JSON.stringify(validated, null, 2) + "\n");
+  }
+
+  async readChapterSummaries(): Promise<ChapterSummary[]> {
+    const filePath = this.p("summaries", "chapters.jsonl");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    const lines = raw
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    return lines.map((line) => ChapterSummarySchema.parse(JSON.parse(line)));
+  }
+
+  async appendChapterSummary(summary: ChapterSummary): Promise<void> {
+    const existing = await this.readChapterSummaries();
+    const filtered = existing.filter((s) => s.chapterNumber !== summary.chapterNumber);
+    filtered.push(ChapterSummarySchema.parse(summary));
+    filtered.sort((a, b) => a.chapterNumber - b.chapterNumber);
+    await this.writeChapterSummaries(filtered);
+  }
+
+  async writeChapterSummaries(summaries: ChapterSummary[]): Promise<void> {
+    const validated = summaries
+      .map((s) => ChapterSummarySchema.parse(s))
+      .sort((a, b) => a.chapterNumber - b.chapterNumber);
+    const content = validated.map((s) => JSON.stringify(s)).join("\n") + (validated.length ? "\n" : "");
+    await atomicWrite(this.p("summaries", "chapters.jsonl"), content);
+  }
+
+  async readVolumeSummaries(): Promise<VolumeSummary[]> {
+    const filePath = this.p("summaries", "volumes.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(VolumeSummarySchema).parse(JSON.parse(raw));
+  }
+
+  async writeVolumeSummaries(summaries: VolumeSummary[]): Promise<void> {
+    const validated = z.array(VolumeSummarySchema).parse(summaries);
+    await atomicWrite(
+      this.p("summaries", "volumes.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readChapterText(chapterNumber: number): Promise<string | null> {
+    const filePath = this.p("chapters", `ch-${pad3(chapterNumber)}.md`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    // Strip leading "# 第X章 ..." heading when returning pure body text
+    const lines = raw.split("\n");
+    if (lines[0]?.startsWith("# ")) {
+      return lines.slice(1).join("\n").trim();
+    }
+    return raw.trim();
+  }
+
+  async writeChapterText(chapterNumber: number, title: string, body: string): Promise<void> {
+    const heading = `# 第${chapterNumber}章 ${title}`;
+    const full = `${heading}\n\n${body.trim()}\n`;
+    await atomicWrite(this.p("chapters", `ch-${pad3(chapterNumber)}.md`), full);
+  }
+
+  async listChapterNumbers(): Promise<number[]> {
+    const dir = this.p("chapters");
+    if (!(await fileExists(dir))) return [];
+    const entries = await fs.readdir(dir);
+    const nums: number[] = [];
+    for (const entry of entries) {
+      const m = entry.match(/^ch-(\d+)\.md$/);
+      if (m?.[1]) nums.push(Number.parseInt(m[1], 10));
+    }
+    return nums.sort((a, b) => a - b);
+  }
+
+  async listVolumeNumbers(): Promise<number[]> {
+    const dir = this.p("outlines");
+    if (!(await fileExists(dir))) return [];
+    const entries = await fs.readdir(dir);
+    const nums: number[] = [];
+    for (const entry of entries) {
+      const m = entry.match(/^vol-(\d+)\.json$/);
+      if (m?.[1]) nums.push(Number.parseInt(m[1], 10));
+    }
+    return nums.sort((a, b) => a - b);
+  }
+
+  async writeReviewLog(log: ChapterReviewLog): Promise<void> {
+    const validated = ChapterReviewLogSchema.parse(log);
+    await atomicWrite(
+      this.p("logs", "reviews", `ch-${pad3(log.chapterNumber)}.json`),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readReviewLog(chapterNumber: number): Promise<ChapterReviewLog | null> {
+    const filePath = this.p("logs", "reviews", `ch-${pad3(chapterNumber)}.json`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    return ChapterReviewLogSchema.parse(JSON.parse(raw));
+  }
+
+  async writeAuditReport(report: ArcAuditReport): Promise<void> {
+    const validated = ArcAuditReportSchema.parse(report);
+    await atomicWrite(
+      this.p("logs", "audits", `audit-ch-${pad3(report.auditedAtChapter)}.json`),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async listAuditReports(): Promise<ArcAuditReport[]> {
+    const dir = this.p("logs", "audits");
+    if (!(await fileExists(dir))) return [];
+    const entries = (await fs.readdir(dir))
+      .filter((f) => /^audit-ch-\d+\.json$/.test(f))
+      .sort();
+    const reports: ArcAuditReport[] = [];
+    for (const file of entries) {
+      const raw = await fs.readFile(path.join(dir, file), "utf8");
+      reports.push(ArcAuditReportSchema.parse(JSON.parse(raw)));
+    }
+    return reports;
+  }
+
+  async writeReasoningLog(label: string, content: string): Promise<void> {
+    const safeLabel = label.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    await atomicWrite(this.p("logs", "reasoning", `${stamp}-${safeLabel}.txt`), content + "\n");
+  }
+
+  async appendWarning(message: string): Promise<void> {
+    const line = `[${new Date().toISOString()}] ${message}\n`;
+    const filePath = this.p("logs", "warnings.log");
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.appendFile(filePath, line, "utf8");
+  }
+
+  async readWarnings(): Promise<string[]> {
+    const filePath = this.p("logs", "warnings.log");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return raw
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+  }
+
+  async readTempFile(chapterNumber: number, name: string): Promise<string | null> {
+    const filePath = this.p(".tmp", `ch-${pad3(chapterNumber)}`, name);
+    if (!(await fileExists(filePath))) return null;
+    return fs.readFile(filePath, "utf8");
+  }
+
+  async writeTempFile(chapterNumber: number, name: string, content: string): Promise<void> {
+    await atomicWrite(this.p(".tmp", `ch-${pad3(chapterNumber)}`, name), content);
+  }
+
+  async clearTempDir(chapterNumber: number): Promise<void> {
+    const dir = this.p(".tmp", `ch-${pad3(chapterNumber)}`);
+    if (await fileExists(dir)) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async saveSnapshot(chapterNumber: number): Promise<void> {
+    const snapDir = this.p("state", "snapshots", `ch-${pad3(chapterNumber)}`);
+    await fs.mkdir(snapDir, { recursive: true });
+    const filesToCopy: Array<[string, string]> = [
+      [this.p("state", "characters.json"), path.join(snapDir, "characters.json")],
+      [this.p("state", "foreshadowing.json"), path.join(snapDir, "foreshadowing.json")],
+      [this.p("state", "timeline.json"), path.join(snapDir, "timeline.json")],
+      [this.p("summaries", "chapters.jsonl"), path.join(snapDir, "chapters.jsonl")],
+      [this.p("summaries", "volumes.json"), path.join(snapDir, "volumes.json")],
+    ];
+    for (const [src, dest] of filesToCopy) {
+      if (await fileExists(src)) {
+        const content = await fs.readFile(src, "utf8");
+        await atomicWrite(dest, content);
+      }
+    }
+  }
+
+  async rollbackToChapter(targetChapter: number): Promise<void> {
+    if (targetChapter < 0) {
+      throw new Error("targetChapter must be >= 0");
+    }
+    const snapDir = this.p("state", "snapshots", `ch-${pad3(targetChapter)}`);
+    if (!(await fileExists(snapDir))) {
+      throw new Error(
+        `Snapshot for chapter ${targetChapter} not found at ${snapDir}. Cannot rollback safely.`,
+      );
+    }
+
+    const restoreMap: Array<[string, string]> = [
+      [path.join(snapDir, "characters.json"), this.p("state", "characters.json")],
+      [path.join(snapDir, "foreshadowing.json"), this.p("state", "foreshadowing.json")],
+      [path.join(snapDir, "timeline.json"), this.p("state", "timeline.json")],
+      [path.join(snapDir, "chapters.jsonl"), this.p("summaries", "chapters.jsonl")],
+      [path.join(snapDir, "volumes.json"), this.p("summaries", "volumes.json")],
+    ];
+    for (const [src, dest] of restoreMap) {
+      if (await fileExists(src)) {
+        const content = await fs.readFile(src, "utf8");
+        await atomicWrite(dest, content);
+      }
+    }
+
+    // Defensively ensure summaries/chapters.jsonl never retains entries past targetChapter
+    const restoredSummaries = await this.readChapterSummaries();
+    await this.writeChapterSummaries(
+      restoredSummaries.filter((s) => s.chapterNumber <= targetChapter),
+    );
+
+    // Delete chapters, chapter beats, snapshots, and reviews strictly after targetChapter
+    const chapterNums = await this.listChapterNumbers();
+    for (const num of chapterNums) {
+      if (num > targetChapter) {
+        await fs.rm(this.p("chapters", `ch-${pad3(num)}.md`), { force: true });
+        await fs.rm(this.p("outlines", "chapters", `ch-${pad3(num)}.json`), { force: true });
+        await fs.rm(this.p("logs", "reviews", `ch-${pad3(num)}.json`), { force: true });
+        await fs.rm(this.p("state", "snapshots", `ch-${pad3(num)}`), {
+          recursive: true,
+          force: true,
+        });
+      }
+    }
+
+    // Clean any in-progress temp dirs
+    await fs.rm(this.p(".tmp"), { recursive: true, force: true });
+    await fs.mkdir(this.p(".tmp"), { recursive: true });
+
+    const prevRunState = await this.readRunState();
+    await this.writeRunState({
+      currentChapter: targetChapter + 1,
+      currentStage: "OUTLINE",
+      completedChapters: targetChapter,
+      rewriteAttempt: 0,
+      usage: prevRunState.usage,
+      updatedAt: new Date().toISOString(),
+    });
+
+    await this.rebuildSearchIndex();
+  }
+
+  async rebuildSearchIndex(): Promise<void> {
+    const dbPath = this.p("state", "index.sqlite");
+    const db = await openNodeSqlite(dbPath);
+    if (!db) return;
+
+    try {
+      db.exec(`
+        DROP TABLE IF EXISTS chapter_fts;
+        CREATE VIRTUAL TABLE chapter_fts USING fts5(
+          chapter_number UNINDEXED,
+          title,
+          summary,
+          body,
+          tokenize = 'trigram'
+        );
+      `);
+
+      const summaries = await this.readChapterSummaries();
+      const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
+      const chapterNums = await this.listChapterNumbers();
+      const insertStmt = db.prepare(
+        "INSERT INTO chapter_fts (chapter_number, title, summary, body) VALUES (?, ?, ?, ?)",
+      );
+
+      for (const num of chapterNums) {
+        const body = (await this.readChapterText(num)) ?? "";
+        const sum = summaryMap.get(num);
+        insertStmt.run(
+          num,
+          sum?.title ?? `第${num}章`,
+          sum ? `${sum.summary}\n${sum.keyEvents.join("；")}` : "",
+          body,
+        );
+      }
+    } catch {
+      // Fallback gracefully if trigram tokenizer or sqlite FTS5 is unavailable in current build
+    } finally {
+      db.close();
+    }
+  }
+
+  async searchHistory(
+    keywords: string[],
+    excludeAfterChapter: number,
+    limit = 3,
+  ): Promise<HistorySearchHit[]> {
+    const cleanKeywords = keywords
+      .map((k) => k.trim())
+      .filter((k) => k.length >= 2)
+      .slice(0, 8);
+    if (cleanKeywords.length === 0) return [];
+
+    // Try SQLite FTS5 trigram search first
+    const dbPath = this.p("state", "index.sqlite");
+    if (await fileExists(dbPath)) {
+      const db = await openNodeSqlite(dbPath);
+      if (db) {
+        try {
+          const query = cleanKeywords
+            .map((k) => `"${k.replace(/"/g, "")}"`)
+            .join(" OR ");
+          const rows = db
+            .prepare(
+              `SELECT chapter_number, title, snippet(chapter_fts, 3, '【', '】', '…', 24) as excerpt, bm25(chapter_fts) as rank
+               FROM chapter_fts
+               WHERE chapter_fts MATCH ? AND CAST(chapter_number AS INTEGER) <= ?
+               ORDER BY rank
+               LIMIT ?`,
+            )
+            .all(query, excludeAfterChapter, limit);
+
+          if (rows.length > 0) {
+            return rows.map((row) => ({
+              chapterNumber: Number(row.chapter_number),
+              title: String(row.title ?? ""),
+              excerpt: String(row.excerpt ?? ""),
+              score: Math.abs(Number(row.rank ?? 0)),
+            }));
+          }
+        } catch {
+          // Fall through to pure TS fallback search
+        } finally {
+          db.close();
+        }
+      }
+    }
+
+    // Pure TS deterministic fallback search over older summaries & chapters
+    const summaries = (await this.readChapterSummaries()).filter(
+      (s) => s.chapterNumber <= excludeAfterChapter,
+    );
+    const hits: HistorySearchHit[] = [];
+    for (const s of summaries) {
+      const body = (await this.readChapterText(s.chapterNumber)) ?? "";
+      const corpus = `${s.title}\n${s.summary}\n${s.keyEvents.join(" ")}\n${body}`;
+      let score = 0;
+      let firstMatchIdx = -1;
+      for (const kw of cleanKeywords) {
+        const idx = corpus.indexOf(kw);
+        if (idx !== -1) {
+          score += kw.length;
+          if (firstMatchIdx === -1) firstMatchIdx = idx;
+        }
+      }
+      if (score > 0) {
+        const start = Math.max(0, firstMatchIdx - 40);
+        const excerpt = corpus.slice(start, start + 180).replace(/\s+/g, " ").trim();
+        hits.push({
+          chapterNumber: s.chapterNumber,
+          title: s.title,
+          excerpt,
+          score,
+        });
+      }
+    }
+
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  async exportManuscript(format: "txt" | "md"): Promise<string> {
+    const config = await this.readConfig();
+    const summaries = await this.readChapterSummaries();
+    const titleByChapter = new Map(summaries.map((s) => [s.chapterNumber, s.title]));
+    const chapterNums = await this.listChapterNumbers();
+
+    const parts: string[] = [];
+    if (format === "md") {
+      parts.push(`# ${config.title}\n`);
+    } else {
+      parts.push(`《${config.title}》\n`);
+    }
+
+    for (const num of chapterNums) {
+      const body = (await this.readChapterText(num)) ?? "";
+      const title = titleByChapter.get(num) ?? `第${num}章`;
+      if (format === "md") {
+        parts.push(`\n## 第${num}章 ${title}\n\n${body}\n`);
+      } else {
+        parts.push(`\n第${num}章 ${title}\n\n${body}\n`);
+      }
+    }
+
+    return parts.join("\n").trim() + "\n";
+  }
+
+  async exportEpub(): Promise<Buffer> {
+    const [config, bookOutline, summaries, chapterNums] = await Promise.all([
+      this.readConfig(),
+      this.readBookOutline().catch(() => null),
+      this.readChapterSummaries(),
+      this.listChapterNumbers(),
+    ]);
+    const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
+    const volTitleMap = new Map(
+      (bookOutline?.volumes ?? []).map((v) => [v.volumeNumber, v.title]),
+    );
+
+    const chapters = [];
+    for (const num of chapterNums) {
+      const body = (await this.readChapterText(num)) ?? "";
+      const sum = summaryMap.get(num);
+      const volumeNumber =
+        sum?.volumeNumber ?? Math.floor((num - 1) / config.chaptersPerVolume) + 1;
+      chapters.push({
+        chapterNumber: num,
+        volumeNumber,
+        volumeTitle: volTitleMap.get(volumeNumber),
+        title: sum?.title ?? `第${num}章`,
+        body,
+      });
+    }
+
+    return buildEpubBuffer({
+      title: config.title,
+      genre: config.genre,
+      premise: config.premise,
+      slug: config.slug,
+      chapters,
+    });
+  }
+}

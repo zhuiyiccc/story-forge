@@ -1,0 +1,22 @@
+appId: ai.storyforge.desktop
+productName: Story Forge 墨工坊
+directories:
+  output: release
+files:
+  - dist/**/*
+  - preload.cjs
+  - package.json
+extraResources:
+  - from: ../web/dist
+    to: web-dist
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+linux:
+  target:
+    - AppImage

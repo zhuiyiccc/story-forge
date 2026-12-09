@@ -1,0 +1,27 @@
+{
+  "name": "@story-forge/server",
+  "version": "0.3.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@story-forge/core": "*",
+    "dotenv": "^16.5.0",
+    "hono": "^4.7.8",
+    "yaml": "^2.7.1",
+    "zod": "^3.24.2"
+  }
+}

@@ -1,0 +1,129 @@
+import { z } from "zod";
+
+export const LintIssueCodeSchema = z.enum([
+  "truncated_ending",
+  "word_count_low",
+  "word_count_high",
+  "tier1_cliche",
+  "tier2_cliche_over_budget",
+  "rolling_ban_hit",
+  "intra_ngram_repeat",
+  "sentence_opener_repeat",
+  "cross_chapter_echo",
+  "telling_density_high",
+  "exposition_wall",
+  "cliche_ending_wrap",
+  "telegraphic_prose",
+  "lecture_dialogue",
+  "dry_summary_pacing",
+]);
+
+export const LintIssueSchema = z.object({
+  code: LintIssueCodeSchema,
+  severity: z.enum(["hard", "warn"]),
+  channel: z.enum(["narration", "dialogue", "chapter"]),
+  paragraphIndex: z.number().int().nonnegative().optional(),
+  snippet: z.string(),
+  detail: z.string(),
+});
+
+export const StyleLintReportSchema = z.object({
+  wordCount: z.number().int().nonnegative(),
+  score: z.number().min(0).max(100),
+  verdict: z.enum(["HARD_FAIL", "NEEDS_POLISH", "CLEAN"]),
+  metrics: z.object({
+    tier1Count: z.number().int().nonnegative(),
+    tier2Count: z.number().int().nonnegative(),
+    rollingBanHits: z.number().int().nonnegative(),
+    intraRepeatPhrases: z.number().int().nonnegative(),
+    crossChapterEchoCount: z.number().int().nonnegative(),
+    tellingPer1kChars: z.number().nonnegative(),
+    expositionWallCount: z.number().int().nonnegative(),
+    telegraphicRuns: z.number().int().nonnegative(),
+    lectureDialogueCount: z.number().int().nonnegative(),
+    avgWordsPerBeat: z.number().nonnegative(),
+  }),
+  issues: z.array(LintIssueSchema),
+});
+
+export const CriticReviewSchema = z.object({
+  pass: z.boolean(),
+  overallScore: z.number().min(0).max(100),
+  naturalnessScore: z.number().min(0).max(100),
+  continuityErrors: z
+    .array(
+      z.object({
+        severity: z.enum(["critical", "minor"]),
+        paragraphIndex: z.number().int().nonnegative().optional(),
+        description: z.string(),
+        fixSuggestion: z.string(),
+      }),
+    )
+    .default([]),
+  oocIssues: z
+    .array(
+      z.object({
+        character: z.string(),
+        description: z.string(),
+      }),
+    )
+    .default([]),
+  bloatIssues: z
+    .array(
+      z.object({
+        paragraphIndex: z.number().int().nonnegative(),
+        type: z.enum([
+          "recap",
+          "semantic_repeat",
+          "over_explaining",
+          "filler_dialogue",
+          "preachy_ending",
+        ]),
+        quote: z.string(),
+        trimAdvice: z.string(),
+      }),
+    )
+    .default([]),
+  naturalnessIssues: z
+    .array(
+      z.object({
+        paragraphIndex: z.number().int().nonnegative(),
+        type: z.enum([
+          "robotic_dialogue",
+          "telegraphic_summary",
+          "same_voice_characters",
+          "missing_sensory_anchor",
+        ]),
+        quote: z.string(),
+        polishAdvice: z.string(),
+      }),
+    )
+    .default([]),
+  beatCoverage: z.object({
+    coveredCount: z.number().int().nonnegative(),
+    missingBeats: z.array(z.string()).default([]),
+  }),
+  revisionInstructions: z.string().default(""),
+});
+
+export const ChapterReviewLogSchema = z.object({
+  chapterNumber: z.number().int().positive(),
+  title: z.string(),
+  attempts: z.number().int().positive(),
+  prePolishLint: StyleLintReportSchema,
+  criticReview: CriticReviewSchema,
+  lineEditorApplied: z.boolean(),
+  lineEditorDecision: z.enum(["applied", "skipped_clean", "skipped_off", "reverted_guard"]),
+  postPolishLint: StyleLintReportSchema.optional(),
+  wordCountBeforePolish: z.number().int().nonnegative(),
+  wordCountAfterPolish: z.number().int().nonnegative(),
+  finalScore: z.number(),
+  warnings: z.array(z.string()).default([]),
+  recordedAt: z.string(),
+});
+
+export type LintIssueCode = z.infer<typeof LintIssueCodeSchema>;
+export type LintIssue = z.infer<typeof LintIssueSchema>;
+export type StyleLintReport = z.infer<typeof StyleLintReportSchema>;
+export type CriticReview = z.infer<typeof CriticReviewSchema>;
+export type ChapterReviewLog = z.infer<typeof ChapterReviewLogSchema>;

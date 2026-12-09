@@ -1,0 +1,18 @@
+{
+  "name": "@story-forge/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "story-forge": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "@story-forge/core": "*",
+    "commander": "^13.1.0",
+    "dotenv": "^16.5.0",
+    "picocolors": "^1.1.1"
+  }
+}

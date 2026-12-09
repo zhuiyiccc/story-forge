@@ -1,0 +1,366 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FileSystemNovelRepository,
+  StoryOrchestrator,
+  createDefaultNovelConfig,
+  type EngineEvent,
+  type LLMCallRequest,
+  type LLMCallResult,
+  type LLMGateway,
+  type UsageStats,
+} from "../src/index.js";
+
+function makeSolidBody(chapterNum: number, withCliche = false): string {
+  const clicheLine = withCliche
+    ? "\n\n屋里空气仿佛凝固，陈砚嘴角勾起一抹不易察觉的弧度，盯着桌上的名单。"
+    : "";
+
+  if (chapterNum === 1) {
+    return [
+      "铁轨震动传进脚底，陈砚把领口拉高两寸，盯着远方昏黄的信号灯。海港夜雾比先前更浓，港务局钟楼敲过十一下，远处集装箱吊臂的红灯在云层下若隐若现。",
+      "“你来晚了七分钟。”林霜把半冷的豆浆推到桌角，没抬头看门，只拿铅笔在图纸边敲了敲，“巡防队刚换完岗，南门那边多加了一组探照灯。”",
+      "“路上碰到辆没牌照的面包车，多绕了两道弯。”陈砚拉开木椅坐下，甩掉袖口雨水，“周明留下的三号箱单核对完了没有？”",
+      "林霜把一页折过角的蓝图推过来，食指点在靠近码头的虚线方框上：“核对到一半就发现不对劲。报关单写的是农机零件，可毛重比正常标重沉了四成，而且接货人签字笔迹跟上个月报废的那批船用阀一模一样。”",
+      "“也就是说，货从来没离过港。”陈砚端起豆浆抿了一口，已经彻底凉透，带着淡淡焦糊味，“对方借着转运名义，把东西倒进了自己租下的冷库。”",
+      "窗外忽然掠过一束车灯，把墙上挂着的港区潮汐表照得惨白。林霜顺手拉严百叶窗，声音压低半拍：“更麻烦的是，冷库管理员老何今早请了病假，家里电话一直没人接。我托老同学查过医保记录，仁济医院压根没他的挂号单。”",
+      "陈砚把图纸折成巴掌大小塞进内袋，从腰间摸出备用手电试了试开关：“今晚潮水两点退到最低，冷库西侧排水渠的铁栅栏去年台风冲松过两根。我们从水路绕过去，看看里面到底堆着什么。”",
+      "“你疯了？西渠水深过腰，这天儿下去半小时腿就得抽筋。”林霜抓起椅背上的防水外套，动作却一点没慢，“行吧，算我倒霉。先说好，只拍照片不碰锁，真撞见巡夜的，各跑各的。”",
+      `两人一前一后穿过堆满空塑料筐的后巷，湿冷风顺着墙缝灌进来，墙根野猫受惊窜上矮墙，碰翻了一只铁皮罐头，哐当滚出老远。陈砚抬手示意林霜停步，侧耳听了三秒，确认巷口没有脚步声跟来，才继续往排水渠暗门摸去。${clicheLine}`,
+      "刚摸到铁栅栏外缘，手电微光扫过水面浮油，陈砚一眼瞥见栅栏底部绑着半截崭新的尼龙捆扎带，切口齐整，显然不到两小时前刚有人从里面剪断过原锁。",
+    ].join("\n\n");
+  }
+
+  if (chapterNum === 2) {
+    return [
+      "“把绳扣挂紧了，下面石板全是油泥。”林霜蹲在水泥护栏边，指尖发白地拽着尼龙牵引绳，额前碎发被夜风吹得贴在眉骨上。",
+      "陈砚踩着生锈爬梯一点点往下挪，胶底鞋蹭过湿滑砖壁发出闷响。渠底积水只淹到小腿肚，却冷得像刚化开的冰碴。他贴着拱形涵洞往前摸了二十多米，头顶忽然传来一阵低沉的压缩机启动震动，震得砖缝里的灰尘簌簌往下落。",
+      "“上面就是二号冰库，”陈砚对着衣领里的微型耳麦低声报点，“通风井铁网拧着四颗新铆钉，不是旧件。”",
+      "“别硬撬，听动静。”耳麦里夹杂着电流杂音，林霜语速很快，“北侧卸货台刚开进一台挂车，司机没熄火，驾驶室里坐着两个穿港务马甲的壮汉。我数过车牌尾号，跟上周报停的冷藏车队对上了。”",
+      "陈砚收起扳手，顺着涵洞边缘的检修台阶往上爬到通风百叶后方。叶片缝隙透出冷白荧光灯，他眯眼往里扫了一圈，原本应该堆满海产纸箱的货架空了大半，中央空地上并排摆着六只涂满军绿防锈漆的铝合金密封箱，箱体侧边贴着鲜红的防潮封条。",
+      "两名穿厚棉服的搬运工正拿撬棍起开最左侧箱盖，里面露出的并非鱼货，而是裹在黑色减震海绵里的精密光学镜头组件。穿黑皮夹克的工头站在一旁核对清单，手腕一翻露出半块破损表盘。",
+      "“动作麻利点，三点半驳船靠岸，耽误了交货谁都兜不住。”工头把夹板往腋下一夹，吐了口白雾，“刚才南门那边说有个多事的条子在查老何，老板交代了，今晚卸完这批就撤掉二号库租赁合同。”",
+      "陈砚屏住呼吸，把手机调成静音贴近百叶缝隙，连续拍下四张高清照片，重点对准密封箱侧面的序列号与工头手腕上那块裂纹表盘。刚准备收回手机，脚下湿滑铁梯忽然发出轻微嘎吱声。",
+      "他立刻紧贴潮湿砖壁，把肩胛骨压进阴影死角，右手顺势扣住生锈扶手稳住重心。下方冷风机恰好发出一次沉闷的换气轰鸣，刚好压住了铁梯余震。",
+      "“什么声音？”搬运工停下撬棍朝高处张望了两眼，“是不是野猫钻进通风道了？”",
+      "“别瞎琢磨，赶紧封箱装车。”工头把清单拍回搬运工胸口，自己却仍抬着手电光柱直直扫过百叶缝隙，冷光擦着陈砚帽檐掠了过去。",
+      "足足僵持了五秒，光柱才缓缓垂回地面。冰库铁门滑开的轰隆声再次响起，叉车倒车蜂鸣刺耳地回荡在空荡厂房里。陈砚趁机倒退两级台阶，把手机揣回贴身内袋，指尖沿着冰凉墙砖迅速滑回暗渠通道。",
+    ].join("\n\n");
+  }
+
+  return [
+    "配电间铁门没反锁，陈砚侧身闪进去顺手扣上门栓，靠着冰冷配电柜缓了两口呼吸。值班台电热水壶的指示灯还亮着保温红光，桌角摊开的交接本上停着半行没写完的钢笔字，墨迹边缘甚至还没完全干透。",
+    "“我进配电间了，冰库里那帮人刚听见响动，正拿手电往西渠绕。”陈砚迅速翻拍交接本上的两页记录，指腹抹过旁边半凉的陶瓷杯，“工头戴着裂纹老表，跟棚屋老头形容的送箱人完全吻合。”",
+    "“别恋战，东侧废品站门口有辆送奶三轮刚停下，我把巡夜保安引到地磅房那边了。”林霜在耳麦里压着嗓子，背景隐约能听见铁门哗啦响，“两分钟内从配电间后窗出来，过了三点巡逻车就要沿着主干道合拢。”",
+    "陈砚刚合上交接本，眼角余光扫到废纸篓里揉成一团的粉色医院处方笺。他伸手捡起展平，抬头赫然印着仁济医院急诊药房，开药时间是昨天深夜十一点四十，患者签名栏写着一个陌生的假名，但医生签章编号却让他立刻顿住。",
+    "那是周明主治医师的工号。",
+    `走廊外急促的皮靴声由远及近，手电白光从门缝底下直直切进来，把水泥地照出一道刺眼亮线。陈砚将处方笺团进掌心塞入内袋，反手拉开墙角旧工具箱，顺手抄起一把沉甸甸的绝缘钳。${clicheLine}`,
+    "门把手被人猛地往下拧了两下，撞在门栓上哐哐作响。门外传出工头压低的骂声，紧接着是钥匙串碰撞的清脆叮当声。",
+    "陈砚没等锁芯转动，踩着配电柜顶沿撑开高窗插销，翻身滚上窗外斜坡铁皮雨棚。雨棚发出沉闷晃动，他借势滑落进半人高的荒草丛，头也不回朝东侧废品站亮着昏黄车灯的三轮车冲了过去。",
+    "跳上后斗帆布篷的瞬间，林霜一拧电门拐进主路阴影，回头丢来一条干毛巾：“照片到手了？再晚十秒你就可以直接去跟老何作伴了。”",
+  ].join("\n\n");
+}
+
+function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
+  const calls: string[] = [];
+  let usage: UsageStats = {
+    totalPromptTokens: 0,
+    totalCacheHitTokens: 0,
+    totalCompletionTokens: 0,
+    estimatedCostUsd: 0,
+  };
+  let listener: ((e: EngineEvent) => void) | undefined;
+
+  const gateway: LLMGateway = {
+    setEventListener(l) {
+      listener = l;
+    },
+    getUsage: () => ({ ...usage }),
+    loadUsage: (u) => {
+      usage = { ...u };
+    },
+    async complete(req: LLMCallRequest): Promise<LLMCallResult> {
+      const label = req.label ?? req.role;
+      calls.push(label);
+
+      let content = "{}";
+      if (label === "architect:init") {
+        content = JSON.stringify({
+          worldMarkdown: "# 雾港世界观\n\n一座终年潮湿多雾的工业海港城市，港区由巡防队与各大船运财团共同把持。任何私自潜入码头禁区的行为都会触发严密封锁与追查，所有证据和情报都必须付出真实风险、靠实地潜伏与交易换取，不存在任何无代价破局手段。",
+          styleGuideMarkdown: "# 文风规范\n\n冷峻写实的现代都市悬疑质感，第三人称限知视角。旁白保持克制与具象感官细节，杜绝抽象心理翻译和说教总结；人物对白追求生活气、潜台词与鲜明的个人声线差异，严禁千人一面。",
+          bookOutline: {
+            premise: "调查员陈砚在工业海港追查失踪箱单背后的走私黑链。",
+            theme: "利益与底线",
+            protagonistArc: "从独行调查员成长为敢于正面掀桌的破局者",
+            endingAnchor: "在台风夜公海货轮上截获核心账本并揭开幕后保护伞",
+            volumes: [
+              {
+                volumeNumber: 1,
+                title: "雾港暗账",
+                chapterRange: [1, 5],
+                goal: "查明三号泊位失窃箱单真相",
+                climax: "冷库夜探遭遇围堵",
+                keyTurningPoint: "发现老何失踪与医院内鬼有关",
+              },
+            ],
+          },
+          firstVolumeOutline: {
+            volumeNumber: 1,
+            title: "雾港暗账",
+            mainConflict: "陈砚与林霜追踪假报关货箱，幕后势力步步封口",
+            milestones: [{ targetChapter: 3, event: "潜入冷库拿到铁证", mustResolveForeshadowing: [] }],
+            chapterSketches: [
+              { chapterNumber: 1, workingTitle: "停摆的挂钟", summary: "核对箱单发现破绽", conflictPattern: "信息比对" },
+              { chapterNumber: 2, workingTitle: "冷库通风井", summary: "夜探冷库闻到异常气味", conflictPattern: "潜入侦查" },
+              { chapterNumber: 3, workingTitle: "保温红灯", summary: "配电间发现未写完的交接本", conflictPattern: "现场博弈" },
+            ],
+          },
+          initialCharacters: [
+            {
+              id: "char_chenyan",
+              name: "陈砚",
+              aliases: [],
+              role: "protagonist",
+              status: "alive",
+              location: "雾港南区",
+              personalityCore: "冷静多疑，注重细节",
+              speechStyle: "短句直给，习惯用反问压迫对方",
+              voiceSamples: ["钥匙给你，话先说清楚。", "别绕弯子，货在哪？"],
+              currentGoal: "查清假报关单去向",
+              inventory: ["备用手电"],
+              knownFacts: ["三号泊位账目异常"],
+              relationships: { char_linshuang: "旧识搭档" },
+              lastAppearedChapter: 0,
+            },
+            {
+              id: "char_linshuang",
+              name: "林霜",
+              aliases: [],
+              role: "major",
+              status: "alive",
+              location: "老茶馆二楼",
+              personalityCore: "嘴硬心细，熟悉港口报关流程",
+              speechStyle: "语速快，喜欢带一点自嘲和抱怨但手脚麻利",
+              voiceSamples: ["你来晚了七分钟。", "先说好，只拍照片不碰锁。"],
+              currentGoal: "核实老何失踪原因",
+              inventory: ["港区蓝图"],
+              knownFacts: ["老何没有医院挂号记录"],
+              relationships: { char_chenyan: "合作调查" },
+              lastAppearedChapter: 0,
+            },
+          ],
+          initialTimeline: {
+            currentDay: 1,
+            timeOfDay: "深夜",
+            seasonOrDate: "十一月雨季",
+            recentEvents: [],
+          },
+          whitelistEntities: ["雾港", "三号泊位", "仁济医院", "巡防队"],
+        });
+      } else if (label.startsWith("outliner:ch-")) {
+        const ch = Number.parseInt(label.replace("outliner:ch-", ""), 10);
+        const openings = ["action", "dialogue", "detail"] as const;
+        const endings = ["reveal", "freeze_action", "hook_dialogue"] as const;
+        content = JSON.stringify({
+          chapterNumber: ch,
+          volumeNumber: 1,
+          title: `测试章节${ch}`,
+          povCharacter: "陈砚",
+          openingType: openings[(ch - 1) % openings.length],
+          endingType: endings[(ch - 1) % endings.length],
+          conflictPattern: `模式${ch}`,
+          featuredCharacters: ["char_chenyan", "char_linshuang"],
+          beats: [
+            { order: 1, sceneLocation: "茶馆", characters: ["陈砚", "林霜"], action: "核对蓝图", delta: "确认假报关货物仍在冷库" },
+            { order: 2, sceneLocation: "后巷", characters: ["陈砚", "林霜"], action: "避开巡逻车", delta: "顺利抵达排水渠入口" },
+            { order: 3, sceneLocation: "冷库外围", characters: ["陈砚", "林霜"], action: "发现异常痕迹", delta: "找到新线索指向内部接应者" },
+          ],
+          doNotRecap: ["不复述雾港工业背景"],
+          secretsDoNotRevealYet: ["最终保护伞姓名"],
+          foreshadowingToPlant: ch === 1 ? ["老何失踪去向"] : [],
+          foreshadowingToAdvanceOrResolve: [],
+          targetWordRange: [900, 2000],
+        });
+      } else if (label.startsWith("writer:draft:ch-")) {
+        const ch = Number.parseInt(label.replace("writer:draft:ch-", ""), 10);
+        // Chapter 1 intentionally contains a Tier 1 cliché so LineEditor runs surgically;
+        // Chapter 2 is completely clean so Surgical LineEditor skips it;
+        // Chapter 3 also triggers LineEditor, which will over-trim to test the safety guard!
+        content = makeSolidBody(ch, ch === 1 || ch === 3);
+      } else if (label.startsWith("critic:ch-")) {
+        const ch = Number.parseInt(label.replace("critic:ch-", ""), 10);
+        content = JSON.stringify({
+          pass: true,
+          overallScore: 88,
+          naturalnessScore: 90,
+          continuityErrors: [],
+          oocIssues: [],
+          bloatIssues:
+            ch === 1
+              ? [
+                  {
+                    paragraphIndex: 9,
+                    type: "semantic_repeat",
+                    quote: "屋里空气仿佛凝固，陈砚嘴角勾起一抹不易察觉的弧度",
+                    trimAdvice: "删去套话，改为具体视线动作",
+                  },
+                ]
+              : [],
+          naturalnessIssues: [],
+          beatCoverage: { coveredCount: 3, missingBeats: [] },
+          revisionInstructions: "",
+        });
+      } else if (label.startsWith("lineEditor:ch-")) {
+        const ch = Number.parseInt(label.replace("lineEditor:ch-", ""), 10);
+        if (ch === 1) {
+          // Surgical fix: removes cliché cleanly while keeping 98% of vivid prose intact
+          content = makeSolidBody(1, false);
+        } else {
+          // Chapter 3 simulates an over-aggressive editor slashing > 50% of the text -> safety guard must revert!
+          content = "陈砚和林霜核对了图纸，去了排水渠，发现配电间热水壶还亮着灯。";
+        }
+      } else if (label.startsWith("archivist:ch-")) {
+        const ch = Number.parseInt(label.replace("archivist:ch-", ""), 10);
+        content = JSON.stringify({
+          chapterSummary: {
+            summary: `第${ch}章中陈砚与林霜推进调查并在冷库附近发现关键线索。`,
+            keyEvents: [`第${ch}章发现新证据`],
+            unresolvedThreads: ["冷库内部藏匿物品"],
+          },
+          characterUpdates: [
+            {
+              id: "char_chenyan",
+              location: `冷库点位${ch}`,
+              inventoryAdd: [],
+              inventoryRemove: [],
+              knownFactsAdd: [`第${ch}章现场异常细节`],
+              relationshipUpdates: {},
+            },
+          ],
+          newCharacters: [],
+          newForeshadowing:
+            ch === 1
+              ? [{ summary: "冷库管理员老何失联", clues: ["仁济医院无挂号记录"], targetResolveVolume: 1 }]
+              : [],
+          foreshadowingUpdates: [],
+          timelineAdvance: {
+            daysElapsed: 0,
+            newTimeOfDay: "凌晨",
+            majorEventNote: `第${ch}章夜探推进`,
+          },
+        });
+      }
+
+      usage = {
+        totalPromptTokens: usage.totalPromptTokens + 500,
+        totalCacheHitTokens: usage.totalCacheHitTokens + 300,
+        totalCompletionTokens: usage.totalCompletionTokens + 300,
+        estimatedCostUsd: usage.estimatedCostUsd + 0.0005,
+      };
+      listener?.({
+        type: "llm_call_completed",
+        role: req.role,
+        model: "mock-deepseek",
+        promptTokens: 500,
+        cacheHitTokens: 300,
+        completionTokens: 300,
+        estimatedCostUsd: 0.0005,
+        durationMs: 10,
+        totalUsage: { ...usage },
+      });
+
+      return {
+        content,
+        model: "mock-deepseek",
+        promptTokens: 500,
+        cacheHitTokens: 300,
+        completionTokens: 300,
+        estimatedCostUsd: 0.0005,
+        durationMs: 10,
+      };
+    },
+  };
+
+  return { gateway, calls };
+}
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const d of tempDirs.splice(0)) {
+    await fs.rm(d, { recursive: true, force: true });
+  }
+});
+
+describe("StoryOrchestrator end-to-end pipeline", () => {
+  it("runs init, surgical polish, skip-clean, post-polish revert guard, search, export, and rollback", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-test-"));
+    tempDirs.push(tmpDir);
+
+    const repo = new FileSystemNovelRepository(tmpDir);
+    const { gateway } = createMockPipelineGateway();
+    const events: EngineEvent[] = [];
+
+    const config = createDefaultNovelConfig({
+      slug: "fog-harbor",
+      title: "雾港暗账",
+      genre: "都市悬疑",
+      premise: "调查员陈砚追查港口失踪货箱与背后走私黑链。",
+      targetTotalChapters: 5,
+      chaptersPerVolume: 5,
+    });
+    // Adjust word bounds for concise mock fixture
+    config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
+    config.style.antiDryness.minWordsPerBeat = 200;
+
+    const orchestrator = new StoryOrchestrator(repo, gateway, (e) => events.push(e));
+    await orchestrator.initProject(config);
+
+    expect(await repo.exists()).toBe(true);
+    expect((await repo.readCharacters()).length).toBe(2);
+
+    const summary = await orchestrator.runChapters({ chapters: 3 });
+    expect(summary.chaptersCompletedThisRun).toBe(3);
+    expect(summary.totalCompletedChapters).toBe(3);
+
+    // Verify surgical LineEditor decisions across the 3 chapters:
+    const review1 = await repo.readReviewLog(1);
+    const review2 = await repo.readReviewLog(2);
+    const review3 = await repo.readReviewLog(3);
+
+    // Ch1 had cliché -> LineEditor applied surgical fix cleanly
+    expect(review1?.lineEditorDecision).toBe("applied");
+    expect(review1?.postPolishLint?.metrics.tier1Count).toBe(0);
+
+    // Ch2 was clean & lively -> LineEditor skipped to preserve natural voice!
+    expect(review2?.lineEditorDecision).toBe("skipped_clean");
+    expect(review2?.lineEditorApplied).toBe(false);
+
+    // Ch3 LineEditor over-trimmed > 50% -> Safety Guard reverted to protect prose from becoming a dry outline!
+    expect(review3?.lineEditorDecision).toBe("reverted_guard");
+    expect(review3?.lineEditorApplied).toBe(false);
+    expect((await repo.readWarnings()).length).toBeGreaterThanOrEqual(1);
+
+    // Verify searchHistory works
+    const hits = await repo.searchHistory(["尼龙捆扎带"], 3, 3);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0]?.chapterNumber).toBe(1);
+
+    // Verify export
+    const exported = await repo.exportManuscript("txt");
+    expect(exported).toContain("《雾港暗账》");
+    expect(exported).toContain("第3章 测试章节3");
+
+    // Verify rollback to chapter 1 restores exact snapshot state
+    await repo.rollbackToChapter(1);
+    expect(await repo.listChapterNumbers()).toEqual([1]);
+    const charsAfterRollback = await repo.readCharacters();
+    const protag = charsAfterRollback.find((c) => c.id === "char_chenyan")!;
+    expect(protag.location).toBe("冷库点位1");
+    expect(protag.knownFacts).not.toContain("第3章现场异常细节");
+    expect((await repo.readRunState()).completedChapters).toBe(1);
+    expect((await repo.readRunState()).currentChapter).toBe(2);
+  });
+});

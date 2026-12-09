@@ -1,0 +1,24 @@
+{
+  "name": "@story-forge/desktop",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "electron .",
+    "pack": "electron-builder --dir -c electron-builder.yml",
+    "dist:mac": "electron-builder --mac -c electron-builder.yml",
+    "dist:win": "electron-builder --win -c electron-builder.yml",
+    "dist:linux": "electron-builder --linux -c electron-builder.yml"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@story-forge/server": "*",
+    "dotenv": "^16.5.0"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12"
+  }
+}

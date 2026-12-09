@@ -1,0 +1,348 @@
+import zlib from "node:zlib";
+
+export interface EpubChapterInput {
+  chapterNumber: number;
+  volumeNumber: number;
+  volumeTitle?: string;
+  title: string;
+  body: string;
+}
+
+export interface BuildEpubInput {
+  title: string;
+  author?: string;
+  genre: string;
+  premise: string;
+  slug: string;
+  chapters: EpubChapterInput[];
+  language?: string;
+}
+
+interface ZipEntry {
+  name: string;
+  data: Buffer;
+  storeOnly?: boolean; // EPUB spec requires "mimetype" to be stored uncompressed first
+}
+
+// Standard IEEE 802.3 CRC32 table for pure-Node ZIP packaging (zero external binary deps)
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]!) & 0xff]! ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function packZip(entries: ZipEntry[]): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+    const compressed = entry.storeOnly ? uncompressed : zlib.deflateRawSync(uncompressed);
+    const method = entry.storeOnly ? 0 : 8;
+
+    // Local file header (30 bytes + filename)
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0); // signature
+    localHeader.writeUInt16LE(20, 4); // version needed
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(0, 10); // mod time
+    localHeader.writeUInt16LE(0, 12); // mod date
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(uncompressed.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28); // extra len
+
+    localParts.push(localHeader, nameBuf, compressed);
+
+    // Central directory header (46 bytes + filename)
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(20, 6); // version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(uncompressed.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30); // extra len
+    centralHeader.writeUInt16LE(0, 32); // comment len
+    centralHeader.writeUInt16LE(0, 34); // disk number
+    centralHeader.writeUInt16LE(0, 36); // internal attrs
+    centralHeader.writeUInt32LE(0, 38); // external attrs
+    centralHeader.writeUInt32LE(offset, 42); // relative offset
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compressed.length;
+  }
+
+  const centralDirBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4); // disk number
+  eocd.writeUInt16LE(0, 6); // start disk
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDirBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20); // comment len
+
+  return Buffer.concat([...localParts, centralDirBuf, eocd]);
+}
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function renderChapterXhtml(ch: EpubChapterInput): string {
+  const heading = `第${ch.chapterNumber}章 ${ch.title}`;
+  const paragraphs = ch.body
+    .replace(/\r\n/g, "\n")
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `    <p>${escapeXml(p)}</p>`)
+    .join("\n");
+
+  const volBanner = ch.volumeTitle
+    ? `  <p class="vol-tag">第${ch.volumeNumber}卷 · ${escapeXml(ch.volumeTitle)}</p>\n`
+    : "";
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN" lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeXml(heading)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+${volBanner}  <h1>${escapeXml(heading)}</h1>
+${paragraphs}
+</body>
+</html>
+`;
+}
+
+export function buildEpubBuffer(input: BuildEpubInput): Buffer {
+  const lang = input.language ?? "zh-CN";
+  const author = input.author ?? "Story Forge 墨工坊";
+  const bookId = `urn:story-forge:${input.slug}`;
+  const modifiedIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+
+  const styleCss = `body {
+  font-family: "Songti SC", "STSong", "Noto Serif CJK SC", "PingFang SC", serif;
+  line-height: 1.85;
+  margin: 1.2em 1em;
+  color: #1c1917;
+}
+h1 {
+  font-size: 1.45em;
+  font-weight: 700;
+  margin: 0.4em 0 1.2em;
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid #d6d3d1;
+}
+.vol-tag {
+  font-size: 0.8em;
+  color: #78716c;
+  text-indent: 0;
+  margin: 0 0 0.3em;
+}
+p {
+  text-indent: 2em;
+  margin: 0 0 0.85em;
+  text-align: justify;
+}
+.title-page {
+  text-align: center;
+  margin-top: 22%;
+}
+.title-page h1 {
+  font-size: 2em;
+  border-bottom: none;
+}
+.title-page .meta {
+  text-indent: 0;
+  text-align: center;
+  color: #57534e;
+  font-size: 0.95em;
+}
+.title-page .premise {
+  text-indent: 0;
+  margin-top: 2em;
+  padding: 1em;
+  background: #f5f5f4;
+  border-radius: 6px;
+  font-size: 0.92em;
+  color: #44403c;
+}
+`;
+
+  const titleXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}" lang="${lang}">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeXml(input.title)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+  <div class="title-page">
+    <h1>${escapeXml(input.title)}</h1>
+    <p class="meta">${escapeXml(input.genre)} · 共 ${input.chapters.length} 章</p>
+    <p class="meta">创作引擎：${escapeXml(author)}</p>
+    <p class="premise">${escapeXml(input.premise)}</p>
+  </div>
+</body>
+</html>
+`;
+
+  const navItems = input.chapters
+    .map((ch) => {
+      const file = `ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`;
+      return `      <li><a href="${file}">第${ch.chapterNumber}章 ${escapeXml(ch.title)}</a></li>`;
+    })
+    .join("\n");
+
+  const navXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}">
+<head>
+  <meta charset="UTF-8" />
+  <title>目录</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+  <nav epub:type="toc" id="toc">
+    <h1>目录</h1>
+    <ol>
+      <li><a href="title.xhtml">扉页</a></li>
+${navItems}
+    </ol>
+  </nav>
+</body>
+</html>
+`;
+
+  const ncxPoints = input.chapters
+    .map((ch, idx) => {
+      const file = `ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`;
+      const order = idx + 2;
+      return `    <navPoint id="navPoint-${order}" playOrder="${order}">
+      <navLabel><text>第${ch.chapterNumber}章 ${escapeXml(ch.title)}</text></navLabel>
+      <content src="${file}" />
+    </navPoint>`;
+    })
+    .join("\n");
+
+  const tocNcx = `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="${escapeXml(bookId)}" />
+    <meta name="dtb:depth" content="1" />
+    <meta name="dtb:totalPageCount" content="0" />
+    <meta name="dtb:maxPageNumber" content="0" />
+  </head>
+  <docTitle><text>${escapeXml(input.title)}</text></docTitle>
+  <navMap>
+    <navPoint id="navPoint-1" playOrder="1">
+      <navLabel><text>扉页</text></navLabel>
+      <content src="title.xhtml" />
+    </navPoint>
+${ncxPoints}
+  </navMap>
+</ncx>
+`;
+
+  const manifestItems = input.chapters
+    .map((ch) => {
+      const id = `ch${String(ch.chapterNumber).padStart(3, "0")}`;
+      const href = `ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`;
+      return `    <item id="${id}" href="${href}" media-type="application/xhtml+xml" />`;
+    })
+    .join("\n");
+
+  const spineItems = input.chapters
+    .map((ch) => `    <itemref idref="ch${String(ch.chapterNumber).padStart(3, "0")}" />`)
+    .join("\n");
+
+  const contentOpf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId" xml:lang="${lang}">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="BookId">${escapeXml(bookId)}</dc:identifier>
+    <dc:title>${escapeXml(input.title)}</dc:title>
+    <dc:creator>${escapeXml(author)}</dc:creator>
+    <dc:language>${lang}</dc:language>
+    <dc:description>${escapeXml(input.premise)}</dc:description>
+    <dc:subject>${escapeXml(input.genre)}</dc:subject>
+    <meta property="dcterms:modified">${modifiedIso}</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />
+    <item id="css" href="style.css" media-type="text/css" />
+    <item id="title" href="title.xhtml" media-type="application/xhtml+xml" />
+${manifestItems}
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="title" />
+${spineItems}
+  </spine>
+</package>
+`;
+
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml" />
+  </rootfiles>
+</container>
+`;
+
+  const entries: ZipEntry[] = [
+    // EPUB spec mandates mimetype MUST be the first entry and stored uncompressed (method 0)
+    { name: "mimetype", data: Buffer.from("application/epub+zip", "ascii"), storeOnly: true },
+    { name: "META-INF/container.xml", data: Buffer.from(containerXml, "utf8") },
+    { name: "OEBPS/content.opf", data: Buffer.from(contentOpf, "utf8") },
+    { name: "OEBPS/nav.xhtml", data: Buffer.from(navXhtml, "utf8") },
+    { name: "OEBPS/toc.ncx", data: Buffer.from(tocNcx, "utf8") },
+    { name: "OEBPS/style.css", data: Buffer.from(styleCss, "utf8") },
+    { name: "OEBPS/title.xhtml", data: Buffer.from(titleXhtml, "utf8") },
+  ];
+
+  for (const ch of input.chapters) {
+    entries.push({
+      name: `OEBPS/ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`,
+      data: Buffer.from(renderChapterXhtml(ch), "utf8"),
+    });
+  }
+
+  return packZip(entries);
+}

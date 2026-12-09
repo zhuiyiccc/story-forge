@@ -1,0 +1,108 @@
+import type {
+  ChapterBeats,
+  CharacterState,
+  CriticReview,
+  StyleLintReport,
+} from "../schemas/index.js";
+import type { LLMGateway } from "../llm/gateway.js";
+import { formatFeaturedCharacters } from "../core/context-assembler.js";
+import { LINE_EDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+import { splitParagraphs } from "../quality/text-utils.js";
+
+export interface PolishChapterInput {
+  gateway: LLMGateway;
+  beats: ChapterBeats;
+  characters: CharacterState[];
+  draftBody: string;
+  lintReport: StyleLintReport;
+  criticReview: CriticReview;
+  rollingBanlist: string[];
+}
+
+function cleanPolishedOutput(raw: string): string {
+  let text = raw.trim();
+  const fenced = text.match(/^```(?:markdown|md|txt)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced?.[1]) {
+    text = fenced[1].trim();
+  }
+  const lines = text.split("\n");
+  if (lines[0] && /^(?:#\s*)?第\s*\d+\s*章/.test(lines[0].trim())) {
+    text = lines.slice(1).join("\n").trim();
+  }
+  // Remove accidental [P0] tags or stray Markdown bold markers (**text**)
+  return text
+    .replace(/^\[P\d+\]\s*/gm, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .trim();
+}
+
+export async function polishChapter(
+  input: PolishChapterInput,
+): Promise<{ body: string; reasoning?: string }> {
+  const numberedDraft = splitParagraphs(input.draftBody)
+    .map((p, idx) => `[P${idx}] ${p}`)
+    .join("\n\n");
+
+  const coreFacts = input.beats.beats
+    .map((b) => `${b.order}. ${b.action} → 关键变化：${b.delta}`)
+    .join("\n");
+
+  const surgeryList: string[] = [];
+  for (const iss of input.lintReport.issues) {
+    const pLoc = iss.paragraphIndex !== undefined ? `P${iss.paragraphIndex}` : "整章";
+    surgeryList.push(`- [Linter/${iss.code}] (${pLoc}) ${iss.detail}｜片段：「${iss.snippet}」`);
+  }
+  for (const b of input.criticReview.bloatIssues) {
+    surgeryList.push(
+      `- [去废话/${b.type}] (P${b.paragraphIndex}) 原句：「${b.quote}」→ 建议：${b.trimAdvice}`,
+    );
+  }
+  for (const n of input.criticReview.naturalnessIssues) {
+    surgeryList.push(
+      `- [保人味/${n.type}] (P${n.paragraphIndex}) 原句：「${n.quote}」→ 润色建议：${n.polishAdvice}`,
+    );
+  }
+  for (const err of input.criticReview.continuityErrors.filter((e) => e.severity === "minor")) {
+    const pLoc = err.paragraphIndex !== undefined ? `P${err.paragraphIndex}` : "局部";
+    surgeryList.push(`- [小瑕疵修正] (${pLoc}) ${err.description} → ${err.fixSuggestion}`);
+  }
+
+  const featuredVoices = formatFeaturedCharacters(
+    input.characters,
+    input.beats.featuredCharacters,
+  );
+
+  const userPrompt = [
+    `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
+    coreFacts,
+    "",
+    "【出场角色声线参考（润色对白时务必贴合）】",
+    featuredVoices,
+    "",
+    input.rollingBanlist.length > 0
+      ? `【旁白近期禁词（替换套话时避免踩入）】${input.rollingBanlist.join("、")}\n`
+      : "",
+    "【本次定点手术病灶清单（请只修改这些标出的段落/句段，其余自然段落保持原样）】",
+    surgeryList.length > 0 ? surgeryList.join("\n") : "无明确硬伤，仅做极轻度的语感顺滑。",
+    "",
+    "================ 待精修原稿（输出时请去掉 [P0] 编号标记） ================",
+    numberedDraft,
+    "",
+    "请直接输出精修后的完整章节正文（保留未标出病灶的鲜活段落，不要输出 [P0] 编号、章节标题或任何说明）：",
+  ].join("\n");
+
+  const result = await input.gateway.complete({
+    role: "lineEditor",
+    messages: [
+      { role: "system", content: LINE_EDITOR_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    label: `lineEditor:ch-${input.beats.chapterNumber}`,
+  });
+
+  return {
+    body: cleanPolishedOutput(result.content),
+    reasoning: result.reasoningContent,
+  };
+}

@@ -1,0 +1,510 @@
+import { useEffect, useState } from "react";
+import {
+  BookMarked,
+  CheckCircle2,
+  Cpu,
+  FileCode2,
+  FileText,
+  Layers,
+  Plus,
+  Save,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
+import { api } from "../api";
+import type {
+  BiblePayload,
+  ModelRouteItem,
+  ProviderConfigItem,
+  ProviderPreset,
+} from "../types";
+
+interface BibleEditorViewProps {
+  slug: string;
+  onSaved: () => void;
+}
+
+type SubTab = "world" | "style" | "outlines" | "models" | "config";
+type RoleKey = "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor";
+
+const ROLE_META: Array<{ key: RoleKey; label: string; desc: string }> = [
+  { key: "architect", label: "Architect · 总架构师", desc: "世界观、全书总纲与分卷规划（推荐强推理档）" },
+  { key: "outliner", label: "Outliner · 单章策划", desc: "L3 高密度节拍、开闭轮换与禁复述清单" },
+  { key: "writer", label: "Writer · 正文写手", desc: "正文撰写与返工（可单独换中文文笔最顺的模型）" },
+  { key: "critic", label: "Critic · 审校编辑", desc: "连续性、OOC、废话与人味自然度挑刺（推荐推理档）" },
+  { key: "lineEditor", label: "LineEditor · 定点精修", desc: "只动病灶段落，去套话同时保活人语感" },
+  { key: "archivist", label: "Archivist · 记忆沉淀", desc: "增量抽取角色状态、伏笔与时间线" },
+  { key: "auditor", label: "Arc Auditor · 防漂移校准", desc: "每 5 章审视偏差、催收与清理伏笔（推荐推理档）" },
+];
+
+export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
+  const [data, setData] = useState<BiblePayload | null>(null);
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [tab, setTab] = useState<SubTab>("world");
+  const [worldMd, setWorldMd] = useState("");
+  const [styleMd, setStyleMd] = useState("");
+  const [configYaml, setConfigYaml] = useState("");
+  const [providers, setProviders] = useState<Record<string, ProviderConfigItem>>({});
+  const [models, setModels] = useState<Record<RoleKey, ModelRouteItem> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadAll = () => {
+    Promise.all([api.getBible(slug), api.providerPresets()])
+      .then(([res, presetRes]) => {
+        setData(res);
+        setWorldMd(res.worldMarkdown);
+        setStyleMd(res.styleGuideMarkdown);
+        setConfigYaml(res.configYaml);
+        setProviders(res.config.providers);
+        setModels(res.config.models);
+        setPresets(presetRes.presets);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [slug]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      if (tab === "world") {
+        await api.saveBible(slug, { worldMarkdown: worldMd });
+      } else if (tab === "style") {
+        await api.saveBible(slug, { styleGuideMarkdown: styleMd });
+      } else if (tab === "config") {
+        await api.saveBible(slug, { configYaml });
+      } else if (tab === "models" && models) {
+        await api.saveModels(slug, { providers, models });
+      }
+      setStatusMsg({ ok: true, text: "已通过 Zod 校验并原子写入本地仓库文件。" });
+      loadAll();
+      onSaved();
+    } catch (err) {
+      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddPresetProvider = (preset: ProviderPreset) => {
+    setProviders((prev) => ({
+      ...prev,
+      [preset.id]: {
+        baseURL: preset.baseURL,
+        apiKeyEnv: preset.apiKeyEnv,
+        ...(preset.pricingPer1M ? { pricingPer1M: preset.pricingPer1M } : {}),
+      },
+    }));
+  };
+
+  const handleRemoveProvider = (providerId: string) => {
+    if (!models) return;
+    const inUse = Object.values(models).some((m) => m.provider === providerId);
+    if (inUse) {
+      setStatusMsg({
+        ok: false,
+        text: `Provider "${providerId}" 正被部分角色使用，请先切换对应角色的 Provider 后再删除。`,
+      });
+      return;
+    }
+    setProviders((prev) => {
+      const next = { ...prev };
+      delete next[providerId];
+      return next;
+    });
+  };
+
+  const updateRoleRoute = (role: RoleKey, patch: Partial<ModelRouteItem>) => {
+    setModels((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        [role]: { ...prev[role], ...patch },
+      };
+    });
+  };
+
+  if (!data) {
+    return <div className="py-16 text-center text-sm text-stone-500">正在加载设定与大纲...</div>;
+  }
+
+  const presetById = new Map(presets.map((p) => [p.id, p]));
+  const providerKeys = Object.keys(providers);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
+          {[
+            { id: "world" as const, label: "世界观 Bible", icon: BookMarked },
+            { id: "style" as const, label: "文风规范", icon: FileText },
+            { id: "outlines" as const, label: "总纲与分卷", icon: Layers },
+            { id: "models" as const, label: "多模型路由", icon: Cpu },
+            { id: "config" as const, label: "配置 YAML", icon: FileCode2 },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setStatusMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  tab === item.id
+                    ? "bg-stone-900 text-white"
+                    : "text-stone-600 hover:bg-stone-100"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {tab !== "outlines" && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" />
+            {saving ? "保存中..." : "保存修改"}
+          </button>
+        )}
+      </div>
+
+      {statusMsg && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs font-medium ${
+            statusMsg.ok
+              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+              : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+          }`}
+        >
+          {statusMsg.text}
+        </div>
+      )}
+
+      {tab === "world" && (
+        <div className="rounded-2xl border border-stone-200 bg-white p-5">
+          <p className="mb-3 text-xs text-stone-500">
+            对应文件：<code className="rounded bg-stone-100 px-1.5 py-0.5">bible/world.md</code>（作为静态前缀稳吃 DeepSeek 磁盘缓存）
+          </p>
+          <textarea
+            rows={22}
+            value={worldMd}
+            onChange={(e) => setWorldMd(e.target.value)}
+            className="w-full rounded-xl border border-stone-200 bg-stone-50 p-4 font-mono text-sm leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
+          />
+        </div>
+      )}
+
+      {tab === "style" && (
+        <div className="rounded-2xl border border-stone-200 bg-white p-5">
+          <p className="mb-3 text-xs text-stone-500">
+            对应文件：<code className="rounded bg-stone-100 px-1.5 py-0.5">bible/style-guide.md</code>
+          </p>
+          <textarea
+            rows={22}
+            value={styleMd}
+            onChange={(e) => setStyleMd(e.target.value)}
+            className="w-full rounded-xl border border-stone-200 bg-stone-50 p-4 font-mono text-sm leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
+          />
+        </div>
+      )}
+
+      {tab === "models" && models && (
+        <div className="space-y-5">
+          {/* Providers section */}
+          <section className="rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">模型厂商接入（OpenAI 兼容多 Provider 混跑）</h3>
+                <p className="mt-0.5 text-xs text-stone-500">
+                  API Key 只保存在本地 <code className="rounded bg-stone-100 px-1">.env</code> 环境变量中，前端界面不接触明文密钥。
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {presets
+                .filter((p) => !providers[p.id])
+                .map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleAddPresetProvider(preset)}
+                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs text-stone-700 hover:border-amber-300 hover:bg-amber-50"
+                  >
+                    <Plus className="h-3 w-3" />
+                    添加 {preset.label}
+                  </button>
+                ))}
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+              {Object.entries(providers).map(([id, cfg]) => {
+                const preset = presetById.get(id);
+                const envReady = preset ? preset.envDetected : false;
+                return (
+                  <div
+                    key={id}
+                    className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-stone-900">{id}</span>
+                        {preset && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+                              envReady
+                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                            }`}
+                          >
+                            {envReady ? (
+                              <>
+                                <CheckCircle2 className="h-3 w-3" /> Key 已就绪
+                              </>
+                            ) : (
+                              <>
+                                <TriangleAlert className="h-3 w-3" /> 待设 {cfg.apiKeyEnv}
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {providerKeys.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveProvider(id)}
+                          className="rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="移除此 Provider"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      <input
+                        value={cfg.baseURL}
+                        onChange={(e) =>
+                          setProviders((prev) => ({
+                            ...prev,
+                            [id]: { ...prev[id]!, baseURL: e.target.value },
+                          }))
+                        }
+                        className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 font-mono text-[11px]"
+                        placeholder="Base URL"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-stone-500">环境变量：</span>
+                        <input
+                          value={cfg.apiKeyEnv}
+                          onChange={(e) =>
+                            setProviders((prev) => ({
+                              ...prev,
+                              [id]: { ...prev[id]!, apiKeyEnv: e.target.value },
+                            }))
+                          }
+                          className="flex-1 rounded-lg border border-stone-200 bg-white px-2 py-1 font-mono text-[11px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 7-role routing matrix */}
+          <section className="rounded-2xl border border-stone-200 bg-white p-5">
+            <h3 className="text-sm font-bold text-stone-900">7 角色分路模型配置（规划逻辑与正文文笔解耦）</h3>
+            <p className="mt-0.5 text-xs text-stone-500">
+              例如：规划/审校/校准使用 DeepSeek Reasoner（逻辑严密），正文 Writer 单独切到 Qwen / Kimi / Claude / DeepSeek Chat 对比中文叙事质感。
+            </p>
+
+            <div className="mt-4 divide-y divide-stone-100">
+              {ROLE_META.map(({ key, label, desc }) => {
+                const route = models[key];
+                const preset = presetById.get(route.provider);
+                const listId = `models-list-${key}`;
+                return (
+                  <div
+                    key={key}
+                    className="grid grid-cols-1 items-center gap-3 py-3 md:grid-cols-12"
+                  >
+                    <div className="md:col-span-4">
+                      <div className="text-xs font-bold text-stone-900">{label}</div>
+                      <div className="text-[11px] text-stone-500">{desc}</div>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <select
+                        value={route.provider}
+                        onChange={(e) => {
+                          const nextProv = e.target.value;
+                          const suggested = presetById.get(nextProv)?.suggestedModels[0];
+                          updateRoleRoute(key, {
+                            provider: nextProv,
+                            ...(suggested ? { model: suggested } : {}),
+                          });
+                        }}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        {providerKeys.map((pk) => (
+                          <option key={pk} value={pk}>
+                            {pk}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <input
+                        list={listId}
+                        value={route.model}
+                        onChange={(e) => updateRoleRoute(key, { model: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-xs"
+                        placeholder="模型名"
+                      />
+                      {preset && (
+                        <datalist id={listId}>
+                          {preset.suggestedModels.map((m) => (
+                            <option key={m} value={m} />
+                          ))}
+                        </datalist>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 md:col-span-3">
+                      <label className="inline-flex shrink-0 items-center gap-1 text-xs text-stone-700">
+                        <input
+                          type="checkbox"
+                          checked={route.thinking}
+                          onChange={(e) =>
+                            updateRoleRoute(key, {
+                              thinking: e.target.checked,
+                              maxTokens: e.target.checked
+                                ? Math.max(route.maxTokens, 16384)
+                                : Math.min(route.maxTokens, 8192),
+                            })
+                          }
+                        />
+                        思考
+                      </label>
+                      {!route.thinking && (
+                        <input
+                          type="number"
+                          step="0.05"
+                          min={0}
+                          max={2}
+                          value={route.temperature ?? 0.7}
+                          onChange={(e) =>
+                            updateRoleRoute(key, { temperature: Number(e.target.value) })
+                          }
+                          title="Temperature"
+                          className="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"
+                        />
+                      )}
+                      <input
+                        type="number"
+                        step="1024"
+                        min={1024}
+                        max={65536}
+                        value={route.maxTokens}
+                        onChange={(e) =>
+                          updateRoleRoute(key, { maxTokens: Number(e.target.value) })
+                        }
+                        title="Max Tokens"
+                        className="w-20 rounded-lg border border-stone-300 px-2 py-1 text-xs"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "config" && (
+        <div className="rounded-2xl border border-stone-200 bg-white p-5">
+          <p className="mb-3 text-xs text-stone-500">
+            对应文件：<code className="rounded bg-stone-100 px-1.5 py-0.5">novel.config.yaml</code>
+            （可随时调整模型路由、`volumeClosingWindow`、`openEnding`、目标字数与额外禁用词，保存时自动执行 Zod 强校验）
+          </p>
+          <textarea
+            rows={26}
+            value={configYaml}
+            onChange={(e) => setConfigYaml(e.target.value)}
+            className="w-full rounded-xl border border-stone-200 bg-stone-950 p-4 font-mono text-xs leading-6 text-stone-100 focus:outline-none"
+          />
+        </div>
+      )}
+
+      {tab === "outlines" && (
+        <div className="space-y-5">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5">
+            <h3 className="text-sm font-bold text-stone-900">L1 全书总纲与结局锚点</h3>
+            <dl className="mt-3 space-y-2.5 text-sm">
+              <div>
+                <dt className="text-xs font-medium text-stone-500">核心卖点</dt>
+                <dd className="text-stone-800">{data.bookOutline.premise}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-stone-500">核心主题</dt>
+                <dd className="text-stone-800">{data.bookOutline.theme}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-stone-500">主角弧线</dt>
+                <dd className="text-stone-800">{data.bookOutline.protagonistArc}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-stone-500">结局锚点</dt>
+                <dd className="rounded-xl bg-amber-50 p-3 text-stone-800 ring-1 ring-amber-200/80">
+                  {data.bookOutline.endingAnchor}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          {data.volumes.map((vol) => (
+            <section key={vol.volumeNumber} className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="border-b border-stone-100 pb-3">
+                <h3 className="text-base font-bold text-stone-900">
+                  L2 第 {vol.volumeNumber} 卷：《{vol.title}》
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">{vol.mainConflict}</p>
+              </div>
+              <div className="mt-4 divide-y divide-stone-100">
+                {vol.chapterSketches.map((sk) => (
+                  <div key={sk.chapterNumber} className="py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-stone-900">
+                        第 {sk.chapterNumber} 章《{sk.workingTitle}》
+                      </span>
+                      <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
+                        {sk.conflictPattern}
+                      </span>
+                    </div>
+                    <p className="mt-1 leading-relaxed text-stone-600">{sk.summary}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

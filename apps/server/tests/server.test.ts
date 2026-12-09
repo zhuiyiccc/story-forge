@@ -1,0 +1,254 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FileSystemNovelRepository,
+  createDefaultNovelConfig,
+} from "@story-forge/core";
+import { createServerApp } from "../src/app.js";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const d of tempDirs.splice(0)) {
+    await fs.rm(d, { recursive: true, force: true });
+  }
+});
+
+async function seedTestNovel(novelsRoot: string, slug: string): Promise<void> {
+  const repo = new FileSystemNovelRepository(path.join(novelsRoot, slug));
+  await repo.initStructure();
+  const cfg = createDefaultNovelConfig({
+    slug,
+    title: "测试书目",
+    genre: "都市悬疑",
+    premise: "用来验证本地跨端 API 服务接口的测试小说项目。",
+    targetTotalChapters: 10,
+    chaptersPerVolume: 5,
+  });
+  await repo.writeConfig(cfg);
+  await repo.writeWorldBible("# 世界观\n\n一座海港城市，所有行动都有硬规则与代价。");
+  await repo.writeStyleGuide("# 文风\n\n克制写实，活人对话，零 AI 套话。");
+  await repo.writeBookOutline({
+    premise: cfg.premise,
+    theme: "真相",
+    protagonistArc: "成长",
+    endingAnchor: "水落石出",
+    volumes: [
+      {
+        volumeNumber: 1,
+        title: "第一卷",
+        chapterRange: [1, 5],
+        goal: "找到线索",
+        climax: "对质",
+        keyTurningPoint: "反转",
+      },
+    ],
+  });
+  await repo.writeVolumeOutline({
+    volumeNumber: 1,
+    title: "第一卷",
+    mainConflict: "查明真相",
+    milestones: [],
+    chapterSketches: [
+      { chapterNumber: 1, workingTitle: "开篇", summary: "发现异常", conflictPattern: "试探" },
+    ],
+  });
+  await repo.writeCharacters([
+    {
+      id: "char_a",
+      name: "陈砚",
+      gender: "male",
+      aliases: [],
+      role: "protagonist",
+      status: "alive",
+      location: "码头",
+      personalityCore: "冷静",
+      speechStyle: "短句",
+      voiceSamples: ["看单子。"],
+      currentGoal: "查案",
+      inventory: ["手电"],
+      knownFacts: [],
+      relationships: {},
+      lastAppearedChapter: 1,
+    },
+  ]);
+  await repo.writeForeshadowing([
+    {
+      id: "fs_001",
+      plantedChapter: 1,
+      summary: "失踪的货箱去向",
+      clues: ["单号不符"],
+      status: "open",
+    },
+  ]);
+  await repo.writeTimeline({
+    currentDay: 1,
+    timeOfDay: "深夜",
+    seasonOrDate: "深秋",
+    recentEvents: [],
+  });
+  await repo.writeChapterSummaries([]);
+  await repo.saveSnapshot(0);
+  await repo.writeChapterText(
+    1,
+    "开篇",
+    "码头夜雾很浓。陈砚翻开单据，把三张纸码齐在桌面上。“不对，”他说，“这箱货根本没进过三号泊位。”",
+  );
+  await repo.appendChapterSummary({
+    chapterNumber: 1,
+    volumeNumber: 1,
+    title: "开篇",
+    wordCount: 46,
+    openingType: "detail",
+    endingType: "reveal",
+    emotionalBeat: "buildup",
+    conflictPattern: "试探",
+    summary: "陈砚发现货箱从未进港。",
+    keyEvents: ["发现单号异常"],
+    unresolvedThreads: ["货箱去向"],
+  });
+  await repo.writeRunState({
+    currentChapter: 2,
+    currentStage: "OUTLINE",
+    completedChapters: 1,
+    rewriteAttempt: 0,
+    usage: {
+      totalPromptTokens: 1000,
+      totalCacheHitTokens: 400,
+      totalCompletionTokens: 500,
+      estimatedCostUsd: 0.002,
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  await repo.saveSnapshot(1);
+  await repo.rebuildSearchIndex();
+}
+
+describe("Story Forge HTTP/SSE Server API", () => {
+  it("serves health, bookshelf, overview, chapter edit + live lint, bible edit, memory, search, export, and rollback", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-server-test-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "demo-book");
+
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      env: { DEEPSEEK_API_KEY: "sk-test-fake-key-123456" },
+    });
+
+    // 1. Health check (never leaks actual API key)
+    const healthRes = await app.request("/api/health");
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { ok: boolean; hasDeepSeekKey: boolean };
+    expect(health.ok).toBe(true);
+    expect(health.hasDeepSeekKey).toBe(true);
+
+    // 2. Bookshelf list
+    const listRes = await app.request("/api/novels");
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as { novels: Array<{ slug: string; title: string }> };
+    expect(listData.novels).toHaveLength(1);
+    expect(listData.novels[0]?.title).toBe("测试书目");
+
+    // 3. Overview & chapter detail
+    const ovRes = await app.request("/api/novels/demo-book");
+    expect(ovRes.status).toBe(200);
+    const chRes = await app.request("/api/novels/demo-book/chapters/1");
+    expect(chRes.status).toBe(200);
+    const chData = (await chRes.json()) as { title: string; body: string };
+    expect(chData.title).toBe("开篇");
+    expect(chData.body).toContain("三号泊位");
+
+    // 4. Manual chapter edit + live 0-token StyleLinter
+    const editRes = await app.request("/api/novels/demo-book/chapters/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "开篇修订",
+        body: "夜雾漫过三号泊位，陈砚把三张单据按顺序摊在木桌上。“货压根没进过港，”他说，“查查冷库夹层。”",
+      }),
+    });
+    expect(editRes.status).toBe(200);
+    const editData = (await editRes.json()) as { ok: boolean; lintReport: { metrics: { tier1Count: number } } };
+    expect(editData.ok).toBe(true);
+    expect(editData.lintReport.metrics.tier1Count).toBe(0);
+
+    // 5. Bible read & update
+    const bibleRes = await app.request("/api/novels/demo-book/bible");
+    expect(bibleRes.status).toBe(200);
+    const bibleUpd = await app.request("/api/novels/demo-book/bible", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ worldMarkdown: "# 世界观修订\n\n雾港规则更严格了，每一步都要付真实代价。" }),
+    });
+    expect(bibleUpd.status).toBe(200);
+
+    // 6. Memory & Search & Export
+    const memRes = await app.request("/api/novels/demo-book/memory");
+    expect(memRes.status).toBe(200);
+    const searchRes = await app.request("/api/novels/demo-book/search?q=冷库夹层");
+    expect(searchRes.status).toBe(200);
+    const searchData = (await searchRes.json()) as { hits: Array<{ chapterNumber: number }> };
+    expect(searchData.hits[0]?.chapterNumber).toBe(1);
+
+    const exportRes = await app.request("/api/novels/demo-book/export?format=txt");
+    expect(exportRes.status).toBe(200);
+    expect(await exportRes.text()).toContain("《测试书目》");
+
+    // 6b. EPUB 3 export
+    const epubRes = await app.request("/api/novels/demo-book/export?format=epub");
+    expect(epubRes.status).toBe(200);
+    expect(epubRes.headers.get("Content-Type")).toBe("application/epub+zip");
+    const epubBytes = new Uint8Array(await epubRes.arrayBuffer());
+    expect(epubBytes[0]).toBe(0x50);
+    expect(epubBytes[1]).toBe(0x4b);
+
+    // 6c. Multi-provider presets & visual per-role model routing update
+    const presetsRes = await app.request("/api/providers/presets");
+    expect(presetsRes.status).toBe(200);
+    const presetsData = (await presetsRes.json()) as {
+      presets: Array<{ id: string; envDetected: boolean }>;
+    };
+    expect(presetsData.presets.find((p) => p.id === "deepseek")?.envDetected).toBe(true);
+    expect(presetsData.presets.some((p) => p.id === "qwen")).toBe(true);
+
+    const biblePayload = (await (await app.request("/api/novels/demo-book/bible")).json()) as {
+      config: { providers: Record<string, unknown>; models: Record<string, Record<string, unknown>> };
+    };
+    const nextProviders = {
+      ...biblePayload.config.providers,
+      qwen: {
+        baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        apiKeyEnv: "DASHSCOPE_API_KEY",
+      },
+    };
+    const nextModels = {
+      ...biblePayload.config.models,
+      writer: {
+        provider: "qwen",
+        model: "qwen-plus",
+        thinking: false,
+        temperature: 0.85,
+        maxTokens: 8192,
+      },
+    };
+    const modelSaveRes = await app.request("/api/novels/demo-book/models", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providers: nextProviders, models: nextModels }),
+    });
+    expect(modelSaveRes.status).toBe(200);
+
+    // 7. Safe rollback to chapter 0
+    const rbRes = await app.request("/api/novels/demo-book/rollback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetChapter: 0 }),
+    });
+    expect(rbRes.status).toBe(200);
+    const afterRb = await app.request("/api/novels/demo-book");
+    const afterRbData = (await afterRb.json()) as { chapters: unknown[] };
+    expect(afterRbData.chapters).toHaveLength(0);
+  });
+});

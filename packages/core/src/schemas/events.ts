@@ -1,0 +1,47 @@
+import type { AgentRole } from "./config.js";
+import type { CriticReview, StyleLintReport } from "./quality.js";
+import type { RunStage, UsageStats } from "./run-state.js";
+
+export type EngineEvent =
+  | { type: "init_started"; title: string; genre: string }
+  | { type: "init_completed"; title: string; volumes: number; characters: number }
+  | { type: "chapter_started"; chapterNumber: number; resumedFrom?: RunStage }
+  | { type: "stage_started"; chapterNumber: number; stage: RunStage; attempt?: number }
+  | { type: "stage_completed"; chapterNumber: number; stage: RunStage; detail?: string }
+  | {
+      type: "lint_completed";
+      chapterNumber: number;
+      phase: "draft" | "post_polish";
+      report: StyleLintReport;
+    }
+  | { type: "critic_completed"; chapterNumber: number; review: CriticReview }
+  | {
+      type: "polish_decision";
+      chapterNumber: number;
+      decision: "applied" | "skipped_clean" | "skipped_off" | "reverted_guard";
+      beforeWords: number;
+      afterWords: number;
+      reason: string;
+    }
+  | {
+      type: "llm_call_completed";
+      role: AgentRole;
+      model: string;
+      promptTokens: number;
+      cacheHitTokens: number;
+      completionTokens: number;
+      estimatedCostUsd: number;
+      durationMs: number;
+      totalUsage: UsageStats;
+    }
+  | {
+      type: "chapter_committed";
+      chapterNumber: number;
+      title: string;
+      wordCount: number;
+      finalScore: number;
+    }
+  | { type: "warning"; chapterNumber?: number; message: string }
+  | { type: "budget_exceeded"; spentUsd: number; limitUsd: number };
+
+export type EngineEventListener = (event: EngineEvent) => void;

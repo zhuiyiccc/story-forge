@@ -1,0 +1,151 @@
+import {
+  CriticReviewSchema,
+  type BookOutline,
+  type ChapterBeats,
+  type ChapterSummary,
+  type CharacterState,
+  type CriticReview,
+  type ForeshadowingItem,
+  type StyleLintReport,
+  type TimelineState,
+  type VolumeOutline,
+  type VolumeSummary,
+} from "../schemas/index.js";
+import type { LLMGateway } from "../llm/gateway.js";
+import { generateStructured } from "../llm/structured.js";
+import {
+  buildStaticSystemPrefix,
+  buildVolumeContextMessage,
+  formatDynamicChapterContext,
+} from "../core/context-assembler.js";
+import {
+  formatClosingModeDirective,
+  type VolumeClosingContext,
+} from "../core/closing-mode.js";
+import { CRITIC_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+import { splitParagraphs } from "../quality/text-utils.js";
+
+const CRITIC_REVIEW_HINT = `{
+  "pass": true,
+  "overallScore": 86,
+  "naturalnessScore": 85,
+  "continuityErrors": [
+    { "severity": "critical | minor", "paragraphIndex": 0, "description": "问题描述", "fixSuggestion": "修改建议" }
+  ],
+  "oocIssues": [
+    { "character": "角色名", "description": "OOC说明" }
+  ],
+  "bloatIssues": [
+    {
+      "paragraphIndex": 2,
+      "type": "recap | semantic_repeat | over_explaining | filler_dialogue | preachy_ending",
+      "quote": "原句摘录(20-50字)",
+      "trimAdvice": "如何删改水分"
+    }
+  ],
+  "naturalnessIssues": [
+    {
+      "paragraphIndex": 4,
+      "type": "robotic_dialogue | telegraphic_summary | same_voice_characters | missing_sensory_anchor",
+      "quote": "原句摘录(20-50字)",
+      "polishAdvice": "如何改成更像活人说的话或更有画面呼吸感"
+    }
+  ],
+  "beatCoverage": { "coveredCount": 4, "missingBeats": [] },
+  "revisionInstructions": "若 pass=false，写给 Writer 的具体返工指令；若 pass=true 可留空"
+}`;
+
+export interface ReviewChapterInput {
+  gateway: LLMGateway;
+  worldBible: string;
+  styleGuide: string;
+  bookOutline: BookOutline;
+  volumeOutline: VolumeOutline;
+  volumeSummaries: VolumeSummary[];
+  beats: ChapterBeats;
+  timeline: TimelineState;
+  characters: CharacterState[];
+  relevantForeshadowing: ForeshadowingItem[];
+  recentSummaries: ChapterSummary[];
+  draftBody: string;
+  lintReport: StyleLintReport;
+  closingContext?: VolumeClosingContext;
+}
+
+export async function reviewChapter(
+  input: ReviewChapterInput,
+): Promise<{ review: CriticReview; reasoning?: string }> {
+  const staticPrefix = buildStaticSystemPrefix({
+    roleInstruction: CRITIC_SYSTEM_PROMPT,
+    worldBible: input.worldBible,
+    styleGuide: input.styleGuide,
+    bookOutline: input.bookOutline,
+  });
+
+  const volumeMsg = buildVolumeContextMessage({
+    volumeOutline: input.volumeOutline,
+    volumeSummaries: input.volumeSummaries,
+  });
+
+  const dynamicCtx = formatDynamicChapterContext({
+    chapterNumber: input.beats.chapterNumber,
+    timeline: input.timeline,
+    characters: input.characters,
+    featuredNamesOrIds: input.beats.featuredCharacters,
+    relevantForeshadowing: input.relevantForeshadowing,
+    recentSummaries: input.recentSummaries,
+    beats: input.beats,
+  });
+
+  const numberedDraft = splitParagraphs(input.draftBody)
+    .map((p, idx) => `[P${idx}] ${p}`)
+    .join("\n\n");
+
+  const lintSummary =
+    input.lintReport.issues.length > 0
+      ? input.lintReport.issues
+          .slice(0, 15)
+          .map(
+            (i) =>
+              `- [${i.severity}/${i.channel}/${i.code}]${i.paragraphIndex !== undefined ? ` P${i.paragraphIndex}` : ""} ${i.detail}`,
+          )
+          .join("\n")
+      : "无自动 Linter 告警";
+
+  const closingDirective = input.closingContext
+    ? formatClosingModeDirective(input.closingContext, "critic")
+    : null;
+
+  const result = await generateStructured({
+    gateway: input.gateway,
+    role: "critic",
+    messages: [
+      { role: "system", content: staticPrefix },
+      { role: "user", content: volumeMsg },
+      {
+        role: "user",
+        content: [
+          dynamicCtx,
+          closingDirective ? `\n${closingDirective}` : "",
+          "",
+          `【0 Token StyleLinter 扫描报告（得分 ${input.lintReport.score}/100，判定 ${input.lintReport.verdict}）】`,
+          lintSummary,
+          "",
+          "================ 待审稿件（按段落号 [P0], [P1]... 标注） ================",
+          numberedDraft,
+          "",
+          "请严格按以下 JSON 结构输出审校报告（paragraphIndex 请使用上面的 P 编号）：",
+          CRITIC_REVIEW_HINT,
+        ].join("\n"),
+      },
+    ],
+    schema: CriticReviewSchema,
+    schemaHint: CRITIC_REVIEW_HINT,
+    label: `critic:ch-${input.beats.chapterNumber}`,
+  });
+
+  return {
+    review: result.data,
+    reasoning: result.reasoningContent,
+  };
+}

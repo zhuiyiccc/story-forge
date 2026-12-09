@@ -1,0 +1,22 @@
+{
+  "name": "@story-forge/core",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+  },
+  "dependencies": {
+    "openai": "^4.95.1",
+    "yaml": "^2.7.1",
+    "zod": "^3.24.2"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "my-gen-story",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc -b tsconfig.json && npm run build --workspace=@story-forge/web",
+    "build:ts": "tsc -b tsconfig.json",
+    "typecheck": "tsc -b tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cli": "tsx packages/cli/src/index.ts",
+    "server": "tsx apps/server/src/index.ts",
+    "dev:web": "vite --config apps/web/vite.config.ts apps/web",
+    "start": "node apps/server/dist/index.js",
+    "desktop:dev": "npm run dev --workspace=@story-forge/desktop",
+    "desktop:pack": "npm run pack --workspace=@story-forge/desktop",
+    "desktop:mac": "npm run dist:mac --workspace=@story-forge/desktop",
+    "desktop:win": "npm run dist:win --workspace=@story-forge/desktop",
+    "desktop:linux": "npm run dist:linux --workspace=@story-forge/desktop"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}

@@ -107,6 +107,12 @@ npm run cli -- export ./novels/fog-harbor --format txt
 ## 开发与测试
 
 ```bash
-npm run build   # 编译 packages/core 与 packages/cli
+npm run build   # 编译全部工作区（core / cli / server / web / desktop bundle）
 npm test        # 运行 Vitest 单元与全链路 Mock 集成测试
 ```
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。

@@ -1,6 +1,7 @@
 {
   "name": "@story-forge/server",
   "version": "0.3.0",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {

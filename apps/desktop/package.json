@@ -3,6 +3,7 @@
   "version": "0.3.0",
   "description": "Story Forge (墨工坊) local-first AI novel creation studio",
   "author": "Story Forge",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "./dist/main.bundle.cjs",

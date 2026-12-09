@@ -1,22 +1,44 @@
 appId: ai.storyforge.desktop
-productName: Story Forge 墨工坊
+productName: Story Forge
+copyright: Copyright © 2026 Story Forge
+electronVersion: "35.7.5"
+npmRebuild: false
+buildDependenciesFromSource: false
 directories:
   output: release
+  buildResources: build
 files:
-  - dist/**/*
+  - dist/main.bundle.cjs
   - preload.cjs
   - package.json
+  - "!node_modules/**"
 extraResources:
   - from: ../web/dist
     to: web-dist
 mac:
   category: public.app-category.productivity
+  artifactName: "Story-Forge-${version}-mac-${arch}.${ext}"
   target:
     - dmg
     - zip
 win:
   target:
-    - nsis
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: "Story-Forge-${version}-win-${arch}-setup.${ext}"
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Story Forge
+portable:
+  artifactName: "Story-Forge-${version}-win-${arch}-portable.${ext}"
 linux:
+  artifactName: "Story-Forge-${version}-linux-${arch}.${ext}"
   target:
     - AppImage

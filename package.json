@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.json && npm run build --workspace=@story-forge/web",
+    "build": "tsc -b tsconfig.json && npm run build --workspace=@story-forge/web && npm run bundle --workspace=@story-forge/desktop",
     "build:ts": "tsc -b tsconfig.json",
     "typecheck": "tsc -b tsconfig.json --noEmit",
     "test": "vitest run",

@@ -1,23 +1,24 @@
 {
   "name": "@story-forge/desktop",
   "version": "0.3.0",
+  "description": "Story Forge (墨工坊) local-first AI novel creation studio",
+  "author": "Story Forge",
   "private": true,
   "type": "module",
-  "main": "./dist/main.js",
+  "main": "./dist/main.bundle.cjs",
   "scripts": {
-    "build": "tsc -b",
-    "dev": "electron .",
-    "pack": "electron-builder --dir -c electron-builder.yml",
-    "dist:mac": "electron-builder --mac -c electron-builder.yml",
-    "dist:win": "electron-builder --win -c electron-builder.yml",
-    "dist:linux": "electron-builder --linux -c electron-builder.yml"
-  },
-  "dependencies": {
-    "@hono/node-server": "^1.14.1",
-    "@story-forge/server": "*",
-    "dotenv": "^16.5.0"
+    "build": "tsc -b && node scripts/bundle-main.mjs",
+    "bundle": "node scripts/bundle-main.mjs",
+    "dev": "node scripts/bundle-main.mjs && electron .",
+    "pack": "node scripts/bundle-main.mjs && electron-builder --dir -c electron-builder.yml",
+    "dist:mac": "node scripts/bundle-main.mjs && electron-builder --mac -c electron-builder.yml",
+    "dist:win": "node scripts/bundle-main.mjs && electron-builder --win -c electron-builder.yml",
+    "dist:linux": "node scripts/bundle-main.mjs && electron-builder --linux -c electron-builder.yml"
   },
   "devDependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@story-forge/server": "*",
+    "dotenv": "^16.5.0",
     "electron": "^35.2.0",
     "electron-builder": "^26.0.12"
   }

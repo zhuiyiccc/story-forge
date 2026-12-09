@@ -16,8 +16,9 @@ import { serve, type ServerType } from "@hono/node-server";
 import dotenv from "dotenv";
 import { createServerApp } from "@story-forge/server/app";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, "..", "..", "..");
+const currentDir =
+  typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(currentDir, "..", "..", "..");
 
 let mainWindow: BrowserWindow | null = null;
 let httpServer: ServerType | null = null;
@@ -212,7 +213,7 @@ async function createMainWindow() {
     title: "Story Forge · 墨工坊",
     backgroundColor: "#fafaf9",
     webPreferences: {
-      preload: path.join(__dirname, "..", "preload.cjs"),
+      preload: path.join(currentDir, "..", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
     },

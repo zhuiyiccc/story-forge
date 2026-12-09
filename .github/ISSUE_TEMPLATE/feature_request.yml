@@ -1,0 +1,41 @@
+name: 功能建议（Feature Request）
+description: 提出新功能想法、文风质检改进或跨端体验优化
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题或痛点？
+      description: 描述你在使用 Story Forge 创作或阅读时遇到的场景和痛点。
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的实现方案
+      description: 你希望增加怎样的交互、命令、配置项或 Agent 能力？
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 写作引擎 / 文风与反重复质量
+        - 多模型接入 / 成本优化
+        - Web / PWA 阅读器与控制台
+        - Electron 桌面客户端
+        - CLI / 导出格式（EPUB/TXT/MD）
+        - 其他
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: willing
+    attributes:
+      label: 贡献意愿（可选）
+      options:
+        - label: 我愿意在方案确认后提交 PR 实现该功能

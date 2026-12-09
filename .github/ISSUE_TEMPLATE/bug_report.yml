@@ -1,0 +1,57 @@
+name: Bug 反馈（Bug Report）
+description: 反馈程序崩溃、构建失败、生成异常或界面显示问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认不要在日志或截图中泄露你的 `.env` 或真实 API Key。
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: 运行形态
+      options:
+        - Electron 桌面端 (macOS)
+        - Electron 桌面端 (Windows)
+        - 本地 Web / PWA (浏览器)
+        - CLI 命令行
+        - 核心引擎 (@story-forge/core)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 环境信息
+      description: 例如 v0.3.0 / macOS 15 / Windows 11 / Node 22.x
+      placeholder: "v0.3.0, Windows 11, Node 22"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述发生了什么，以及你期望的正常行为是什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ...
+        2. 点击 / 运行 ...
+        3. 出现错误 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志 / 截图（可选）
+      description: 请脱敏掉 API Key 后再粘贴报错日志。
+      render: shell

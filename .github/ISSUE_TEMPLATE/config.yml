@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 文档与设计说明
+    url: https://github.com/zhuiyiccc/story-forge/tree/main/docs
+    about: 查看架构设计、反重复文风策略与 Schema 说明
+  - name: 安全漏洞私密上报
+    url: https://github.com/zhuiyiccc/story-forge/security/advisories/new
+    about: 涉及密钥安全或漏洞请走私密通道，勿发公开 Issue

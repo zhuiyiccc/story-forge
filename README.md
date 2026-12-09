@@ -113,6 +113,11 @@ npm test        # 运行 Vitest 单元与全链路 Mock 集成测试
 
 ---
 
+## 参与贡献与安全反馈
+
+- 欢迎通过 Issue 反馈问题或通过 Pull Request 参与开发，请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+- 若发现涉及 API 密钥或本地服务安全的漏洞，请遵循 [SECURITY.md](./SECURITY.md) 通过私密安全通告上报。
+
 ## 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。

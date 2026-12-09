@@ -192,7 +192,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
   app.get("/api/health", (c) => {
     return c.json({
       ok: true,
-      version: "0.3.0",
+      version: "0.3.1",
       novelsRootDir,
       hasDeepSeekKey: Boolean(env.DEEPSEEK_API_KEY && env.DEEPSEEK_API_KEY.trim().length > 10),
       activeJobs: jobs.listSnapshots().filter((j) => j.status === "running"),

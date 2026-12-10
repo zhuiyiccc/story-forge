@@ -15,6 +15,11 @@ files:
 extraResources:
   - from: ../web/dist
     to: web-dist
+publish:
+  - provider: github
+    owner: zhuiyiccc
+    repo: story-forge
+    releaseType: release
 mac:
   category: public.app-category.productivity
   artifactName: "Story-Forge-${version}-mac-${arch}.${ext}"

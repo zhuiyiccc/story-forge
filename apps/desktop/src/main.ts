@@ -15,6 +15,7 @@ import {
 import { serve, type ServerType } from "@hono/node-server";
 import dotenv from "dotenv";
 import { createServerApp } from "@story-forge/server/app";
+import { DesktopUpdater } from "./updater.js";
 
 const currentDir =
   typeof __dirname === "string" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +24,7 @@ const repoRoot = path.resolve(currentDir, "..", "..", "..");
 let mainWindow: BrowserWindow | null = null;
 let httpServer: ServerType | null = null;
 let activePort = 3456;
+const desktopUpdater = new DesktopUpdater(() => mainWindow);
 
 function getLanIp(): string | null {
   const nets = os.networkInterfaces();
@@ -70,6 +72,7 @@ function startEmbeddedServer(
     novelsRootDir,
     webDistDir,
     env: process.env,
+    appVersion: app.getVersion(),
   });
 
   return new Promise((resolve, reject) => {
@@ -104,6 +107,10 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
             label: "墨工坊",
             submenu: [
               { role: "about" as const, label: "关于 Story Forge 墨工坊" },
+              {
+                label: "检查更新…",
+                click: () => void desktopUpdater.checkForUpdates({ interactive: true }),
+              },
               { type: "separator" as const },
               { role: "hide" as const },
               { role: "hideOthers" as const },
@@ -150,6 +157,11 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
         {
           label: "在系统浏览器中打开",
           click: () => void shell.openExternal(localUrl),
+        },
+        { type: "separator" },
+        {
+          label: "检查更新…",
+          click: () => void desktopUpdater.checkForUpdates({ interactive: true }),
         },
       ],
     },
@@ -238,7 +250,12 @@ async function createMainWindow() {
 }
 
 app.whenReady().then(() => {
-  void createMainWindow().catch((err) => {
+  desktopUpdater.registerIpc();
+  void createMainWindow()
+    .then(() => {
+      desktopUpdater.startBackgroundSchedule();
+    })
+    .catch((err) => {
     console.error("[Story Forge Desktop] Fatal startup error:", err);
     dialog.showErrorBox(
       "Story Forge 启动失败",
@@ -257,6 +274,7 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
+  desktopUpdater.dispose();
   if (httpServer) {
     httpServer.close();
     httpServer = null;

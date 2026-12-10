@@ -13,6 +13,8 @@ import { BookshelfView } from "./components/BookshelfView";
 import { MemoryLedgerView } from "./components/MemoryLedgerView";
 import { ReaderView } from "./components/ReaderView";
 import { RunConsoleView } from "./components/RunConsoleView";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import type {
   FontSize,
   HealthInfo,
@@ -26,6 +28,7 @@ import type {
 type StudioTab = "reader" | "run" | "bible" | "memory";
 
 export function App() {
+  const updater = useAppUpdater();
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [novels, setNovels] = useState<NovelListItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -132,6 +135,7 @@ export function App() {
         health={health}
         novels={novels}
         loading={loadingList}
+        updater={updater}
         onRefresh={() => void refreshLibrary()}
         onSelectNovel={(slug, initialTab) => {
           setSelectedSlug(slug);
@@ -151,6 +155,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-stone-50 pb-16 sm:pb-0">
+      <UpdateBanner updater={updater} />
       {/* Studio Top Bar */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">

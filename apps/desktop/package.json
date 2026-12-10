@@ -21,6 +21,7 @@
     "@story-forge/server": "*",
     "dotenv": "^18.0.10",
     "electron": "^45.6.2",
-    "electron-builder": "^26.0.12"
+    "electron-builder": "^26.0.12",
+    "electron-updater": "^6.8.11"
   }
 }

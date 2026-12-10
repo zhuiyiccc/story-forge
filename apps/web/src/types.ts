@@ -67,9 +67,55 @@ export interface ChapterBeatsData {
 export interface HealthInfo {
   ok: boolean;
   version: string;
+  buildId?: string;
+  builtAt?: string;
+  platform?: string;
+  arch?: string;
   novelsRootDir: string;
   hasDeepSeekKey: boolean;
   activeJobs: JobSnapshot[];
+}
+
+export interface RemoteReleaseAsset {
+  name: string;
+  downloadUrl: string;
+  size: number;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt?: string;
+  assets: RemoteReleaseAsset[];
+  checkedAt: string;
+  error?: string;
+}
+
+export interface DesktopUpdateState {
+  status:
+    | "idle"
+    | "checking"
+    | "available"
+    | "downloading"
+    | "downloaded"
+    | "up_to_date"
+    | "error";
+  mode: "native" | "installer";
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  releaseUrl: string;
+  downloadUrl?: string;
+  downloadedFilePath?: string;
+  percent?: number;
+  transferred?: number;
+  total?: number;
+  bytesPerSecond?: number;
+  checkedAt?: string;
+  error?: string;
 }
 
 export interface NovelListItem {

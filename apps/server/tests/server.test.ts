@@ -6,7 +6,7 @@ import {
   FileSystemNovelRepository,
   createDefaultNovelConfig,
 } from "@story-forge/core";
-import { createServerApp } from "../src/app.js";
+import { compareSemver, createServerApp } from "../src/app.js";
 
 const tempDirs: string[] = [];
 
@@ -311,5 +311,89 @@ describe("Story Forge HTTP/SSE Server API", () => {
     const afterRb = await app.request("/api/novels/demo-book");
     const afterRbData = (await afterRb.json()) as { chapters: unknown[] };
     expect(afterRbData.chapters).toHaveLength(0);
+  });
+
+  it("supports SemVer comparison, /api/update/check caching, health buildId, and PWA Cache-Control headers", async () => {
+    expect(compareSemver("0.4.1", "0.4.0")).toBeGreaterThan(0);
+    expect(compareSemver("v0.5.0", "0.4.9")).toBeGreaterThan(0);
+    expect(compareSemver("0.4.0", "0.4.0-beta.1")).toBeGreaterThan(0);
+    expect(compareSemver("v0.4.0", "0.4.0")).toBe(0);
+    expect(compareSemver("0.3.9", "0.4.0")).toBeLessThan(0);
+
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-update-test-"));
+    tempDirs.push(tmpRoot);
+    const webDistDir = path.join(tmpRoot, "web-dist");
+    await fs.mkdir(path.join(webDistDir, "assets"), { recursive: true });
+    await fs.writeFile(path.join(webDistDir, "index.html"), "<!doctype html><html></html>", "utf8");
+    await fs.writeFile(path.join(webDistDir, "sw.js"), "const CACHE_NAME = 'story-forge-shell-0.4.0-abc';", "utf8");
+    await fs.writeFile(
+      path.join(webDistDir, "version.json"),
+      JSON.stringify({ version: "0.4.0", buildId: "0.4.0-abc", builtAt: "2026-12-10T00:00:00.000Z" }),
+      "utf8",
+    );
+    await fs.writeFile(path.join(webDistDir, "assets", "app-hash123.js"), "console.log('ok');", "utf8");
+
+    let fetchCount = 0;
+    const mockFetch: typeof fetch = async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          tag_name: "v0.5.0",
+          html_url: "https://github.com/zhuiyiccc/story-forge/releases/tag/v0.5.0",
+          body: "新增自动更新能力",
+          published_at: "2026-12-10T02:00:00Z",
+          assets: [
+            {
+              name: "Story-Forge-0.5.0-mac-arm64.dmg",
+              browser_download_url: "https://example.com/Story-Forge-0.5.0-mac-arm64.dmg",
+              size: 123456,
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const app = createServerApp({
+      novelsRootDir: path.join(tmpRoot, "novels"),
+      webDistDir,
+      appVersion: "0.4.0",
+      updateFetcher: mockFetch,
+    });
+
+    // 1. /api/health returns buildId from version.json
+    const healthRes = await app.request("/api/health");
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { version: string; buildId?: string };
+    expect(health.version).toBe("0.4.0");
+    expect(health.buildId).toBe("0.4.0-abc");
+
+    // 2. /api/update/check detects v0.5.0 and caches response unless force=1
+    const u1 = await app.request("/api/update/check");
+    expect(u1.status).toBe(200);
+    const d1 = (await u1.json()) as { hasUpdate: boolean; latestVersion: string; assets: unknown[] };
+    expect(d1.hasUpdate).toBe(true);
+    expect(d1.latestVersion).toBe("0.5.0");
+    expect(d1.assets).toHaveLength(1);
+    expect(fetchCount).toBe(1);
+
+    await app.request("/api/update/check");
+    expect(fetchCount).toBe(1);
+
+    await app.request("/api/update/check?force=1");
+    expect(fetchCount).toBe(2);
+
+    // 3. PWA Cache-Control headers
+    const swRes = await app.request("/sw.js");
+    expect(swRes.headers.get("Cache-Control")).toContain("no-store");
+
+    const verRes = await app.request("/version.json");
+    expect(verRes.headers.get("Cache-Control")).toContain("no-store");
+
+    const htmlRes = await app.request("/");
+    expect(htmlRes.headers.get("Cache-Control")).toContain("no-store");
+
+    const assetRes = await app.request("/assets/app-hash123.js");
+    expect(assetRes.headers.get("Cache-Control")).toContain("immutable");
   });
 });

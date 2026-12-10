@@ -23,6 +23,21 @@ import {
   type NovelConfig,
 } from "@story-forge/core";
 import { JobManager } from "./job-manager.js";
+import {
+  APP_VERSION,
+  checkGithubReleaseUpdate,
+  type UpdateCheckCache,
+} from "./update-check.js";
+export {
+  APP_VERSION,
+  GITHUB_OWNER,
+  GITHUB_REPO,
+  checkGithubReleaseUpdate,
+  compareSemver,
+  normalizeVersion,
+  type ReleaseAsset,
+  type UpdateCheckResult,
+} from "./update-check.js";
 
 export interface ServerAppOptions {
   novelsRootDir: string;
@@ -30,6 +45,8 @@ export interface ServerAppOptions {
   env?: Record<string, string | undefined>;
   gatewayFactory?: (config: NovelConfig) => LLMGateway;
   jobManager?: JobManager;
+  appVersion?: string;
+  updateFetcher?: typeof fetch;
 }
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -200,6 +217,23 @@ export function createServerApp(options: ServerAppOptions): Hono {
   const jobs = options.jobManager ?? new JobManager();
   const makeGateway =
     options.gatewayFactory ?? ((cfg: NovelConfig) => new OpenAICompatibleGateway(cfg, env));
+  const appVersion = options.appVersion ?? APP_VERSION;
+  const updateCacheRef: { current: UpdateCheckCache | null } = { current: null };
+
+  const readWebBuildMeta = async (): Promise<{ buildId?: string; builtAt?: string }> => {
+    if (!options.webDistDir) return {};
+    const metaPath = path.join(path.resolve(options.webDistDir), "version.json");
+    try {
+      const raw = await fs.readFile(metaPath, "utf8");
+      const parsed = JSON.parse(raw) as { buildId?: string; builtAt?: string };
+      return {
+        buildId: typeof parsed.buildId === "string" ? parsed.buildId : undefined,
+        builtAt: typeof parsed.builtAt === "string" ? parsed.builtAt : undefined,
+      };
+    } catch {
+      return {};
+    }
+  };
 
   app.use("/api/*", cors());
 
@@ -207,14 +241,31 @@ export function createServerApp(options: ServerAppOptions): Hono {
     new FileSystemNovelRepository(path.join(novelsRootDir, validateSlug(slug)));
 
   // 1. Health & runtime status (never exposes secret values)
-  app.get("/api/health", (c) => {
+  app.get("/api/health", async (c) => {
+    const buildMeta = await readWebBuildMeta();
     return c.json({
       ok: true,
-      version: "0.4.0",
+      version: appVersion,
+      buildId: buildMeta.buildId,
+      builtAt: buildMeta.builtAt,
+      platform: process.platform,
+      arch: process.arch,
       novelsRootDir,
       hasDeepSeekKey: Boolean(env.DEEPSEEK_API_KEY && env.DEEPSEEK_API_KEY.trim().length > 10),
       activeJobs: jobs.listSnapshots().filter((j) => j.status === "running"),
     });
+  });
+
+  // 1a. Remote GitHub release check (shared by Web/PWA & fallback checks)
+  app.get("/api/update/check", async (c) => {
+    const force = c.req.query("force") === "1" || c.req.query("force") === "true";
+    const result = await checkGithubReleaseUpdate({
+      currentVersion: appVersion,
+      fetchImpl: options.updateFetcher,
+      force,
+      cacheRef: updateCacheRef,
+    });
+    return c.json(result);
   });
 
   // 1b. Multi-provider presets & live env detection (boolean only, never leaks keys)
@@ -1026,19 +1077,43 @@ export function createServerApp(options: ServerAppOptions): Hono {
       }
       const relPath = c.req.path === "/" ? "index.html" : c.req.path.replace(/^\/+/, "");
       const candidate = path.resolve(distRoot, relPath);
+      const resolveCacheControl = (relativeFile: string): string => {
+        const normalized = relativeFile.replace(/\\/g, "/");
+        if (
+          normalized === "index.html" ||
+          normalized === "sw.js" ||
+          normalized === "manifest.webmanifest" ||
+          normalized === "version.json"
+        ) {
+          return "no-cache, no-store, must-revalidate";
+        }
+        if (normalized.startsWith("assets/")) {
+          return "public, max-age=31536000, immutable";
+        }
+        return "no-cache";
+      };
+
       if (candidate.startsWith(distRoot) && (await exists(candidate))) {
         const stat = await fs.stat(candidate);
         if (stat.isFile()) {
           const buf = await fs.readFile(candidate);
           return new Response(buf, {
-            headers: { "Content-Type": getContentType(candidate) },
+            headers: {
+              "Content-Type": getContentType(candidate),
+              "Cache-Control": resolveCacheControl(relPath),
+            },
           });
         }
       }
       const indexPath = path.join(distRoot, "index.html");
       if (await exists(indexPath)) {
         const html = await fs.readFile(indexPath, "utf8");
-        return c.html(html);
+        return new Response(html, {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+          },
+        });
       }
       return c.text("index.html not found", 404);
     });

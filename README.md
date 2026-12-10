@@ -1,27 +1,50 @@
-# Story Forge (`my_gen_story`)
+# Story Forge · 墨工坊 (`my_gen_story`)
 
-本地优先、核壳分离（`CLI → 本地 Server + Web/PWA → Electron`）的**中文中长篇小说全自动创作 Agent**，基于 TypeScript + DeepSeek API 构建。
+本地优先、核壳分离（`CLI → 本地 Server + Web/PWA → Electron 桌面端`）的**中文中长篇小说创作与人机共创 Agent**，基于 TypeScript + DeepSeek（兼容多模型路由）构建。
 
-详细设计见：
+设计文档与演进记录：
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4 质量优化路线图：文风、节奏、长程记忆与导演共创）
+
+---
+
+## 核心能力（v0.4）
+
+- **7-Agent 原子流水线与前缀缓存**：`Architect → Outliner → Writer → StyleLinter（0 Token）→ Critic → LineEditor → Archivist + ArcAuditor`，所有阶段具备断点快照与预算熔断；针对 `deepseek-reasoner` 思考模型校准输出上限（默认 `24576`），配合稳定前缀缓存大幅压缩长篇续写成本。
+- **双向文风质检与去 AI 腔**：
+  - 本地 0 Token `StyleLinter` 实时检测 Tier-1/2 AI 套话、近 5 章滚动高频词、单章复读、解释墙、电报体、说教对白、**冷面微动作预算**（`microTicBudgetPerChapter`）与 **10 章章末意象防复读**（`endingEchoWindowChapters`）；核心世界观专有名词与道具自动入白名单防误杀。
+  - `Critic` 检出的角色声线跑偏（`oocIssues`）与局部逻辑硬伤直接路由至 `LineEditor` 做手术式定点修补，并内置防截断、防缩水、防退化安全守门。
+- **强戏剧节奏与卷中纠偏**：
+  - 单章 L3 Beat 内置阻碍（`obstacle`）、转折（`turn`）、潜台词（`subtext`）、章末钩子（`chapterHook`）与禁用收尾意象；跨章强制情绪波浪（`buildup / payoff / breather / reversal / climax_closure`）。
+  - 定期卷中审计（`ArcAuditor`）自动收敛重复伏笔、校验全员性别与节奏偏移，并将「禁用重复套路（`bannedConflictPatterns`）」持久化到后续细纲与审校上下文中。
+- **长程记忆一致性体系**：
+  - **角色分层档案**：不可压缩核心事实（`coreFacts`）常驻上下文，活跃持有物上限 18 件并自动归档旧物至 `archivedItems`，防止状态随章数膨胀。
+  - **不可变硬事实账本**：`state/canonical-facts.json` 持久沉淀数字、时间点、身份、道具归属与核心规则，随每章快照完整备份与回滚。
+  - **SQLite FTS5 历史召回**：跨章检索不仅服务 `Writer`，同时向 `Outliner` 与 `Critic` 开放，降低长篇远期吃书。
+- **导演模式人机共创闭环**：
+  - **分层导演指令**：支持 `global`（全书偏好）/ `volume`（分卷方向）/ `chapter`（单章指令，写完自动标记 `consumed`）。
+  - **二段式细纲闸门（Outline-Gate）**：先仅生成下一章 L3 细纲并暂停，人工审阅/改写 Beat 后再一键起草正文。
+  - **定向返工与幂等账本重同步**：支持对已提交章节下达批注执行 `polish`（定点精修）或 `rewrite`（带意见重写）；人工手改正文后可用 `resync` 基于 `ch-(N-1)` 快照幂等重建账本，不重复累加天数、道具或伏笔。
+- **多模型混跑 & 全端自动更新**：支持 DeepSeek / 通义千问 Qwen / Kimi / 智谱 GLM / OpenRouter / 本地 Ollama 按角色独立路由；内置 Web/PWA 局域网追更、Electron 桌面端、标准 EPUB 3 / TXT / Markdown 导出，以及**桌面端与手机端（PWA）自动检测更新**。
 
 ---
 
 ## 快速开始
 
-### 1. 配置 DeepSeek API Key
+### 1. 安装依赖与配置 API Key
 
 ```bash
+npm install
 cp .env.example .env
-# 编辑 .env，填入你的 DEEPSEEK_API_KEY
+# 编辑 .env，填入你的 DEEPSEEK_API_KEY（如需混跑其他模型，按需补充对应 Key）
 ```
 
 ### 2. 启动跨端创作与追更工作台（PC / 手机 / iPad 通用 PWA）
 
 ```bash
-# 编译全部工作区（核心引擎 + 服务端 + Web/PWA 前端）
+# 编译全部工作区（核心引擎 + 服务端 + Web/PWA 前端 + 桌面主进程）
 npm run build
 
 # 一键启动统一服务（默认监听 0.0.0.0:3456）
@@ -30,9 +53,16 @@ npm start
 
 启动后终端会同时打印：
 - 本机访问地址：`http://localhost:3456`
-- 同一 Wi-Fi 下手机/平板访问地址：`http://<你的局域网IP>:3456`（浏览器点「添加到主屏幕」即可以 PWA 形态追更阅读、查看每章质检与精修对比、远程启停生成，且任务跑在电脑后台，手机锁屏不断线）。
+- 同一 Wi-Fi 下手机/平板访问地址：`http://<你的局域网IP>:3456`（浏览器点「添加到主屏幕」即可以 PWA 形态追更阅读、审阅细纲、下达导演指令与远程启停生成，任务跑在电脑后台，手机锁屏不断线）。
+
+工作台内置四大视图：
+- **创作控制台**：启停连载、实时 SSE 流水线日志、**二段式细纲审阅/编辑（Outline-Gate）** 与 **分层导演指令面板**。
+- **沉浸阅读器**：阅读正文、检视每章 Linter/Critic/OOC/微动作与 Beat 详情、直接触发 **导演返工（精修/重写）** 与 **手改后账本重同步**。
+- **记忆账本**：可视化浏览角色档案（含 `coreFacts` 与归档物品）、伏笔状态、**硬事实台账（Canonical Facts）**、时间线与卷中审计禁用套路。
+- **设定与多模型路由**：编辑世界观、文风指南与各角色模型/思考开关/`maxTokens`。
 
 开发调试模式（前端热更新）：
+
 ```bash
 npm run server   # 终端 1：启动 API + SSE 服务 (:3456)
 npm run dev:web  # 终端 2：启动 Vite 前端 (:5173，自动代理 /api)
@@ -50,19 +80,21 @@ npm run desktop:win   # 打包 Windows (.exe 安装包)
 npm run desktop:linux # 打包 Linux (AppImage)
 ```
 
-### 4. 多模型混跑 & EPUB 3 电子书导出
+### 4. 桌面端与手机端（PWA）自动更新
 
-- **可视化多模型路由**：打开任意小说 →「设定大纲」→「多模型路由」，支持一键添加 **DeepSeek / 通义千问 Qwen / Kimi / 智谱 GLM / OpenRouter / 本地 Ollama**，并按角色独立分配（例如规划/审校用 `deepseek-reasoner`，正文 Writer 单独切其他模型对比文风）。
-- **标准 EPUB 3 电子书**：可在阅读器侧边栏一键下载 `.epub`（兼容 Apple Books / Kindle / 微信读书），或通过命令行：
-  ```bash
-  npm run cli -- export ./novels/fog-harbor --format epub
-  ```
+- **桌面端自动更新（Electron）**：
+  - 启动后自动静默检查 GitHub Releases（每 4 小时周期检查），也可在桌面菜单「检查更新…」或书架右上角版本号按钮手动触发。
+  - **Windows 安装版（NSIS）与 Linux（AppImage）**：基于 `electron-updater` + `latest.yml` 后台下载增量更新并实时展示进度条，一键「立即重启安装」。
+  - **macOS（未签名安装包）与 Windows 便携版**：自动匹配当前芯片架构（`arm64` / `x64`）直链下载 `.dmg` / 便携包至下载目录，下载完毕一键拉起安装器。
+- **手机端 / 平板自动更新（PWA）**：
+  - 前端构建自动生成版本指纹 `version.json` 与版本化 `sw.js`，服务端对 `sw.js` / `index.html` / `version.json` 返回 `no-store`、对 `/assets/*` 返回 `immutable`。
+  - 手机主屏幕 PWA 每次切回前台、Wi-Fi 重连或点击书架右上角版本按钮时自动比对新版本；电脑端升级后，手机顶部即弹出「立即刷新更新」横幅，一键清理旧缓存并热刷新至最新版（无需重新添加到主屏幕）。
 
 ---
 
-## 命令行（CLI）快捷用法
+## 命令行（CLI）用法
 
-### 初始化一部新小说
+### 1. 初始化一部新小说
 
 ```bash
 npm run cli -- init \
@@ -74,16 +106,41 @@ npm run cli -- init \
   -v
 ```
 
-> 默认 `architect / critic / auditor` 使用 `deepseek-reasoner`，`outliner / writer / lineEditor / archivist` 使用 `deepseek-chat`；可通过 `--model-fast` / `--model-pro` 或初始化后编辑 `novels/<slug>/novel.config.yaml` 随时调整。
+> 默认 `architect / critic / auditor` 使用 `deepseek-reasoner`，`outliner / writer / lineEditor / archivist` 使用 `deepseek-chat`；可通过 `--model-fast` / `--model-pro` 或编辑 `novels/<slug>/novel.config.yaml` 随时调整。
 
-### 3. 自动连续生成（支持断点续跑与预算熔断）
+### 2. 自动连载与二段式共创（Outline-Gate）
 
 ```bash
-# 先试跑前 3 章观察文风、去重与角色声线
+# 自动连续生成 3 章
 npm run cli -- run ./novels/fog-harbor --chapters 3 -v
 
-# 若中途网络中断或按 Ctrl+C，精准从失败的原子阶段续跑
-npm run cli -- run ./novels/fog-harbor --chapters 5 --resume -v
+# 临场注入单章导演指令并生成下一章
+npm run cli -- run ./novels/fog-harbor --chapters 1 --note "本章加快节奏，结尾留人物反水悬念" -v
+
+# 二段式共创：先只生成下一章 L3 细纲后暂停
+npm run cli -- run ./novels/fog-harbor --outline-only -v
+# 手动审阅或编辑 novels/fog-harbor/outlines/chapters/ch-XXX.json 后，继续起草并提交
+npm run cli -- run ./novels/fog-harbor --chapters 1 --resume -v
+```
+
+### 3. 导演指令、定向返工与账本同步
+
+```bash
+# 添加分层导演指令（支持 global / volume / chapter）
+npm run cli -- director ./novels/fog-harbor --add "保持克制冷峻的叙事腔调，少说教多行动" --scope global
+npm run cli -- director ./novels/fog-harbor --add "本章让配角先亮底牌" --scope chapter --chapter 4
+npm run cli -- director ./novels/fog-harbor                  # 查看当前所有导演指令
+npm run cli -- director ./novels/fog-harbor --remove <id>    # 删除指定导演指令
+
+# 对已提交章节下达导演批注：定点精修（polish）或带意见重写（rewrite）
+npm run cli -- revise ./novels/fog-harbor --chapter 4 --mode polish --note "强化对话潜台词，收紧结尾" -v
+npm run cli -- revise ./novels/fog-harbor --chapter 4 --mode rewrite --note "补全物证交接链条并压精至 3000 字" -v
+
+# 人工手改某章 Markdown 正文后，重跑 Archivist 幂等同步状态账本与全文索引
+npm run cli -- resync ./novels/fog-harbor --chapter 4 -v
+
+# 查看全书不可变硬事实账本
+npm run cli -- facts ./novels/fog-harbor
 ```
 
 ### 4. 查看进度、本地质检、回滚与导出
@@ -95,11 +152,28 @@ npm run cli -- status ./novels/fog-harbor
 # 0 Token 独立运行双向文风检测器（可测项目章节，也可测任意 .md/.txt）
 npm run cli -- lint ./novels/fog-harbor --chapter 1
 
-# 安全回滚到第 1 章快照（自动恢复人物/伏笔/时间线账本）
+# 安全回滚到指定章节快照（自动恢复人物/伏笔/硬事实/时间线账本）
 npm run cli -- rollback ./novels/fog-harbor --to 1
 
-# 导出整本 TXT / Markdown
+# 导出整本 EPUB 3 / TXT / Markdown（兼容 Apple Books / Kindle / 微信读书）
+npm run cli -- export ./novels/fog-harbor --format epub
 npm run cli -- export ./novels/fog-harbor --format txt
+```
+
+---
+
+## 目录结构
+
+```text
+packages/
+  core/     # 7-Agent 流水线、StyleLinter、状态合并、硬事实/导演指令与 SQLite FTS5 存储
+  cli/      # story-forge 命令行工具（init/run/director/revise/resync/facts/lint/rollback/export）
+apps/
+  server/   # 本地 Hono HTTP + SSE 服务宿主与后台任务管理
+  web/      # React + Vite 跨端 Web/PWA 工作台
+  desktop/  # Electron 跨平台桌面客户端壳层
+docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4 优化路线图
+novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录与快照）
 ```
 
 ---
@@ -107,8 +181,9 @@ npm run cli -- export ./novels/fog-harbor --format txt
 ## 开发与测试
 
 ```bash
-npm run build   # 编译全部工作区（core / cli / server / web / desktop bundle）
-npm test        # 运行 Vitest 单元与全链路 Mock 集成测试
+npm run build      # 编译全部工作区（core / cli / server / web / desktop bundle）
+npm run typecheck  # TypeScript 严格类型检查
+npm test           # 运行 Vitest 单元与全链路 Mock 集成测试
 ```
 
 ---

@@ -15,6 +15,7 @@ import type {
   ProviderConfigItem,
   ProviderPreset,
   StreamBufferedEvent,
+  UpdateCheckResult,
 } from "./types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -31,6 +32,23 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => requestJson<HealthInfo>("/api/health"),
+
+  checkUpdate: (force = false) =>
+    requestJson<UpdateCheckResult>(`/api/update/check${force ? "?force=1" : ""}`),
+
+  fetchWebVersion: async (): Promise<{
+    version: string;
+    buildId: string;
+    builtAt: string;
+  } | null> => {
+    try {
+      const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return null;
+      return (await res.json()) as { version: string; buildId: string; builtAt: string };
+    } catch {
+      return null;
+    }
+  },
 
   providerPresets: () => requestJson<{ presets: ProviderPreset[] }>("/api/providers/presets"),
 

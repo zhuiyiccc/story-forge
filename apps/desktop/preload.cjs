@@ -1,6 +1,18 @@
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("storyForgeDesktop", {
   isDesktop: true,
   platform: process.platform,
+  updater: {
+    getState: () => ipcRenderer.invoke("sf:updater:get-state"),
+    checkForUpdates: () => ipcRenderer.invoke("sf:updater:check"),
+    downloadUpdate: () => ipcRenderer.invoke("sf:updater:download"),
+    installUpdate: () => ipcRenderer.invoke("sf:updater:install"),
+    openReleasePage: () => ipcRenderer.invoke("sf:updater:open-release"),
+    onStateChange: (callback) => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on("sf:updater:state", listener);
+      return () => ipcRenderer.removeListener("sf:updater:state", listener);
+    },
+  },
 });

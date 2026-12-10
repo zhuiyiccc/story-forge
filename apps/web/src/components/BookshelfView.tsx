@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ArrowDownCircle,
   BookOpen,
   CheckCircle2,
   Coins,
@@ -11,12 +12,15 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import type { AppUpdaterController } from "../hooks/useAppUpdater";
 import type { HealthInfo, NovelListItem } from "../types";
+import { UpdateBanner } from "./UpdateBanner";
 
 interface BookshelfViewProps {
   health: HealthInfo | null;
   novels: NovelListItem[];
   loading: boolean;
+  updater: AppUpdaterController;
   onRefresh: () => void;
   onSelectNovel: (slug: string, initialTab?: "reader" | "run") => void;
 }
@@ -43,6 +47,7 @@ export function BookshelfView({
   health,
   novels,
   loading,
+  updater,
   onRefresh,
   onSelectNovel,
 }: BookshelfViewProps) {
@@ -92,8 +97,15 @@ export function BookshelfView({
     }
   };
 
+  const hasPendingUpdate =
+    updater.pwaUpdateAvailable ||
+    updater.desktopState?.status === "available" ||
+    updater.desktopState?.status === "downloaded" ||
+    Boolean(updater.remoteRelease?.hasUpdate);
+
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
+      <UpdateBanner updater={updater} />
       <header className="sticky top-0 z-20 border-b border-stone-200/80 bg-stone-50/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
@@ -121,6 +133,27 @@ export function BookshelfView({
                 {health.hasDeepSeekKey ? "DeepSeek Key 已就绪" : "未检测到 DEEPSEEK_API_KEY"}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => void updater.checkForUpdates()}
+              disabled={updater.checking}
+              className="relative inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-60"
+              title={`当前版本 v${updater.currentVersion}，点击检查更新`}
+            >
+              {updater.checking ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-stone-500" />
+              ) : (
+                <ArrowDownCircle
+                  className={`h-3.5 w-3.5 ${hasPendingUpdate ? "text-emerald-600" : "text-stone-500"}`}
+                />
+              )}
+              <span className="hidden sm:inline">
+                {updater.checking ? "检查中…" : `v${updater.currentVersion}`}
+              </span>
+              {hasPendingUpdate && (
+                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+              )}
+            </button>
             <button
               type="button"
               onClick={onRefresh}

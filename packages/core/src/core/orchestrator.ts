@@ -1036,6 +1036,15 @@ export class StoryOrchestrator {
           lineEditorApplied = true;
           lineEditorDecision = "applied";
           await this.repo.writeTempFile(chapterNumber, "polished.md", finalBody);
+          await this.repo.writeChapterDiff({
+            chapterNumber,
+            beforeBody: draftBody,
+            afterBody: finalBody,
+            source: "line_editor",
+            beforeScore: lintReport.score,
+            afterScore: candidateLint.score,
+            recordedAt: new Date().toISOString(),
+          });
           const deltaPct =
             wordCountBeforePolish > 0
               ? (((candidateWords - wordCountBeforePolish) / wordCountBeforePolish) * 100).toFixed(1)
@@ -1541,6 +1550,16 @@ export class StoryOrchestrator {
     const finalScore = computeCompositeScore(postLint, updatedCritic);
 
     await this.repo.writeChapterText(chapterNumber, beats.title, updatedBody);
+    await this.repo.writeChapterDiff({
+      chapterNumber,
+      beforeBody: existingBody,
+      afterBody: updatedBody,
+      source: mode === "polish" ? "director_polish" : "director_rewrite",
+      beforeScore: preLint.score,
+      afterScore: postLint.score,
+      note: instruction,
+      recordedAt: new Date().toISOString(),
+    });
 
     if (updatedCritic) {
       await this.repo.writeReviewLog({

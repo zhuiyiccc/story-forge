@@ -3,20 +3,26 @@ import type {
   CanonicalFactItem,
   ChapterBeatsData,
   ChapterDetail,
+  ChapterDiffRecord,
+  ChapterIllustrationInfo,
   CharacterItem,
   DefaultModelProfile,
   DirectorNoteItem,
+  GlobalImageSettingsPayload,
   GlobalProvidersPayload,
   HealthInfo,
+  ImageSettingsData,
   JobSnapshot,
   LintReport,
   MemoryPayload,
   ModelRouteItem,
+  NetworkQrInfo,
   NovelListItem,
   NovelOverview,
   ProviderConfigItem,
   ProviderPreset,
   ProviderTestResult,
+  SearchHitItem,
   StreamBufferedEvent,
   UpdateCheckResult,
 } from "./types";
@@ -104,6 +110,121 @@ export const api = {
     requestJson<ProviderTestResult>("/api/settings/providers/test", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  getImageSettings: () => requestJson<GlobalImageSettingsPayload>("/api/settings/image"),
+
+  saveImageSettings: (
+    payload: Partial<ImageSettingsData> & { apiKey?: string; clearKey?: boolean },
+  ) =>
+    requestJson<{ ok: boolean } & GlobalImageSettingsPayload>("/api/settings/image", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  getNetworkInfo: (url?: string) =>
+    requestJson<NetworkQrInfo>(
+      `/api/network/info${url ? `?url=${encodeURIComponent(url)}` : ""}`,
+    ),
+
+  previewImportDraft: (rawText: string) =>
+    requestJson<{
+      count: number;
+      totalWords: number;
+      chapters: Array<{ index: number; title: string; wordCount: number; excerpt: string }>;
+    }>("/api/novels/import/preview", {
+      method: "POST",
+      body: JSON.stringify({ rawText }),
+    }),
+
+  importDraftNovel: (payload: {
+    slug: string;
+    title: string;
+    genre: string;
+    premise: string;
+    rawText: string;
+    targetTotalChapters: number;
+    chaptersPerVolume: number;
+    pov: "third_limited" | "first_person";
+    maxBudgetUsd: number;
+    fastProvider?: string;
+    fastModel?: string;
+    fastThinking?: boolean;
+    proProvider?: string;
+    proModel?: string;
+    proThinking?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; slug: string; importedChapters: number; totalWords: number }>(
+      "/api/novels/import",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  renameNovel: (slug: string, title: string) =>
+    requestJson<{ ok: boolean; slug: string; title: string }>(`/api/novels/${slug}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    }),
+
+  deleteNovel: (slug: string) =>
+    requestJson<{ ok: boolean; deleted: string }>(`/api/novels/${slug}`, {
+      method: "DELETE",
+    }),
+
+  backupUrl: (slug: string) => `/api/novels/${slug}/backup`,
+
+  getChapterDiff: (slug: string, num: number) =>
+    requestJson<{ diff: ChapterDiffRecord | null }>(`/api/novels/${slug}/chapters/${num}/diff`),
+
+  searchNovel: (slug: string, q: string, limit = 20) =>
+    requestJson<{ hits: SearchHitItem[] }>(
+      `/api/novels/${slug}/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+
+  getNovelMedia: (slug: string) =>
+    requestJson<{
+      media: { cover?: { file: string; prompt?: string; model?: string; createdAt: string }; chapterImages: Record<string, unknown> };
+      suggestedCoverPrompt: string;
+      imageReady: boolean;
+      imageModel: string;
+    }>(`/api/novels/${slug}/media`),
+
+  setNovelCover: (
+    slug: string,
+    payload: { mode: "ai" | "upload"; prompt?: string; size?: string; dataUrl?: string },
+  ) =>
+    requestJson<{ ok: boolean; coverUrl: string }>(`/api/novels/${slug}/media/cover`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteNovelCover: (slug: string) =>
+    requestJson<{ ok: boolean }>(`/api/novels/${slug}/media/cover`, { method: "DELETE" }),
+
+  setChapterIllustration: (
+    slug: string,
+    num: number,
+    payload: {
+      mode: "ai" | "upload";
+      prompt?: string;
+      caption?: string;
+      size?: string;
+      dataUrl?: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; illustration: ChapterIllustrationInfo }>(
+      `/api/novels/${slug}/media/chapters/${num}`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteChapterIllustration: (slug: string, num: number) =>
+    requestJson<{ ok: boolean }>(`/api/novels/${slug}/media/chapters/${num}`, {
+      method: "DELETE",
     }),
 
   listNovels: () => requestJson<{ novels: NovelListItem[] }>("/api/novels"),

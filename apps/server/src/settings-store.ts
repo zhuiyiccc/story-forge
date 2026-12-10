@@ -2,6 +2,11 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { NovelConfig, ProviderConfig } from "@story-forge/core";
+import {
+  BUILTIN_IMAGE_PRESETS,
+  ImageSettingsSchema,
+  type ImageSettings,
+} from "./image-gen.js";
 
 export interface ProviderPreset {
   id: string;
@@ -141,6 +146,16 @@ export const GlobalSettingsFileSchema = z.object({
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
+  }),
+  image: ImageSettingsSchema.default({
+    presetId: "siliconflow-img",
+    baseURL: "https://api.siliconflow.cn/v1",
+    apiKeyEnv: "SILICONFLOW_API_KEY",
+    model: "Kwai-Kolors/Kolors",
+    coverSize: "768x1024",
+    sceneSize: "1024x768",
+    styleSuffix:
+      "cinematic lighting, atmospheric editorial book illustration, rich texture, no text, no watermark",
   }),
 });
 
@@ -409,6 +424,60 @@ export class GlobalSettingsStore {
     saved.defaults = validated;
     await this.writeRaw(saved);
     return validated;
+  }
+
+  async getImageSettings(): Promise<{
+    settings: ImageSettings;
+    hasKey: boolean;
+    keyMasked: string;
+    presets: typeof BUILTIN_IMAGE_PRESETS;
+  }> {
+    const saved = await this.readRaw();
+    const rawKey = this.env[saved.image.apiKeyEnv];
+    return {
+      settings: saved.image,
+      hasKey: isUsableApiKey(rawKey) || isLocalBaseURL(saved.image.baseURL),
+      keyMasked: maskApiKey(rawKey),
+      presets: BUILTIN_IMAGE_PRESETS,
+    };
+  }
+
+  async saveImageSettings(
+    input: Partial<ImageSettings> & { apiKey?: string; clearKey?: boolean },
+  ): Promise<{
+    settings: ImageSettings;
+    hasKey: boolean;
+    keyMasked: string;
+    presets: typeof BUILTIN_IMAGE_PRESETS;
+  }> {
+    const saved = await this.readRaw();
+    const merged = ImageSettingsSchema.parse({
+      ...saved.image,
+      ...input,
+      baseURL: (input.baseURL ?? saved.image.baseURL).trim().replace(/\/+$/, ""),
+      apiKeyEnv: (input.apiKeyEnv ?? saved.image.apiKeyEnv).trim().toUpperCase(),
+    });
+    saved.image = merged;
+    await this.writeRaw(saved);
+
+    if (input.clearKey) {
+      delete this.env[merged.apiKeyEnv];
+      if (this.envFilePath) {
+        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+      }
+    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+      const cleanKey = input.apiKey.trim();
+      this.env[merged.apiKeyEnv] = cleanKey;
+      if (this.envFilePath) {
+        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
+      }
+    }
+
+    return this.getImageSettings();
+  }
+
+  resolveEnvValue(envName: string): string | undefined {
+    return this.env[envName];
   }
 
   async getProviderConfig(id: string): Promise<ProviderConfig | null> {

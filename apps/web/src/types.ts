@@ -136,7 +136,70 @@ export interface NovelListItem {
   estimatedCostUsd: number;
   maxBudgetUsd: number;
   updatedAt: string;
+  coverUrl?: string | null;
   job: JobSnapshot | null;
+}
+
+export interface NetworkQrInfo {
+  port: number;
+  localUrl: string;
+  lanUrls: string[];
+  preferredUrl: string;
+  qrSvg: string;
+}
+
+export interface ImageProviderPreset {
+  id: string;
+  label: string;
+  baseURL: string;
+  apiKeyEnv: string;
+  suggestedModels: string[];
+  defaultSize: string;
+  docUrl?: string;
+}
+
+export interface ImageSettingsData {
+  presetId: string;
+  baseURL: string;
+  apiKeyEnv: string;
+  model: string;
+  coverSize: string;
+  sceneSize: string;
+  styleSuffix: string;
+}
+
+export interface GlobalImageSettingsPayload {
+  settings: ImageSettingsData;
+  hasKey: boolean;
+  keyMasked: string;
+  presets: ImageProviderPreset[];
+}
+
+export interface ChapterIllustrationInfo {
+  url: string;
+  caption?: string;
+  prompt?: string;
+  model?: string;
+  createdAt: string;
+}
+
+export interface ChapterDiffRecord {
+  chapterNumber: number;
+  beforeBody: string;
+  afterBody: string;
+  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit";
+  beforeScore?: number;
+  afterScore?: number;
+  note?: string;
+  recordedAt: string;
+}
+
+export interface SearchHitItem {
+  chapterNumber: number;
+  title: string;
+  excerpt: string;
+  score: number;
+  matchCount?: number;
 }
 
 export interface ChapterListItem {
@@ -205,6 +268,11 @@ export interface NovelOverview {
     recentEvents: Array<{ chapter: number; day: number; event: string }>;
   };
   chapters: ChapterListItem[];
+  media?: {
+    coverUrl: string | null;
+    coverMeta?: { file: string; prompt?: string; model?: string; createdAt: string } | null;
+    chapterImages: Record<number, ChapterIllustrationInfo>;
+  };
   pendingOutlineChapter?: number | null;
   stats: {
     totalWords: number;
@@ -289,6 +357,8 @@ export interface ChapterDetail {
       revisionInstructions: string;
     };
   } | null;
+  hasDiff?: boolean;
+  illustration?: ChapterIllustrationInfo | null;
 }
 
 export interface ProviderConfigItem {

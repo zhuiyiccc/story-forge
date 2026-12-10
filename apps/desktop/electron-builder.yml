@@ -2,6 +2,11 @@ appId: ai.storyforge.desktop
 productName: Story Forge
 copyright: Copyright © 2026 Story Forge
 electronVersion: "45.6.2"
+compression: maximum
+electronLanguages:
+  - zh_CN
+  - zh_TW
+  - en
 npmRebuild: false
 buildDependenciesFromSource: false
 directories:
@@ -27,6 +32,8 @@ mac:
   target:
     - dmg
     - zip
+dmg:
+  format: ULMO
 win:
   target:
     - target: nsis

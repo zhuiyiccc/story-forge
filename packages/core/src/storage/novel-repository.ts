@@ -32,7 +32,32 @@ import {
   type VolumeSummary,
 } from "../schemas/index.js";
 import { z } from "zod";
-import { buildEpubBuffer } from "../export/epub.js";
+import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
+
+export interface MediaAssetEntry {
+  file: string;
+  mediaType: string;
+  prompt?: string;
+  caption?: string;
+  model?: string;
+  createdAt: string;
+}
+
+export interface NovelMediaManifest {
+  cover?: MediaAssetEntry;
+  chapterImages: Record<string, MediaAssetEntry>;
+}
+
+export interface ChapterDiffRecord {
+  chapterNumber: number;
+  beforeBody: string;
+  afterBody: string;
+  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit";
+  beforeScore?: number;
+  afterScore?: number;
+  note?: string;
+  recordedAt: string;
+}
 
 export interface HistorySearchHit {
   chapterNumber: number;
@@ -111,6 +136,15 @@ export interface NovelRepository {
 
   writeReviewLog(log: ChapterReviewLog): Promise<void>;
   readReviewLog(chapterNumber: number): Promise<ChapterReviewLog | null>;
+
+  readChapterDiff(chapterNumber: number): Promise<ChapterDiffRecord | null>;
+  writeChapterDiff(diff: ChapterDiffRecord): Promise<void>;
+
+  readMediaManifest(): Promise<NovelMediaManifest>;
+  writeMediaManifest(manifest: NovelMediaManifest): Promise<void>;
+  readAssetFile(fileName: string): Promise<Buffer | null>;
+  writeAssetFile(fileName: string, data: Buffer): Promise<void>;
+  deleteAssetFile(fileName: string): Promise<void>;
   listVolumeNumbers(): Promise<number[]>;
 
   writeAuditReport(report: ArcAuditReport): Promise<void>;
@@ -206,8 +240,10 @@ export class FileSystemNovelRepository implements NovelRepository {
       this.p("summaries"),
       this.p("chapters"),
       this.p("logs", "reviews"),
+      this.p("logs", "diffs"),
       this.p("logs", "audits"),
       this.p("logs", "reasoning"),
+      this.p("assets"),
       this.p(".tmp"),
     ];
     await Promise.all(dirs.map((d) => fs.mkdir(d, { recursive: true })));
@@ -492,6 +528,68 @@ export class FileSystemNovelRepository implements NovelRepository {
     const safeLabel = label.replace(/[^a-zA-Z0-9._-]/g, "_");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     await atomicWrite(this.p("logs", "reasoning", `${stamp}-${safeLabel}.txt`), content + "\n");
+  }
+
+  async readChapterDiff(chapterNumber: number): Promise<ChapterDiffRecord | null> {
+    const filePath = this.p("logs", "diffs", `ch-${pad3(chapterNumber)}.json`);
+    if (!(await fileExists(filePath))) return null;
+    try {
+      return JSON.parse(await fs.readFile(filePath, "utf8")) as ChapterDiffRecord;
+    } catch {
+      return null;
+    }
+  }
+
+  async writeChapterDiff(diff: ChapterDiffRecord): Promise<void> {
+    await atomicWrite(
+      this.p("logs", "diffs", `ch-${pad3(diff.chapterNumber)}.json`),
+      `${JSON.stringify(diff, null, 2)}\n`,
+    );
+  }
+
+  async readMediaManifest(): Promise<NovelMediaManifest> {
+    const filePath = this.p("assets", "media-manifest.json");
+    if (!(await fileExists(filePath))) {
+      return { chapterImages: {} };
+    }
+    try {
+      const raw = JSON.parse(await fs.readFile(filePath, "utf8")) as Partial<NovelMediaManifest>;
+      return {
+        cover: raw.cover,
+        chapterImages: raw.chapterImages ?? {},
+      };
+    } catch {
+      return { chapterImages: {} };
+    }
+  }
+
+  async writeMediaManifest(manifest: NovelMediaManifest): Promise<void> {
+    await atomicWrite(
+      this.p("assets", "media-manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+    );
+  }
+
+  async readAssetFile(fileName: string): Promise<Buffer | null> {
+    const safeName = path.basename(fileName);
+    const filePath = this.p("assets", safeName);
+    if (!(await fileExists(filePath))) return null;
+    return fs.readFile(filePath);
+  }
+
+  async writeAssetFile(fileName: string, data: Buffer): Promise<void> {
+    const safeName = path.basename(fileName);
+    const dir = this.p("assets");
+    await fs.mkdir(dir, { recursive: true });
+    const targetPath = path.join(dir, safeName);
+    const tmpPath = path.join(dir, `.${safeName}.${process.pid}.${Date.now()}.tmp`);
+    await fs.writeFile(tmpPath, data);
+    await fs.rename(tmpPath, targetPath);
+  }
+
+  async deleteAssetFile(fileName: string): Promise<void> {
+    const safeName = path.basename(fileName);
+    await fs.rm(this.p("assets", safeName), { force: true });
   }
 
   async appendWarning(message: string): Promise<void> {
@@ -801,16 +899,40 @@ export class FileSystemNovelRepository implements NovelRepository {
   }
 
   async exportEpub(): Promise<Buffer> {
-    const [config, bookOutline, summaries, chapterNums] = await Promise.all([
+    const [config, bookOutline, summaries, chapterNums, media] = await Promise.all([
       this.readConfig(),
       this.readBookOutline().catch(() => null),
       this.readChapterSummaries(),
       this.listChapterNumbers(),
+      this.readMediaManifest(),
     ]);
     const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
     const volTitleMap = new Map(
       (bookOutline?.volumes ?? []).map((v) => [v.volumeNumber, v.title]),
     );
+
+    const loadImageAsset = async (
+      entry?: MediaAssetEntry,
+    ): Promise<EpubImageAsset | undefined> => {
+      if (!entry) return undefined;
+      const data = await this.readAssetFile(entry.file);
+      if (!data) return undefined;
+      const ext = path.extname(entry.file).replace(/^\./, "").toLowerCase() || "png";
+      return {
+        data,
+        mediaType:
+          entry.mediaType ||
+          (ext === "jpg" || ext === "jpeg"
+            ? "image/jpeg"
+            : ext === "webp"
+              ? "image/webp"
+              : "image/png"),
+        ext: ext === "jpeg" ? "jpg" : ext,
+        caption: entry.caption,
+      };
+    };
+
+    const coverImage = await loadImageAsset(media.cover);
 
     const chapters = [];
     for (const num of chapterNums) {
@@ -818,12 +940,14 @@ export class FileSystemNovelRepository implements NovelRepository {
       const sum = summaryMap.get(num);
       const volumeNumber =
         sum?.volumeNumber ?? Math.floor((num - 1) / config.chaptersPerVolume) + 1;
+      const illustration = await loadImageAsset(media.chapterImages[String(num)]);
       chapters.push({
         chapterNumber: num,
         volumeNumber,
         volumeTitle: volTitleMap.get(volumeNumber),
         title: sum?.title ?? `第${num}章`,
         body,
+        illustration,
       });
     }
 
@@ -832,6 +956,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       genre: config.genre,
       premise: config.premise,
       slug: config.slug,
+      coverImage,
       chapters,
     });
   }

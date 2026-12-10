@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  BarChart3,
   Clock,
   GitBranch,
   History,
+  Network,
   Plus,
   RotateCcw,
   Search,
@@ -16,16 +18,28 @@ import type {
   ChapterListItem,
   ForeshadowingItem,
   MemoryPayload,
+  NovelOverview,
 } from "../types";
+import { AnalyticsDashboard } from "./AnalyticsDashboard";
+import { RelationshipGraph } from "./RelationshipGraph";
 
 interface MemoryLedgerViewProps {
   slug: string;
+  overview: NovelOverview;
   chapters: ChapterListItem[];
   onRolledBack: () => void;
   onJumpToChapter: (num: number) => void;
 }
 
-type SubTab = "characters" | "facts" | "foreshadowing" | "audits" | "rollback" | "search";
+type SubTab =
+  | "dashboard"
+  | "graph"
+  | "characters"
+  | "facts"
+  | "foreshadowing"
+  | "audits"
+  | "rollback"
+  | "search";
 
 const FS_STATUS_BADGE: Record<ForeshadowingItem["status"], string> = {
   open: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -36,12 +50,13 @@ const FS_STATUS_BADGE: Record<ForeshadowingItem["status"], string> = {
 
 export function MemoryLedgerView({
   slug,
+  overview,
   chapters,
   onRolledBack,
   onJumpToChapter,
 }: MemoryLedgerViewProps) {
   const [memory, setMemory] = useState<MemoryPayload | null>(null);
-  const [tab, setTab] = useState<SubTab>("characters");
+  const [tab, setTab] = useState<SubTab>("dashboard");
   const [fsFilter, setFsFilter] = useState<"all" | "active" | "resolved" | "abandoned">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHits, setSearchHits] = useState<
@@ -155,6 +170,8 @@ export function MemoryLedgerView({
     <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
       <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
         {[
+          { id: "dashboard" as const, label: "质量仪表盘", icon: BarChart3 },
+          { id: "graph" as const, label: "关系图谱", icon: Network },
           { id: "characters" as const, label: `人物声线 (${memory.characters.length})`, icon: Users },
           {
             id: "facts" as const,
@@ -184,6 +201,16 @@ export function MemoryLedgerView({
           );
         })}
       </div>
+
+      {tab === "dashboard" && (
+        <AnalyticsDashboard
+          overview={overview}
+          memory={memory}
+          onJumpToChapter={onJumpToChapter}
+        />
+      )}
+
+      {tab === "graph" && <RelationshipGraph characters={memory.characters} />}
 
       {tab === "characters" && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

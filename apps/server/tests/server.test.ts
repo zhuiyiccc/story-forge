@@ -525,4 +525,195 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(afterList.providers.some((p) => p.id === "oneapi")).toBe(false);
     expect(afterList.providers.length).toBeGreaterThanOrEqual(10);
   });
+
+  it("supports QR network info, manuscript import, rename/backup/delete, AI & uploaded media in EPUB, and chapter diffs", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-v05-test-"));
+    tempDirs.push(tmpRoot);
+    const envFilePath = path.join(tmpRoot, ".env");
+    const settingsPath = path.join(tmpRoot, "settings.json");
+    const liveEnv: Record<string, string | undefined> = {};
+
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const tinyPngDataUrl = `data:image/png;base64,${tinyPngBase64}`;
+
+    let capturedImagePrompt = "";
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      env: liveEnv,
+      envFilePath,
+      settingsPath,
+      port: 3456,
+      imageFetcher: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { prompt?: string };
+        capturedImagePrompt = parsed.prompt ?? "";
+        return new Response(
+          JSON.stringify({
+            data: [{ b64_json: tinyPngBase64, revised_prompt: "refined cinematic ink cover" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+
+    // 1. Network QR pairing info
+    const qrRes = await app.request("/api/network/info");
+    expect(qrRes.status).toBe(200);
+    const qrData = (await qrRes.json()) as {
+      port: number;
+      preferredUrl: string;
+      qrSvg: string;
+    };
+    expect(qrData.port).toBe(3456);
+    expect(qrData.preferredUrl).toContain(":3456");
+    expect(qrData.qrSvg).toContain("<svg");
+
+    // 2. Manuscript import preview & creation
+    const rawDraft = [
+      "第一章 雨落青石桥",
+      "深秋细雨打在石阶上，沈砚把铜牌扣在掌心，抬头望向钟楼。",
+      "远处传来更夫敲梆子的回声。",
+      "",
+      "第二章 借火之人",
+      "茶馆二楼的纸灯笼被风吹得摇晃，林舒把一封拆开的密信推到桌角。",
+      "信纸边缘留着淡淡松烟味。",
+    ].join("\n");
+
+    const previewRes = await app.request("/api/novels/import/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rawText: rawDraft }),
+    });
+    expect(previewRes.status).toBe(200);
+    const preview = (await previewRes.json()) as {
+      count: number;
+      chapters: Array<{ title: string }>;
+    };
+    expect(preview.count).toBe(2);
+    expect(preview.chapters[0]?.title).toBe("雨落青石桥");
+    expect(preview.chapters[1]?.title).toBe("借火之人");
+
+    const importRes = await app.request("/api/novels/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "imported-story",
+        title: "旧稿续写测试",
+        genre: "古风悬疑",
+        premise: "一名守夜人沿着残破账册追查旧案。",
+        rawText: rawDraft,
+        targetTotalChapters: 20,
+        chaptersPerVolume: 10,
+      }),
+    });
+    expect(importRes.status).toBe(201);
+    const impData = (await importRes.json()) as { ok: boolean; importedChapters: number };
+    expect(impData.ok).toBe(true);
+    expect(impData.importedChapters).toBe(2);
+
+    // Search works immediately after import with matchCount
+    const searchRes = await app.request("/api/novels/imported-story/search?q=松烟味");
+    expect(searchRes.status).toBe(200);
+    const searchData = (await searchRes.json()) as {
+      hits: Array<{ chapterNumber: number; matchCount?: number }>;
+    };
+    expect(searchData.hits[0]?.chapterNumber).toBe(2);
+    expect(searchData.hits[0]?.matchCount).toBeGreaterThanOrEqual(1);
+
+    // 3. Manual edit creates a persisted chapter diff record
+    const editRes = await app.request("/api/novels/imported-story/chapters/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "雨落青石桥（修订）",
+        body: "深秋冷雨敲在青石阶上，沈砚将半块铜牌攥进掌心，抬头凝望钟楼黑影。",
+      }),
+    });
+    expect(editRes.status).toBe(200);
+
+    const diffRes = await app.request("/api/novels/imported-story/chapters/1/diff");
+    expect(diffRes.status).toBe(200);
+    const diffData = (await diffRes.json()) as {
+      diff: { source: string; beforeBody: string; afterBody: string } | null;
+    };
+    expect(diffData.diff?.source).toBe("manual_edit");
+    expect(diffData.diff?.beforeBody).toContain("更夫敲梆子");
+    expect(diffData.diff?.afterBody).toContain("半块铜牌");
+
+    // 4. Image generation settings + AI cover + uploaded chapter illustration + embedded EPUB
+    const imgKey = "sk-img-secret-test-9999";
+    const saveImgRes = await app.request("/api/settings/image", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        presetId: "siliconflow-img",
+        baseURL: "https://api.siliconflow.cn/v1",
+        apiKeyEnv: "SILICONFLOW_API_KEY",
+        model: "black-forest-labs/FLUX.1-schnell",
+        apiKey: imgKey,
+      }),
+    });
+    expect(saveImgRes.status).toBe(200);
+    const saveImgText = await saveImgRes.text();
+    expect(saveImgText).not.toContain(imgKey);
+
+    const coverRes = await app.request("/api/novels/imported-story/media/cover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "ai", prompt: "雨夜钟楼与铜牌的水墨封面" }),
+    });
+    expect(coverRes.status).toBe(200);
+    const coverData = (await coverRes.json()) as { ok: boolean; coverUrl: string };
+    expect(coverData.coverUrl).toContain("/api/novels/imported-story/assets/cover.png");
+    expect(capturedImagePrompt).toContain("雨夜钟楼");
+
+    const chIllustRes = await app.request("/api/novels/imported-story/media/chapters/1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "upload",
+        dataUrl: tinyPngDataUrl,
+        caption: "第一章：青石桥夜雨",
+      }),
+    });
+    expect(chIllustRes.status).toBe(200);
+
+    // Fetch cover binary asset
+    const assetRes = await app.request(coverData.coverUrl);
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("Content-Type")).toBe("image/png");
+
+    // Exported EPUB embeds both cover and chapter illustration
+    const epubRes = await app.request("/api/novels/imported-story/export?format=epub");
+    expect(epubRes.status).toBe(200);
+    const epubLatin = Buffer.from(await epubRes.arrayBuffer()).toString("latin1");
+    expect(epubLatin).toContain("OEBPS/cover.xhtml");
+    expect(epubLatin).toContain("OEBPS/images/cover.png");
+    expect(epubLatin).toContain("OEBPS/images/ch-001.png");
+
+    // 5. Rename, full ZIP backup, and delete novel
+    const renameRes = await app.request("/api/novels/imported-story", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "青石桥残账" }),
+    });
+    expect(renameRes.status).toBe(200);
+
+    const backupRes = await app.request("/api/novels/imported-story/backup");
+    expect(backupRes.status).toBe(200);
+    expect(backupRes.headers.get("Content-Type")).toBe("application/zip");
+    const backupBuf = Buffer.from(await backupRes.arrayBuffer());
+    expect(backupBuf[0]).toBe(0x50);
+    expect(backupBuf[1]).toBe(0x4b);
+    const backupStr = backupBuf.toString("latin1");
+    expect(backupStr).toContain("imported-story/novel.config.yaml");
+    expect(backupStr).toContain("imported-story/chapters/ch-001.md");
+    expect(backupStr).toContain("imported-story/assets/cover.png");
+    expect(backupStr).toContain("imported-story/logs/diffs/ch-001.json");
+
+    const removeNovelRes = await app.request("/api/novels/imported-story", { method: "DELETE" });
+    expect(removeNovelRes.status).toBe(200);
+    const listAfter = (await (await app.request("/api/novels")).json()) as { novels: unknown[] };
+    expect(listAfter.novels).toHaveLength(0);
+  });
 });

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildEpubBuffer } from "../src/index.js";
+import { buildEpubBuffer, packZip } from "../src/index.js";
+
+const SAMPLE_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 describe("Pure-TS EPUB 3 exporter", () => {
   it("builds a valid ZIP/EPUB 3 archive with uncompressed mimetype as first entry", () => {
@@ -46,5 +51,48 @@ describe("Pure-TS EPUB 3 exporter", () => {
     expect(rawStr).toContain("OEBPS/toc.ncx");
     expect(rawStr).toContain("OEBPS/ch-001.xhtml");
     expect(rawStr).toContain("OEBPS/ch-002.xhtml");
+  });
+
+  it("embeds book cover and chapter illustrations in EPUB 3 and supports reusable packZip", () => {
+    const buf = buildEpubBuffer({
+      title: "插画书目",
+      genre: "奇幻群像",
+      premise: "带有封面与章节插画的 EPUB 3 测试。",
+      slug: "art-book",
+      coverImage: {
+        data: SAMPLE_PNG,
+        mediaType: "image/png",
+        ext: "png",
+      },
+      chapters: [
+        {
+          chapterNumber: 1,
+          volumeNumber: 1,
+          volumeTitle: "第一卷",
+          title: "初雨",
+          body: "屋檐落雨，灯火未熄。",
+          illustration: {
+            data: SAMPLE_PNG,
+            mediaType: "image/png",
+            ext: "png",
+            caption: "第一章场景：雨夜旧街",
+          },
+        },
+      ],
+    });
+
+    const rawStr = buf.toString("latin1");
+    expect(rawStr).toContain("OEBPS/cover.xhtml");
+    expect(rawStr).toContain("OEBPS/images/cover.png");
+    expect(rawStr).toContain("OEBPS/images/ch-001.png");
+
+    const zipBuf = packZip([
+      { name: "hello.txt", data: Buffer.from("story-forge-backup", "utf8") },
+      { name: "nested/info.json", data: Buffer.from('{"ok":true}', "utf8") },
+    ]);
+    expect(zipBuf[0]).toBe(0x50);
+    expect(zipBuf[1]).toBe(0x4b);
+    expect(zipBuf.toString("latin1")).toContain("hello.txt");
+    expect(zipBuf.toString("latin1")).toContain("nested/info.json");
   });
 });

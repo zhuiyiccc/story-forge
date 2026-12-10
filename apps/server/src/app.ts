@@ -1,8 +1,10 @@
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
+import QRCode from "qrcode";
 import YAML from "yaml";
 import { z } from "zod";
 import {
@@ -19,9 +21,32 @@ import {
   createDefaultNovelConfig,
   extractEntityWhitelist,
   lintChapter,
+  packZip,
   type LLMGateway,
   type NovelConfig,
+  type ZipEntry,
 } from "@story-forge/core";
+import {
+  importManuscriptToNovel,
+  splitManuscriptIntoChapters,
+} from "./draft-importer.js";
+import {
+  BUILTIN_IMAGE_PRESETS,
+  ImageSettingsSchema,
+  buildDefaultCoverPrompt,
+  buildDefaultScenePrompt,
+  generateImageAsset,
+  parseUploadedDataUrl,
+} from "./image-gen.js";
+export {
+  BUILTIN_IMAGE_PRESETS,
+  ImageSettingsSchema,
+  buildDefaultCoverPrompt,
+  buildDefaultScenePrompt,
+  type ImageProviderPreset,
+  type ImageSettings,
+} from "./image-gen.js";
+export { splitManuscriptIntoChapters } from "./draft-importer.js";
 import { JobManager } from "./job-manager.js";
 import {
   DefaultModelProfileSchema,
@@ -67,6 +92,7 @@ export interface ServerAppOptions {
   appVersion?: string;
   updateFetcher?: typeof fetch;
   providerTestFetcher?: typeof fetch;
+  imageFetcher?: typeof fetch;
 }
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -113,6 +139,43 @@ const TestProviderBodySchema = z.object({
   apiKey: z.string().max(500).optional(),
   apiKeyEnv: z.string().optional(),
   model: z.string().min(1),
+});
+
+const SaveImageSettingsBodySchema = ImageSettingsSchema.partial().extend({
+  apiKey: z.string().max(500).optional(),
+  clearKey: z.boolean().optional(),
+});
+
+const RenameNovelBodySchema = z.object({
+  title: z.string().min(1).max(100),
+});
+
+const ImportDraftBodySchema = z.object({
+  slug: z.string().regex(SLUG_REGEX, "slug 只能包含小写字母、数字和连字符"),
+  title: z.string().min(1).max(100),
+  genre: z.string().min(1).max(60),
+  premise: z.string().min(5).max(2000),
+  rawText: z.string().min(20),
+  targetTotalChapters: z.number().int().min(3).max(500).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(50).default(15),
+  pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
+  maxBudgetUsd: z.number().positive().default(5),
+  worldMarkdown: z.string().optional(),
+  styleGuideMarkdown: z.string().optional(),
+  fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
+  fastModel: z.string().min(1).optional(),
+  fastThinking: z.boolean().optional(),
+  proProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
+  proModel: z.string().min(1).optional(),
+  proThinking: z.boolean().optional(),
+});
+
+const MediaGenerateOrUploadSchema = z.object({
+  mode: z.enum(["ai", "upload"]).default("ai"),
+  prompt: z.string().max(2000).optional(),
+  caption: z.string().max(200).optional(),
+  size: z.string().max(32).optional(),
+  dataUrl: z.string().optional(),
 });
 
 const RunNovelBodySchema = z.object({
@@ -191,6 +254,9 @@ function getContentType(filePath: string): string {
     ".webmanifest": "application/manifest+json; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
   };
@@ -335,6 +401,62 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json(result);
   });
 
+  // 1d. Global Image Generation Settings
+  app.get("/api/settings/image", async (c) => {
+    const data = await settingsStore.getImageSettings();
+    return c.json(data);
+  });
+
+  app.put("/api/settings/image", async (c) => {
+    const raw = await c.req.json();
+    const parsed = SaveImageSettingsBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "生图配置校验失败", details: parsed.error.issues }, 400);
+    }
+    try {
+      const data = await settingsStore.saveImageSettings(parsed.data);
+      return c.json({ ok: true, ...data });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  // 1e. LAN network & scannable QR code for mobile PWA pairing
+  app.get("/api/network/info", async (c) => {
+    const hostHeader = c.req.header("host") ?? "localhost:3456";
+    const portMatch = hostHeader.match(/:(\d+)$/);
+    const port = portMatch ? Number.parseInt(portMatch[1]!, 10) : Number.parseInt(env.PORT ?? "3456", 10) || 3456;
+    const nets = os.networkInterfaces();
+    const lanIps: string[] = [];
+    for (const list of Object.values(nets)) {
+      for (const net of list ?? []) {
+        if (net.family === "IPv4" && !net.internal) {
+          lanIps.push(net.address);
+        }
+      }
+    }
+    const localUrl = `http://localhost:${port}`;
+    const lanUrls = lanIps.map((ip) => `http://${ip}:${port}`);
+    const requestedUrl = c.req.query("url");
+    const targetUrl =
+      requestedUrl && (lanUrls.includes(requestedUrl) || requestedUrl === localUrl)
+        ? requestedUrl
+        : (lanUrls[0] ?? localUrl);
+    const qrSvg = await QRCode.toString(targetUrl, {
+      type: "svg",
+      margin: 2,
+      width: 240,
+      color: { dark: "#1c1917", light: "#ffffff" },
+    });
+    return c.json({
+      port,
+      localUrl,
+      lanUrls,
+      preferredUrl: targetUrl,
+      qrSvg,
+    });
+  });
+
   // 2. List all novels in bookshelf
   app.get("/api/novels", async (c) => {
     await fs.mkdir(novelsRootDir, { recursive: true });
@@ -346,17 +468,21 @@ export function createServerApp(options: ServerAppOptions): Hono {
       const repo = getRepo(entry.name);
       if (!(await repo.exists())) continue;
       try {
-        const [config, runState, summaries, fsList] = await Promise.all([
+        const [config, runState, summaries, fsList, media] = await Promise.all([
           repo.readConfig(),
           repo.readRunState(),
           repo.readChapterSummaries(),
           repo.readForeshadowing(),
+          repo.readMediaManifest(),
         ]);
         const totalWords = summaries.reduce((acc, s) => acc + s.wordCount, 0);
         const openForeshadowing = fsList.filter(
           (f) => f.status === "open" || f.status === "hinted",
         ).length;
         const job = jobs.getSnapshot(entry.name);
+        const coverUrl = media.cover
+          ? `/api/novels/${config.slug}/assets/${encodeURIComponent(media.cover.file)}?v=${encodeURIComponent(media.cover.createdAt)}`
+          : null;
         list.push({
           slug: config.slug,
           title: config.title,
@@ -369,6 +495,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
           estimatedCostUsd: runState.usage.estimatedCostUsd,
           maxBudgetUsd: config.limits.maxBudgetUsd,
           updatedAt: runState.updatedAt,
+          coverUrl,
           job: job && job.jobId !== "idle" ? job : null,
         });
       } catch {
@@ -431,6 +558,128 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json({ job: snapshot, slug: body.slug }, 202);
   });
 
+  // 3b. Preview manuscript chapter splitting before importing
+  app.post("/api/novels/import/preview", async (c) => {
+    const raw = (await c.req.json()) as { rawText?: string };
+    const chapters = splitManuscriptIntoChapters(String(raw?.rawText ?? ""));
+    return c.json({
+      count: chapters.length,
+      totalWords: chapters.reduce((acc, ch) => acc + ch.wordCount, 0),
+      chapters: chapters.map((ch, idx) => ({
+        index: idx + 1,
+        title: ch.title,
+        wordCount: ch.wordCount,
+        excerpt: ch.body.replace(/\s+/g, " ").slice(0, 90),
+      })),
+    });
+  });
+
+  // 3c. Import an existing TXT/MD manuscript into a ready-to-continue novel repository
+  app.post("/api/novels/import", async (c) => {
+    const parsed = ImportDraftBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "导入参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const body = parsed.data;
+    const repo = getRepo(body.slug);
+    if (await repo.exists()) {
+      return c.json({ error: `小说标识 "${body.slug}" 已存在` }, 409);
+    }
+    const chapters = splitManuscriptIntoChapters(body.rawText);
+    if (chapters.length === 0) {
+      return c.json({ error: "未识别到有效正文内容" }, 400);
+    }
+    const result = await importManuscriptToNovel({
+      repo,
+      slug: body.slug,
+      title: body.title,
+      genre: body.genre,
+      premise: body.premise,
+      chapters,
+      targetTotalChapters: body.targetTotalChapters,
+      chaptersPerVolume: body.chaptersPerVolume,
+      pov: body.pov,
+      maxBudgetUsd: body.maxBudgetUsd,
+      worldMarkdown: body.worldMarkdown,
+      styleGuideMarkdown: body.styleGuideMarkdown,
+      configureConfig: (base) =>
+        settingsStore.applyModelSelectionsToNovelConfig(base, {
+          fastProvider: body.fastProvider,
+          fastModel: body.fastModel,
+          fastThinking: body.fastThinking,
+          proProvider: body.proProvider,
+          proModel: body.proModel,
+          proThinking: body.proThinking,
+        }),
+    });
+    return c.json({ ok: true, slug: body.slug, ...result }, 201);
+  });
+
+  // 3d. Rename a novel title
+  app.patch("/api/novels/:slug", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "任务运行期间暂不可重命名，请先停止任务" }, 409);
+    }
+    const parsed = RenameNovelBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "无效书名", details: parsed.error.issues }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const config = await repo.readConfig();
+    config.title = parsed.data.title.trim();
+    await repo.writeConfig(config);
+    return c.json({ ok: true, slug, title: config.title });
+  });
+
+  // 3e. Delete a novel project safely
+  app.delete("/api/novels/:slug", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "任务运行期间禁止删除，请先停止任务" }, 409);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await fs.rm(repo.rootDir, { recursive: true, force: true });
+    return c.json({ ok: true, deleted: slug });
+  });
+
+  // 3f. Export full novel project backup (.zip)
+  app.get("/api/novels/:slug/backup", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const config = await repo.readConfig();
+    const entries: ZipEntry[] = [];
+
+    const walk = async (absDir: string, relPrefix: string) => {
+      const items = await fs.readdir(absDir, { withFileTypes: true });
+      for (const item of items) {
+        if (item.name === ".tmp" || item.name.startsWith("index.sqlite")) continue;
+        const abs = path.join(absDir, item.name);
+        const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+        if (item.isDirectory()) {
+          await walk(abs, rel);
+        } else if (item.isFile()) {
+          const data = await fs.readFile(abs);
+          entries.push({ name: `${slug}/${rel}`, data });
+        }
+      }
+    };
+
+    await walk(repo.rootDir, "");
+    const zipBuf = packZip(entries);
+    const encoded = encodeURIComponent(`${config.title}-backup.zip`);
+    return new Response(new Uint8Array(zipBuf), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="${slug}-backup.zip"; filename*=UTF-8''${encoded}`,
+      },
+    });
+  });
+
   // 4. Get full novel overview
   app.get("/api/novels/:slug", async (c) => {
     const slug = c.req.param("slug");
@@ -456,6 +705,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       timeline,
       warnings,
       volNums,
+      media,
     ] = await Promise.all([
       repo.readConfig(),
       repo.readRunState(),
@@ -468,6 +718,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       repo.readTimeline(),
       repo.readWarnings(),
       repo.listVolumeNumbers(),
+      repo.readMediaManifest(),
     ]);
 
     const pendingBeats =
@@ -490,6 +741,26 @@ export function createServerApp(options: ServerAppOptions): Hono {
     );
 
     const job = jobs.getSnapshot(slug);
+    const coverUrl = media.cover
+      ? `/api/novels/${slug}/assets/${encodeURIComponent(media.cover.file)}?v=${encodeURIComponent(media.cover.createdAt)}`
+      : null;
+    const chapterImages: Record<
+      number,
+      { url: string; caption?: string; prompt?: string; model?: string; createdAt: string }
+    > = {};
+    for (const [k, entry] of Object.entries(media.chapterImages)) {
+      const chNum = Number.parseInt(k, 10);
+      if (Number.isInteger(chNum)) {
+        chapterImages[chNum] = {
+          url: `/api/novels/${slug}/assets/${encodeURIComponent(entry.file)}?v=${encodeURIComponent(entry.createdAt)}`,
+          caption: entry.caption,
+          prompt: entry.prompt,
+          model: entry.model,
+          createdAt: entry.createdAt,
+        };
+      }
+    }
+
     return c.json({
       config,
       runState,
@@ -497,6 +768,11 @@ export function createServerApp(options: ServerAppOptions): Hono {
       volumeNumbers: volNums,
       timeline,
       chapters,
+      media: {
+        coverUrl,
+        coverMeta: media.cover ?? null,
+        chapterImages,
+      },
       pendingOutlineChapter: pendingBeats ? runState.currentChapter : null,
       stats: {
         totalWords: summaries.reduce((acc, s) => acc + s.wordCount, 0),
@@ -522,15 +798,18 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const [body, beats, review, summaries] = await Promise.all([
+    const [body, beats, review, summaries, diff, media] = await Promise.all([
       repo.readChapterText(num),
       repo.readChapterBeats(num),
       repo.readReviewLog(num),
       repo.readChapterSummaries(),
+      repo.readChapterDiff(num),
+      repo.readMediaManifest(),
     ]);
     if (body === null) return c.json({ error: `第 ${num} 章不存在` }, 404);
 
     const summary = summaries.find((s) => s.chapterNumber === num) ?? null;
+    const chImg = media.chapterImages[String(num)];
     return c.json({
       chapterNumber: num,
       title: summary?.title ?? beats?.title ?? `第${num}章`,
@@ -538,7 +817,30 @@ export function createServerApp(options: ServerAppOptions): Hono {
       summary,
       beats,
       review,
+      hasDiff: Boolean(diff),
+      illustration: chImg
+        ? {
+            url: `/api/novels/${slug}/assets/${encodeURIComponent(chImg.file)}?v=${encodeURIComponent(chImg.createdAt)}`,
+            caption: chImg.caption,
+            prompt: chImg.prompt,
+            model: chImg.model,
+            createdAt: chImg.createdAt,
+          }
+        : null,
     });
+  });
+
+  // 5b. Read chapter before/after polish/revision diff
+  app.get("/api/novels/:slug/chapters/:num/diff", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const diff = await repo.readChapterDiff(num);
+    return c.json({ diff });
   });
 
   // 6. Save manual human edit to a chapter + run 0-token StyleLinter
@@ -558,16 +860,26 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const [config, summaries, chars, beats] = await Promise.all([
+    const [config, summaries, chars, beats, prevBody] = await Promise.all([
       repo.readConfig(),
       repo.readChapterSummaries(),
       repo.readCharacters(),
       repo.readChapterBeats(num),
+      repo.readChapterText(num),
     ]);
     const existingSum = summaries.find((s) => s.chapterNumber === num);
     const title = parsed.data.title ?? existingSum?.title ?? beats?.title ?? `第${num}章`;
 
     await repo.writeChapterText(num, title, parsed.data.body);
+    if (prevBody !== null && prevBody !== parsed.data.body) {
+      await repo.writeChapterDiff({
+        chapterNumber: num,
+        beforeBody: prevBody,
+        afterBody: parsed.data.body,
+        source: "manual_edit",
+        recordedAt: new Date().toISOString(),
+      });
+    }
     await repo.rebuildSearchIndex();
 
     const whitelist = extractEntityWhitelist(
@@ -1084,16 +1396,288 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
   });
 
-  // 15. Search novel history (FTS5 / fallback)
+  // 15. Search novel history (FTS5 / fallback + exact match counts & rich excerpts)
   app.get("/api/novels/:slug/search", async (c) => {
     const slug = c.req.param("slug");
     const q = (c.req.query("q") ?? "").trim();
+    const limit = Math.min(30, Math.max(1, Number.parseInt(c.req.query("limit") ?? "20", 10) || 20));
     if (!q) return c.json({ hits: [] });
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
     const keywords = q.split(/\s+/).filter(Boolean);
-    const hits = await repo.searchHistory(keywords, 9999, 10);
-    return c.json({ hits });
+    const rawHits = await repo.searchHistory(keywords, 9999, limit);
+
+    const enriched = await Promise.all(
+      rawHits.map(async (hit) => {
+        const body = (await repo.readChapterText(hit.chapterNumber)) ?? "";
+        let matchCount = 0;
+        let firstIdx = -1;
+        for (const kw of keywords) {
+          let pos = 0;
+          while ((pos = body.indexOf(kw, pos)) !== -1) {
+            if (firstIdx === -1) firstIdx = pos;
+            matchCount += 1;
+            pos += kw.length;
+          }
+        }
+        const excerpt =
+          firstIdx >= 0
+            ? body.slice(Math.max(0, firstIdx - 36), firstIdx + 140).replace(/\s+/g, " ").trim()
+            : hit.excerpt;
+        return {
+          ...hit,
+          matchCount,
+          excerpt,
+        };
+      }),
+    );
+    return c.json({ hits: enriched });
+  });
+
+  // 15b. Novel media assets (cover & chapter illustrations: serve, generate via AI, upload, delete)
+  app.get("/api/novels/:slug/assets/:filename", async (c) => {
+    const slug = c.req.param("slug");
+    const fileName = c.req.param("filename");
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const data = await repo.readAssetFile(fileName);
+    if (!data) return c.json({ error: "资源不存在" }, 404);
+    return new Response(new Uint8Array(data), {
+      status: 200,
+      headers: {
+        "Content-Type": getContentType(fileName),
+        "Cache-Control": "public, max-age=86400",
+      },
+    });
+  });
+
+  app.get("/api/novels/:slug/media", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const [config, media, imgCfg] = await Promise.all([
+      repo.readConfig(),
+      repo.readMediaManifest(),
+      settingsStore.getImageSettings(),
+    ]);
+    return c.json({
+      media,
+      suggestedCoverPrompt: buildDefaultCoverPrompt({
+        title: config.title,
+        genre: config.genre,
+        premise: config.premise,
+        styleSuffix: imgCfg.settings.styleSuffix,
+      }),
+      imageReady: imgCfg.hasKey,
+      imageModel: imgCfg.settings.model,
+    });
+  });
+
+  app.post("/api/novels/:slug/media/cover", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const parsed = MediaGenerateOrUploadSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "封面参数校验失败", details: parsed.error.issues }, 400);
+    }
+
+    const [config, media, imgCfg] = await Promise.all([
+      repo.readConfig(),
+      repo.readMediaManifest(),
+      settingsStore.getImageSettings(),
+    ]);
+
+    try {
+      let data: Buffer;
+      let mediaType: string;
+      let ext: string;
+      let usedPrompt: string | undefined;
+      let usedModel: string | undefined;
+
+      if (parsed.data.mode === "upload") {
+        if (!parsed.data.dataUrl) {
+          return c.json({ error: "缺少上传图片数据" }, 400);
+        }
+        const uploaded = parseUploadedDataUrl(parsed.data.dataUrl);
+        data = uploaded.data;
+        mediaType = uploaded.mediaType;
+        ext = uploaded.ext;
+        usedModel = "local-upload";
+      } else {
+        const prompt =
+          parsed.data.prompt?.trim() ||
+          buildDefaultCoverPrompt({
+            title: config.title,
+            genre: config.genre,
+            premise: config.premise,
+            styleSuffix: imgCfg.settings.styleSuffix,
+          });
+        const generated = await generateImageAsset({
+          baseURL: imgCfg.settings.baseURL,
+          apiKey: settingsStore.resolveEnvValue(imgCfg.settings.apiKeyEnv),
+          model: imgCfg.settings.model,
+          prompt,
+          size: parsed.data.size || imgCfg.settings.coverSize,
+          fetchImpl: options.imageFetcher,
+        });
+        data = generated.data;
+        mediaType = generated.mediaType;
+        ext = generated.ext;
+        usedPrompt = generated.revisedPrompt ?? prompt;
+        usedModel = imgCfg.settings.model;
+      }
+
+      if (media.cover && media.cover.file !== `cover.${ext}`) {
+        await repo.deleteAssetFile(media.cover.file);
+      }
+      const fileName = `cover.${ext}`;
+      await repo.writeAssetFile(fileName, data);
+      const createdAt = new Date().toISOString();
+      media.cover = {
+        file: fileName,
+        mediaType,
+        prompt: usedPrompt,
+        model: usedModel,
+        createdAt,
+      };
+      await repo.writeMediaManifest(media);
+      return c.json({
+        ok: true,
+        coverUrl: `/api/novels/${slug}/assets/${encodeURIComponent(fileName)}?v=${encodeURIComponent(createdAt)}`,
+        coverMeta: media.cover,
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete("/api/novels/:slug/media/cover", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const media = await repo.readMediaManifest();
+    if (media.cover) {
+      await repo.deleteAssetFile(media.cover.file);
+      delete media.cover;
+      await repo.writeMediaManifest(media);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/novels/:slug/media/chapters/:num", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const parsed = MediaGenerateOrUploadSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "插画参数校验失败", details: parsed.error.issues }, 400);
+    }
+
+    const [config, body, summaries, media, imgCfg] = await Promise.all([
+      repo.readConfig(),
+      repo.readChapterText(num),
+      repo.readChapterSummaries(),
+      repo.readMediaManifest(),
+      settingsStore.getImageSettings(),
+    ]);
+    if (body === null) return c.json({ error: `第 ${num} 章不存在` }, 404);
+    const chTitle = summaries.find((s) => s.chapterNumber === num)?.title ?? `第${num}章`;
+
+    try {
+      let data: Buffer;
+      let mediaType: string;
+      let ext: string;
+      let usedPrompt: string | undefined;
+      let usedModel: string | undefined;
+
+      if (parsed.data.mode === "upload") {
+        if (!parsed.data.dataUrl) {
+          return c.json({ error: "缺少上传图片数据" }, 400);
+        }
+        const uploaded = parseUploadedDataUrl(parsed.data.dataUrl);
+        data = uploaded.data;
+        mediaType = uploaded.mediaType;
+        ext = uploaded.ext;
+        usedModel = "local-upload";
+      } else {
+        const prompt =
+          parsed.data.prompt?.trim() ||
+          buildDefaultScenePrompt({
+            title: config.title,
+            genre: config.genre,
+            chapterTitle: chTitle,
+            chapterBody: body,
+            styleSuffix: imgCfg.settings.styleSuffix,
+          });
+        const generated = await generateImageAsset({
+          baseURL: imgCfg.settings.baseURL,
+          apiKey: settingsStore.resolveEnvValue(imgCfg.settings.apiKeyEnv),
+          model: imgCfg.settings.model,
+          prompt,
+          size: parsed.data.size || imgCfg.settings.sceneSize,
+          fetchImpl: options.imageFetcher,
+        });
+        data = generated.data;
+        mediaType = generated.mediaType;
+        ext = generated.ext;
+        usedPrompt = generated.revisedPrompt ?? prompt;
+        usedModel = imgCfg.settings.model;
+      }
+
+      const pad = String(num).padStart(3, "0");
+      const fileName = `ch-${pad}.${ext}`;
+      const existing = media.chapterImages[String(num)];
+      if (existing && existing.file !== fileName) {
+        await repo.deleteAssetFile(existing.file);
+      }
+      await repo.writeAssetFile(fileName, data);
+      const createdAt = new Date().toISOString();
+      const entry = {
+        file: fileName,
+        mediaType,
+        prompt: usedPrompt,
+        caption: parsed.data.caption?.trim() || `第${num}章 · ${chTitle}`,
+        model: usedModel,
+        createdAt,
+      };
+      media.chapterImages[String(num)] = entry;
+      await repo.writeMediaManifest(media);
+      return c.json({
+        ok: true,
+        illustration: {
+          url: `/api/novels/${slug}/assets/${encodeURIComponent(fileName)}?v=${encodeURIComponent(createdAt)}`,
+          caption: entry.caption,
+          prompt: entry.prompt,
+          model: entry.model,
+          createdAt,
+        },
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete("/api/novels/:slug/media/chapters/:num", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const media = await repo.readMediaManifest();
+    const existing = media.chapterImages[String(num)];
+    if (existing) {
+      await repo.deleteAssetFile(existing.file);
+      delete media.chapterImages[String(num)];
+      await repo.writeMediaManifest(media);
+    }
+    return c.json({ ok: true });
   });
 
   // 16. Export TXT / Markdown / EPUB 3 download

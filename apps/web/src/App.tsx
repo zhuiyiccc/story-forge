@@ -150,7 +150,7 @@ export function App() {
     { id: "reader", label: "阅读器", icon: BookOpen },
     { id: "run", label: "自动创作", icon: Activity },
     { id: "bible", label: "设定大纲", icon: BookMarked },
-    { id: "memory", label: "记忆回滚", icon: Database },
+    { id: "memory", label: "图谱与账本", icon: Database },
   ];
 
   return (
@@ -269,6 +269,7 @@ export function App() {
       ) : (
         <MemoryLedgerView
           slug={selectedSlug}
+          overview={overview}
           chapters={overview.chapters}
           onRolledBack={() => void refreshOverview(selectedSlug)}
           onJumpToChapter={(num) => {

@@ -1,11 +1,19 @@
 import zlib from "node:zlib";
 
+export interface EpubImageAsset {
+  data: Buffer;
+  mediaType: string;
+  ext: string;
+  caption?: string;
+}
+
 export interface EpubChapterInput {
   chapterNumber: number;
   volumeNumber: number;
   volumeTitle?: string;
   title: string;
   body: string;
+  illustration?: EpubImageAsset;
 }
 
 export interface BuildEpubInput {
@@ -15,10 +23,11 @@ export interface BuildEpubInput {
   premise: string;
   slug: string;
   chapters: EpubChapterInput[];
+  coverImage?: EpubImageAsset;
   language?: string;
 }
 
-interface ZipEntry {
+export interface ZipEntry {
   name: string;
   data: Buffer;
   storeOnly?: boolean; // EPUB spec requires "mimetype" to be stored uncompressed first
@@ -45,7 +54,7 @@ function crc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function packZip(entries: ZipEntry[]): Buffer {
+export function packZip(entries: ZipEntry[]): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
@@ -120,7 +129,7 @@ function escapeXml(str: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function renderChapterXhtml(ch: EpubChapterInput): string {
+function renderChapterXhtml(ch: EpubChapterInput, imageHref?: string): string {
   const heading = `第${ch.chapterNumber}章 ${ch.title}`;
   const paragraphs = ch.body
     .replace(/\r\n/g, "\n")
@@ -134,6 +143,14 @@ function renderChapterXhtml(ch: EpubChapterInput): string {
     ? `  <p class="vol-tag">第${ch.volumeNumber}卷 · ${escapeXml(ch.volumeTitle)}</p>\n`
     : "";
 
+  const illustrationBlock = imageHref
+    ? `  <figure class="scene-figure">\n    <img src="${escapeXml(imageHref)}" alt="${escapeXml(ch.title)}" />\n${
+        ch.illustration?.caption
+          ? `    <figcaption>${escapeXml(ch.illustration.caption)}</figcaption>\n`
+          : ""
+      }  </figure>\n`
+    : "";
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN" lang="zh-CN">
@@ -144,7 +161,7 @@ function renderChapterXhtml(ch: EpubChapterInput): string {
 </head>
 <body>
 ${volBanner}  <h1>${escapeXml(heading)}</h1>
-${paragraphs}
+${illustrationBlock}${paragraphs}
 </body>
 </html>
 `;
@@ -202,6 +219,30 @@ p {
   border-radius: 6px;
   font-size: 0.92em;
   color: #44403c;
+}
+.cover-page {
+  text-align: center;
+  margin: 0;
+  padding: 0;
+}
+.cover-page img {
+  max-width: 100%;
+  max-height: 92vh;
+  object-fit: contain;
+}
+.scene-figure {
+  margin: 1em 0 1.5em;
+  text-align: center;
+}
+.scene-figure img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.scene-figure figcaption {
+  margin-top: 0.4em;
+  font-size: 0.82em;
+  color: #78716c;
+  text-indent: 0;
 }
 `;
 
@@ -281,13 +322,56 @@ ${ncxPoints}
 </ncx>
 `;
 
-  const manifestItems = input.chapters
-    .map((ch) => {
+  const extraManifestLines: string[] = [];
+  const imageEntries: ZipEntry[] = [];
+  let coverXhtml: string | null = null;
+  let coverMetaTag = "";
+  let coverSpineLine = "";
+
+  if (input.coverImage) {
+    const coverFile = `images/cover.${input.coverImage.ext}`;
+    extraManifestLines.push(
+      `    <item id="cover-image" href="${coverFile}" media-type="${escapeXml(input.coverImage.mediaType)}" properties="cover-image" />`,
+      `    <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml" />`,
+    );
+    coverMetaTag = `\n    <meta name="cover" content="cover-image" />`;
+    coverSpineLine = `\n    <itemref idref="cover-page" />`;
+    imageEntries.push({ name: `OEBPS/${coverFile}`, data: input.coverImage.data });
+    coverXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${lang}" lang="${lang}">
+<head>
+  <meta charset="UTF-8" />
+  <title>封面 - ${escapeXml(input.title)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body class="cover-page">
+  <img src="${coverFile}" alt="${escapeXml(input.title)}" />
+</body>
+</html>
+`;
+  }
+
+  const chapterImageHrefByNum = new Map<number, string>();
+  for (const ch of input.chapters) {
+    if (!ch.illustration) continue;
+    const pad = String(ch.chapterNumber).padStart(3, "0");
+    const imgHref = `images/ch-${pad}.${ch.illustration.ext}`;
+    chapterImageHrefByNum.set(ch.chapterNumber, imgHref);
+    extraManifestLines.push(
+      `    <item id="img-ch${pad}" href="${imgHref}" media-type="${escapeXml(ch.illustration.mediaType)}" />`,
+    );
+    imageEntries.push({ name: `OEBPS/${imgHref}`, data: ch.illustration.data });
+  }
+
+  const manifestItems = [
+    ...input.chapters.map((ch) => {
       const id = `ch${String(ch.chapterNumber).padStart(3, "0")}`;
       const href = `ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`;
       return `    <item id="${id}" href="${href}" media-type="application/xhtml+xml" />`;
-    })
-    .join("\n");
+    }),
+    ...extraManifestLines,
+  ].join("\n");
 
   const spineItems = input.chapters
     .map((ch) => `    <itemref idref="ch${String(ch.chapterNumber).padStart(3, "0")}" />`)
@@ -302,7 +386,7 @@ ${ncxPoints}
     <dc:language>${lang}</dc:language>
     <dc:description>${escapeXml(input.premise)}</dc:description>
     <dc:subject>${escapeXml(input.genre)}</dc:subject>
-    <meta property="dcterms:modified">${modifiedIso}</meta>
+    <meta property="dcterms:modified">${modifiedIso}</meta>${coverMetaTag}
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav" />
@@ -311,7 +395,7 @@ ${ncxPoints}
     <item id="title" href="title.xhtml" media-type="application/xhtml+xml" />
 ${manifestItems}
   </manifest>
-  <spine toc="ncx">
+  <spine toc="ncx">${coverSpineLine}
     <itemref idref="title" />
 ${spineItems}
   </spine>
@@ -334,13 +418,15 @@ ${spineItems}
     { name: "OEBPS/nav.xhtml", data: Buffer.from(navXhtml, "utf8") },
     { name: "OEBPS/toc.ncx", data: Buffer.from(tocNcx, "utf8") },
     { name: "OEBPS/style.css", data: Buffer.from(styleCss, "utf8") },
+    ...(coverXhtml ? [{ name: "OEBPS/cover.xhtml", data: Buffer.from(coverXhtml, "utf8") }] : []),
     { name: "OEBPS/title.xhtml", data: Buffer.from(titleXhtml, "utf8") },
+    ...imageEntries,
   ];
 
   for (const ch of input.chapters) {
     entries.push({
       name: `OEBPS/ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`,
-      data: Buffer.from(renderChapterXhtml(ch), "utf8"),
+      data: Buffer.from(renderChapterXhtml(ch, chapterImageHrefByNum.get(ch.chapterNumber)), "utf8"),
     });
   }
 

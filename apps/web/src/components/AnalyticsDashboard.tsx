@@ -1,0 +1,361 @@
+import { useState } from "react";
+import { Activity, BookOpen, Coins, Flame, Sparkles, TrendingUp } from "lucide-react";
+import type { ChapterListItem, MemoryPayload, NovelOverview } from "../types";
+
+interface AnalyticsDashboardProps {
+  overview: NovelOverview;
+  memory: MemoryPayload;
+  onJumpToChapter: (num: number) => void;
+}
+
+const EMO_META: Record<string, { label: string; color: string; dot: string }> = {
+  buildup: { label: "蓄力铺垫", color: "#f59e0b", dot: "bg-amber-500" },
+  payoff: { label: "兑现高燃", color: "#10b981", dot: "bg-emerald-500" },
+  breather: { label: "降速喘息", color: "#0ea5e9", dot: "bg-sky-500" },
+  reversal: { label: "意外反转", color: "#8b5cf6", dot: "bg-violet-500" },
+  climax_closure: { label: "卷末高潮", color: "#f43f5e", dot: "bg-rose-500" },
+};
+
+export function AnalyticsDashboard({
+  overview,
+  memory,
+  onJumpToChapter,
+}: AnalyticsDashboardProps) {
+  const [hoveredCh, setHoveredCh] = useState<ChapterListItem | null>(null);
+  const chapters = overview.chapters;
+
+  const scoredChapters = chapters.filter((c) => typeof c.finalScore === "number");
+  const avgFinal =
+    scoredChapters.length > 0
+      ? (
+          scoredChapters.reduce((sum, c) => sum + (c.finalScore ?? 0), 0) / scoredChapters.length
+        ).toFixed(1)
+      : "—";
+  const avgLint =
+    scoredChapters.length > 0
+      ? (
+          scoredChapters.reduce((sum, c) => sum + (c.linterScore ?? 0), 0) / scoredChapters.length
+        ).toFixed(1)
+      : "—";
+  const avgNat =
+    scoredChapters.length > 0
+      ? (
+          scoredChapters.reduce((sum, c) => sum + (c.naturalnessScore ?? 0), 0) /
+          scoredChapters.length
+        ).toFixed(1)
+      : "—";
+
+  const totalWords = overview.stats.totalWords;
+  const avgWords = chapters.length > 0 ? Math.round(totalWords / chapters.length) : 0;
+  const usage = overview.runState.usage;
+  const cacheRate =
+    usage.totalPromptTokens > 0
+      ? Math.round((usage.totalCacheHitTokens / usage.totalPromptTokens) * 100)
+      : 0;
+  const fsTotal = overview.stats.foreshadowingTotal;
+  const fsResolved = overview.stats.foreshadowingResolved;
+  const fsRate = fsTotal > 0 ? Math.round((fsResolved / fsTotal) * 100) : 0;
+
+  // Quality line chart geometry
+  const W = 720;
+  const H = 220;
+  const PAD_L = 38;
+  const PAD_R = 20;
+  const PAD_T = 18;
+  const PAD_B = 28;
+  const plotW = W - PAD_L - PAD_R;
+  const plotH = H - PAD_T - PAD_B;
+
+  const minY = 50;
+  const maxY = 100;
+  const xFor = (idx: number, count: number) =>
+    count <= 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (count - 1)) * plotW;
+  const yFor = (val: number) =>
+    PAD_T + plotH - ((Math.max(minY, Math.min(maxY, val)) - minY) / (maxY - minY)) * plotH;
+
+  const buildPath = (getter: (c: ChapterListItem) => number | null) => {
+    const pts: string[] = [];
+    chapters.forEach((c, idx) => {
+      const v = getter(c);
+      if (typeof v !== "number") return;
+      pts.push(`${pts.length === 0 ? "M" : "L"} ${xFor(idx, chapters.length).toFixed(1)} ${yFor(v).toFixed(1)}`);
+    });
+    return pts.join(" ");
+  };
+
+  const maxWords = Math.max(3500, ...chapters.map((c) => c.wordCount));
+  const activeBarChars = [...memory.characters]
+    .sort((a, b) => b.lastAppearedChapter - a.lastAppearedChapter)
+    .slice(0, 8);
+
+  return (
+    <div className="space-y-5">
+      {/* KPI Grid */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <BookOpen className="h-3.5 w-3.5 text-amber-600" />
+            累计字数
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">
+            {(totalWords / 10000).toFixed(2)} 万
+          </div>
+          <div className="text-[11px] text-stone-400">
+            {chapters.length}/{overview.config.targetTotalChapters} 章 · 均 {avgWords} 字
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
+            均章综合分
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">{avgFinal}</div>
+          <div className="text-[11px] text-stone-400">Linter 均值 {avgLint}</div>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+            人味自然度
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">{avgNat}</div>
+          <div className="text-[11px] text-stone-400">Critic 声线/活人感均值</div>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <Coins className="h-3.5 w-3.5 text-amber-600" />
+            累计开销
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">
+            ${usage.estimatedCostUsd.toFixed(3)}
+          </div>
+          <div className="text-[11px] text-stone-400">
+            预算 ${overview.config.limits.maxBudgetUsd} · 缓存命中 {cacheRate}%
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <Flame className="h-3.5 w-3.5 text-rose-500" />
+            伏笔回收率
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">{fsRate}%</div>
+          <div className="text-[11px] text-stone-400">
+            已收 {fsResolved} / 总计 {fsTotal} 条
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
+            <Activity className="h-3.5 w-3.5 text-sky-600" />
+            记忆账本密度
+          </div>
+          <div className="mt-1 text-lg font-bold text-stone-900">
+            {overview.stats.characterCount} 人
+          </div>
+          <div className="text-[11px] text-stone-400">
+            硬事实 {overview.stats.canonicalFactCount ?? 0} 条 · 审计 {memory.audits.length} 次
+          </div>
+        </div>
+      </div>
+
+      {/* Quality trend chart */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-stone-900">每章质量得分走势（点击节点直达阅读）</h3>
+            <p className="text-[11px] text-stone-500">
+              {hoveredCh
+                ? `第 ${hoveredCh.chapterNumber} 章《${hoveredCh.title}》 · 综合 ${hoveredCh.finalScore ?? "—"} / Linter ${hoveredCh.linterScore ?? "—"} / 自然度 ${hoveredCh.naturalnessScore ?? "—"} · ${hoveredCh.wordCount} 字`
+                : "对比全书综合分、0-Token 文风 Linter 与 Critic 人味自然度波动"}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] text-stone-600">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-4 rounded-full bg-stone-900" /> 综合分
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-4 rounded-full bg-emerald-500" /> Linter
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-4 rounded-full bg-amber-500" /> 自然度
+            </span>
+          </div>
+        </div>
+
+        {scoredChapters.length === 0 ? (
+          <div className="py-10 text-center text-xs text-stone-400">暂无章节审校得分数据</div>
+        ) : (
+          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full">
+            {[60, 70, 80, 90, 100].map((tick) => (
+              <g key={tick}>
+                <line
+                  x1={PAD_L}
+                  x2={W - PAD_R}
+                  y1={yFor(tick)}
+                  y2={yFor(tick)}
+                  stroke={tick === 80 ? "#d6d3d1" : "#f5f5f4"}
+                  strokeDasharray={tick === 80 ? "4 3" : undefined}
+                />
+                <text
+                  x={PAD_L - 8}
+                  y={yFor(tick)}
+                  textAnchor="end"
+                  dominantBaseline="central"
+                  fontSize={10}
+                  fill="#a8a29e"
+                >
+                  {tick}
+                </text>
+              </g>
+            ))}
+
+            <path
+              d={buildPath((c) => c.linterScore)}
+              fill="none"
+              stroke="#10b981"
+              strokeWidth={1.8}
+              strokeOpacity={0.75}
+            />
+            <path
+              d={buildPath((c) => c.naturalnessScore)}
+              fill="none"
+              stroke="#f59e0b"
+              strokeWidth={1.8}
+              strokeOpacity={0.85}
+            />
+            <path d={buildPath((c) => c.finalScore)} fill="none" stroke="#1c1917" strokeWidth={2.4} />
+
+            {chapters.map((c, idx) => {
+              const x = xFor(idx, chapters.length);
+              const showLabel = chapters.length <= 20 || idx % Math.ceil(chapters.length / 15) === 0 || idx === chapters.length - 1;
+              return (
+                <g key={c.chapterNumber}>
+                  {showLabel && (
+                    <text
+                      x={x}
+                      y={H - 8}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fill="#78716c"
+                    >
+                      {c.chapterNumber}
+                    </text>
+                  )}
+                  {typeof c.finalScore === "number" && (
+                    <circle
+                      cx={x}
+                      cy={yFor(c.finalScore)}
+                      r={hoveredCh?.chapterNumber === c.chapterNumber ? 6 : 4}
+                      fill="#1c1917"
+                      stroke="#ffffff"
+                      strokeWidth={1.5}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredCh(c)}
+                      onMouseLeave={() => setHoveredCh(null)}
+                      onClick={() => onJumpToChapter(c.chapterNumber)}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        )}
+      </div>
+
+      {/* Word count + Emotional Wave bar chart */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="rounded-2xl border border-stone-200 bg-white p-5 lg:col-span-8">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">情绪波浪 & 单章字数分布</h3>
+              <p className="text-[11px] text-stone-500">
+                柱高代表字数，配色代表单章情绪拍位，点击柱条跳转阅读
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-stone-600">
+              {Object.entries(EMO_META).map(([k, v]) => (
+                <span key={k} className="inline-flex items-center gap-1">
+                  <span className={`h-2.5 w-2.5 rounded-xs ${v.dot}`} />
+                  {v.label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {chapters.length === 0 ? (
+            <div className="py-10 text-center text-xs text-stone-400">暂无章节字数数据</div>
+          ) : (
+            <div className="flex h-44 items-end gap-1.5 overflow-x-auto pb-5 pt-4">
+              {chapters.map((c) => {
+                const hPct = Math.max(8, Math.round((c.wordCount / maxWords) * 100));
+                const emo = EMO_META[c.emotionalBeat ?? "buildup"] ?? EMO_META.buildup!;
+                return (
+                  <button
+                    key={c.chapterNumber}
+                    type="button"
+                    onClick={() => onJumpToChapter(c.chapterNumber)}
+                    className="group relative flex h-full min-w-[20px] flex-1 flex-col items-center justify-end"
+                    title={`第 ${c.chapterNumber} 章《${c.title}》 · ${c.wordCount} 字 · ${emo.label}`}
+                  >
+                    <div
+                      className="w-full max-w-[32px] rounded-t-md transition group-hover:opacity-80"
+                      style={{ height: `${hPct}%`, backgroundColor: emo.color }}
+                    />
+                    <span className="mt-1 font-mono text-[9.5px] text-stone-500">
+                      {c.chapterNumber}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Character status snapshot */}
+        <div className="rounded-2xl border border-stone-200 bg-white p-5 lg:col-span-4">
+          <h3 className="text-sm font-bold text-stone-900">群像活跃与资产状态</h3>
+          <p className="mb-3 text-[11px] text-stone-500">按最近出场章节排序</p>
+          <div className="space-y-2.5">
+            {activeBarChars.map((ch) => (
+              <div key={ch.id} className="space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-stone-800">
+                    {ch.name}
+                    {ch.status === "dead" && (
+                      <span className="ml-1 text-[10px] font-normal text-stone-400">(已退场)</span>
+                    )}
+                  </span>
+                  <span className="font-mono text-[11px] text-stone-500">
+                    Ch.{ch.lastAppearedChapter} · 物品 {ch.inventory.length}/18
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-100">
+                  <div
+                    className={`h-full rounded-full ${
+                      ch.role === "protagonist"
+                        ? "bg-amber-500"
+                        : ch.role === "antagonist"
+                          ? "bg-rose-500"
+                          : "bg-indigo-500"
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (ch.lastAppearedChapter / Math.max(1, chapters.length)) * 100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

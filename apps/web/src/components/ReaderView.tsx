@@ -1,20 +1,31 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Download,
   Edit3,
   FileCheck2,
+  GitCompareArrows,
+  Headphones,
+  Image as ImageIcon,
   List,
   Moon,
+  Pause,
+  Play,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
+  SkipBack,
+  SkipForward,
+  Square,
   Sun,
+  Volume2,
   Wand2,
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { useSpeechReader } from "../hooks/useSpeechReader";
 import type {
   ChapterDetail,
   ChapterListItem,
@@ -22,6 +33,10 @@ import type {
   LintReport,
   ReadingTheme,
 } from "../types";
+import { BookSearchModal } from "./BookSearchModal";
+import { MediaStudioModal } from "./MediaStudioModal";
+import { ModelSettingsModal } from "./ModelSettingsModal";
+import { TextDiffModal } from "./TextDiffModal";
 
 interface ReaderViewProps {
   slug: string;
@@ -66,6 +81,30 @@ const FONT_SIZE_CLASS: Record<FontSize, string> = {
   lg: "text-[20px]",
 };
 
+const SPEECH_RATES = [0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+function renderParagraphWithHighlight(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const tokens = q
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return text;
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="rounded bg-amber-300/85 px-0.5 text-stone-950">
+        {part}
+      </mark>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
 export function ReaderView({
   slug,
   title,
@@ -95,7 +134,21 @@ export function ReaderView({
   const [resyncing, setResyncing] = useState(false);
   const [justManualSaved, setJustManualSaved] = useState(false);
 
+  // New reader capabilities: search, diff, chapter illustrations, TTS audio mode
+  const [showSearchModal, setShowSearchModal] = useState(false);
+  const [highlightQuery, setHighlightQuery] = useState("");
+  const [showDiffModal, setShowDiffModal] = useState(false);
+  const [showMediaModal, setShowMediaModal] = useState(false);
+  const [showImageSettingsModal, setShowImageSettingsModal] = useState(false);
+  const [showAudioBar, setShowAudioBar] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const paragraphRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const palette = THEME_CLASSES[theme];
+
+  const reloadChapter = useCallback(() => {
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!selectedChapter || chapters.length === 0) {
@@ -125,11 +178,82 @@ export function ReaderView({
     return () => {
       cancelled = true;
     };
-  }, [slug, selectedChapter, chapters.length]);
+  }, [slug, selectedChapter, chapters.length, reloadNonce]);
+
+  // Global Cmd+K / Ctrl+K shortcut for cross-chapter search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowSearchModal(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
   const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] : null;
   const nextCh = currentIdx >= 0 && currentIdx < chapters.length - 1 ? chapters[currentIdx + 1] : null;
+
+  const paragraphs = useMemo(
+    () =>
+      (detail?.body ?? "")
+        .split(/\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    [detail?.body],
+  );
+
+  const handleRequestNextChapter = useCallback(() => {
+    if (nextCh) {
+      onSelectChapter(nextCh.chapterNumber);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [nextCh, onSelectChapter]);
+
+  const speech = useSpeechReader({
+    bookTitle: title,
+    chapterKey: `${slug}:${detail?.chapterNumber ?? selectedChapter}`,
+    chapterTitle: detail ? `第${detail.chapterNumber}章 ${detail.title}` : `第${selectedChapter}章`,
+    paragraphs,
+    hasNextChapter: Boolean(nextCh),
+    onRequestNextChapter: handleRequestNextChapter,
+  });
+
+  // Auto-scroll to currently spoken paragraph
+  useEffect(() => {
+    if (speech.activeIndex >= 0 && speech.status !== "idle") {
+      const el = paragraphRefs.current[speech.activeIndex];
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }, [speech.activeIndex, speech.status]);
+
+  // Auto-scroll to first search match when jumping from BookSearchModal
+  useEffect(() => {
+    if (!highlightQuery.trim() || loading || paragraphs.length === 0) return;
+    const firstToken = highlightQuery.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (!firstToken) return;
+    const hitIdx = paragraphs.findIndex((p) => p.toLowerCase().includes(firstToken));
+    if (hitIdx >= 0) {
+      const timer = window.setTimeout(() => {
+        paragraphRefs.current[hitIdx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [highlightQuery, loading, detail?.chapterNumber, paragraphs]);
+
+  const highlightMatchParagraphs = useMemo(() => {
+    const q = highlightQuery.trim().toLowerCase();
+    if (!q) return 0;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return paragraphs.filter((p) => {
+      const lower = p.toLowerCase();
+      return tokens.some((t) => lower.includes(t));
+    }).length;
+  }, [highlightQuery, paragraphs]);
 
   const handleSaveEdit = async () => {
     if (!detail) return;
@@ -140,7 +264,7 @@ export function ReaderView({
         title: editTitle.trim(),
         body: editBody,
       });
-      setDetail({ ...detail, title: editTitle.trim(), body: editBody });
+      setDetail({ ...detail, title: editTitle.trim(), body: editBody, hasDiff: true });
       setEditLint(res.lintReport);
       setEditing(false);
       setJustManualSaved(true);
@@ -204,10 +328,6 @@ export function ReaderView({
   }
 
   const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
-  const paragraphs = (detail?.body ?? "")
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
 
   const renderTocList = () => (
     <div className="space-y-1 p-2">
@@ -308,7 +428,78 @@ export function ReaderView({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Cross-chapter Search */}
+            <button
+              type="button"
+              onClick={() => setShowSearchModal(true)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-stone-500/10 ${palette.border}`}
+              title="全书跨章检索 (⌘K / Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">搜全书</span>
+              <kbd className={`hidden rounded border px-1 text-[10px] xl:inline ${palette.border} ${palette.muted}`}>
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* Audio Book / TTS Speech Mode */}
+            {speech.supported && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!showAudioBar) {
+                    setShowAudioBar(true);
+                    if (speech.status === "idle" && paragraphs.length > 0) {
+                      speech.play(0);
+                    }
+                  } else {
+                    speech.stop();
+                    setShowAudioBar(false);
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${palette.border} ${
+                  showAudioBar || speech.status === "playing"
+                    ? "border-emerald-600 bg-emerald-600 text-white"
+                    : "hover:bg-stone-500/10"
+                }`}
+                title="AI 语音听书模式（逐段高亮跟读，支持手机与桌面）"
+              >
+                <Headphones className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {speech.status === "playing" ? "听书中" : "听书"}
+                </span>
+              </button>
+            )}
+
+            {/* Chapter Illustration */}
+            {detail && (
+              <button
+                type="button"
+                onClick={() => setShowMediaModal(true)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-stone-500/10 ${palette.border} ${
+                  detail.illustration ? "border-amber-400/70 text-amber-700" : ""
+                }`}
+                title="为本章生成 AI 场景插画或上传本地插图（自动嵌入 EPUB）"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{detail.illustration ? "插画" : "配插画"}</span>
+              </button>
+            )}
+
+            {/* LineEditor / Revision Diff */}
+            {detail?.hasDiff && (
+              <button
+                type="button"
+                onClick={() => setShowDiffModal(true)}
+                className={`inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-700 transition hover:bg-amber-500/20`}
+                title="查看本章精修 / 修改前后的逐字 Diff 对比"
+              >
+                <GitCompareArrows className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">精修 Diff</span>
+              </button>
+            )}
+
             {/* Font size */}
             <div className={`inline-flex rounded-lg border p-0.5 text-xs ${palette.border}`}>
               {(["sm", "md", "lg"] as FontSize[]).map((sz) => (
@@ -390,7 +581,27 @@ export function ReaderView({
         </div>
 
         {/* Chapter Content */}
-        <article className="mx-auto w-full max-w-[72ch] flex-1 px-5 py-8 sm:px-8 sm:py-10">
+        <article
+          className={`mx-auto w-full max-w-[72ch] flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
+            showAudioBar ? "pb-36" : ""
+          }`}
+        >
+          {highlightQuery.trim() && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900">
+              <span>
+                正在高亮检索词「<strong>{highlightQuery}</strong>」· 本章共 {highlightMatchParagraphs} 段命中
+              </span>
+              <button
+                type="button"
+                onClick={() => setHighlightQuery("")}
+                className="inline-flex items-center gap-1 rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-white"
+              >
+                <X className="h-3 w-3" />
+                清除高亮
+              </button>
+            </div>
+          )}
+
           {saveMessage && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-700">
               <span>{saveMessage}</span>
@@ -523,10 +734,63 @@ export function ReaderView({
                   </h1>
                 </header>
 
+                {/* Chapter Illustration */}
+                {detail.illustration && (
+                  <figure
+                    className={`group relative mb-8 overflow-hidden rounded-2xl border shadow-sm ${palette.border} ${palette.card}`}
+                  >
+                    <img
+                      src={detail.illustration.url}
+                      alt={detail.illustration.caption || `第${detail.chapterNumber}章插画`}
+                      className="max-h-[420px] w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMediaModal(true)}
+                      className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-stone-950/70 px-2.5 py-1 text-[11px] font-medium text-white opacity-90 backdrop-blur transition hover:bg-stone-950 sm:opacity-0 sm:group-hover:opacity-100"
+                    >
+                      <ImageIcon className="h-3 w-3" />
+                      更换/管理插画
+                    </button>
+                    {detail.illustration.caption && (
+                      <figcaption className={`px-4 py-2.5 text-center text-xs italic ${palette.muted}`}>
+                        {detail.illustration.caption}
+                      </figcaption>
+                    )}
+                  </figure>
+                )}
+
+                {showAudioBar && (
+                  <div className={`mb-4 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-xs ${palette.text}`}>
+                    <Volume2 className="mr-1.5 inline h-3.5 w-3.5 text-emerald-600" />
+                    听书模式已开启：点击正文任意段落即可从该段起播。
+                  </div>
+                )}
+
                 <div className={`reader-serif reader-prose ${FONT_SIZE_CLASS[fontSize]}`}>
-                  {paragraphs.map((p, idx) => (
-                    <p key={idx}>{p}</p>
-                  ))}
+                  {paragraphs.map((p, idx) => {
+                    const isSpoken = showAudioBar && speech.activeIndex === idx;
+                    return (
+                      <p
+                        key={idx}
+                        ref={(el) => {
+                          paragraphRefs.current[idx] = el;
+                        }}
+                        onClick={showAudioBar ? () => speech.jumpTo(idx) : undefined}
+                        className={`${
+                          showAudioBar ? "cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors" : ""
+                        } ${
+                          isSpoken
+                            ? "border-l-4 border-emerald-500 bg-emerald-500/15 pl-3 font-medium"
+                            : showAudioBar
+                              ? "hover:bg-stone-500/10"
+                              : ""
+                        }`}
+                      >
+                        {renderParagraphWithHighlight(p, highlightQuery)}
+                      </p>
+                    );
+                  })}
                 </div>
 
                 {/* Prev / Next Navigation */}
@@ -611,7 +875,19 @@ export function ReaderView({
               </div>
 
               <div className={`rounded-xl border p-3 ${palette.border}`}>
-                <div className="mb-1.5 font-semibold">LineEditor 定点精修</div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-semibold">LineEditor 定点精修</span>
+                  {detail.hasDiff && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDiffModal(true)}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25"
+                    >
+                      <GitCompareArrows className="h-3 w-3" />
+                      查看 Diff
+                    </button>
+                  )}
+                </div>
                 <div className={palette.muted}>
                   状态：<strong>{detail.review.lineEditorDecision}</strong> · 字数：
                   {detail.review.wordCountBeforePolish} → {detail.review.wordCountAfterPolish}
@@ -738,6 +1014,192 @@ export function ReaderView({
           </div>
         </div>
       )}
+      {/* Floating Audio / TTS Player Bar */}
+      {showAudioBar && speech.supported && detail && (
+        <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-6 sm:pb-4 pointer-events-none">
+          <div
+            className={`pointer-events-auto mx-auto flex max-w-3xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur ${palette.border} ${palette.card}/95`}
+          >
+            {/* Progress bar */}
+            <div className="h-1 w-full overflow-hidden rounded-full bg-stone-500/15">
+              <div
+                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                style={{
+                  width: `${
+                    paragraphs.length > 0 && speech.activeIndex >= 0
+                      ? Math.min(100, Math.round(((speech.activeIndex + 1) / paragraphs.length) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Playback controls */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={speech.prevParagraph}
+                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+                  title="上一段"
+                >
+                  <SkipBack className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={speech.togglePlayPause}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700"
+                  title={speech.status === "playing" ? "暂停" : "播放"}
+                >
+                  {speech.status === "playing" ? (
+                    <Pause className="h-4 w-4" />
+                  ) : (
+                    <Play className="h-4 w-4 translate-x-0.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={speech.nextParagraph}
+                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+                  title="下一段"
+                >
+                  <SkipForward className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={speech.stop}
+                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+                  title="停止"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                </button>
+                <div className="ml-1 min-w-0">
+                  <div className="max-w-[160px] truncate text-xs font-semibold sm:max-w-[220px]">
+                    第{detail.chapterNumber}章 {detail.title}
+                  </div>
+                  <div className={`text-[11px] ${palette.muted}`}>
+                    {speech.activeIndex >= 0
+                      ? `第 ${speech.activeIndex + 1} / ${paragraphs.length} 段`
+                      : `准备朗读（共 ${paragraphs.length} 段）`}
+                  </div>
+                </div>
+              </div>
+
+              {/* Rate, Voice, Auto-next, Close */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <select
+                  value={speech.rate}
+                  onChange={(e) => speech.setRate(Number(e.target.value))}
+                  className={`rounded-lg border px-2 py-1 text-xs ${palette.border} ${palette.bg}`}
+                  title="朗读倍速"
+                >
+                  {SPEECH_RATES.map((r) => (
+                    <option key={r} value={r}>
+                      {r.toFixed(r % 1 === 0 ? 1 : 2).replace(/0$/, "")}x
+                    </option>
+                  ))}
+                </select>
+
+                {speech.voices.length > 0 && (
+                  <select
+                    value={speech.voiceURI}
+                    onChange={(e) => speech.setVoiceURI(e.target.value)}
+                    className={`max-w-[140px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[180px] ${palette.border} ${palette.bg}`}
+                    title="选择系统朗读声线"
+                  >
+                    {speech.voices.slice(0, 24).map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 ${palette.border}`}>
+                  <input
+                    type="checkbox"
+                    checked={speech.autoNextChapter}
+                    onChange={(e) => speech.setAutoNextChapter(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-600"
+                  />
+                  <span className="whitespace-nowrap text-[11px]">连播下章</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    speech.stop();
+                    setShowAudioBar(false);
+                  }}
+                  className={`rounded-lg p-1.5 hover:bg-stone-500/10 ${palette.muted}`}
+                  title="关闭听书条"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cross-Chapter Full-Text Search Modal */}
+      <BookSearchModal
+        open={showSearchModal}
+        slug={slug}
+        bookTitle={title}
+        onClose={() => setShowSearchModal(false)}
+        onJumpToChapter={(chNum, q) => {
+          setHighlightQuery(q);
+          if (chNum !== selectedChapter) {
+            onSelectChapter(chNum);
+          }
+        }}
+      />
+
+      {/* Chapter LineEditor / Revision Diff Modal */}
+      {detail && (
+        <TextDiffModal
+          open={showDiffModal}
+          slug={slug}
+          chapterNumber={detail.chapterNumber}
+          chapterTitle={detail.title}
+          onClose={() => setShowDiffModal(false)}
+        />
+      )}
+
+      {/* Chapter Illustration Studio Modal */}
+      {detail && (
+        <MediaStudioModal
+          open={showMediaModal}
+          slug={slug}
+          bookTitle={title}
+          target="chapter"
+          chapterNumber={detail.chapterNumber}
+          chapterTitle={detail.title}
+          existingUrl={detail.illustration?.url}
+          existingCaption={detail.illustration?.caption}
+          onClose={() => setShowMediaModal(false)}
+          onUpdated={() => {
+            reloadChapter();
+            onChapterEdited();
+          }}
+          onOpenImageSettings={() => {
+            setShowMediaModal(false);
+            setShowImageSettingsModal(true);
+          }}
+        />
+      )}
+
+      {/* Quick Image Provider Settings Modal */}
+      <ModelSettingsModal
+        open={showImageSettingsModal}
+        initialTab="image"
+        onClose={() => setShowImageSettingsModal(false)}
+        onChanged={() => {
+          setShowImageSettingsModal(false);
+          setShowMediaModal(true);
+        }}
+      />
     </div>
   );
 }

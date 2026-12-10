@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, BookOpen, Loader2, Search, X } from "lucide-react";
+import { api } from "../api";
+import type { SearchHitItem } from "../types";
+
+interface BookSearchModalProps {
+  open: boolean;
+  slug: string;
+  bookTitle: string;
+  onClose: () => void;
+  onJumpToChapter: (chapterNumber: number, query: string) => void;
+}
+
+function renderHighlightedText(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const tokens = q
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return text;
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="rounded bg-amber-300/80 px-0.5 font-semibold text-stone-950">
+        {part}
+      </mark>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
+export function BookSearchModal({
+  open,
+  slug,
+  bookTitle,
+  onClose,
+  onJumpToChapter,
+}: BookSearchModalProps) {
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHitItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) {
+      window.setTimeout(() => inputRef.current?.focus(), 30);
+    }
+  }, [open]);
+
+  // Debounced live search
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setHits([]);
+      setSearched(false);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      api
+        .searchNovel(slug, trimmed, 30)
+        .then((res) => {
+          if (!cancelled) {
+            setHits(res.hits);
+            setSelectedIdx(0);
+            setSearched(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setHits([]);
+            setSearched(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, slug, query]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSelectedIdx((i) => (hits.length > 0 ? (i + 1) % hits.length : 0));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelectedIdx((i) => (hits.length > 0 ? (i - 1 + hits.length) % hits.length : 0));
+      } else if (e.key === "Enter" && hits.length > 0) {
+        const picked = hits[selectedIdx];
+        if (picked) {
+          e.preventDefault();
+          onJumpToChapter(picked.chapterNumber, query.trim());
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, hits, selectedIdx, query, onJumpToChapter, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-stone-950/60 p-4 pt-[10vh]"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[76vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Search Input */}
+        <div className="flex items-center gap-3 border-b border-stone-200 px-4 py-3.5">
+          <Search className="h-5 w-5 shrink-0 text-amber-600" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`在《${bookTitle}》全书正文中检索人物、伏笔、器物或关键词...`}
+            className="w-full bg-transparent text-sm outline-none placeholder:text-stone-400"
+          />
+          {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-stone-400" />}
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="rounded p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+          <kbd className="hidden rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10px] font-medium text-stone-500 sm:inline">
+            ESC
+          </kbd>
+        </div>
+
+        {/* Results */}
+        <div className="flex-1 overflow-y-auto p-3">
+          {!query.trim() ? (
+            <div className="flex flex-col items-center justify-center py-12 text-center text-xs text-stone-400">
+              <BookOpen className="mb-2 h-7 w-7 text-stone-300" />
+              <p>输入任意关键词即时跨章检索（SQLite FTS5 + 精准片段定位）</p>
+              <p className="mt-1">点击结果将直接跳转至对应章节并高亮命中词句</p>
+            </div>
+          ) : searched && hits.length === 0 && !loading ? (
+            <div className="py-12 text-center text-sm text-stone-500">
+              全书暂未找到包含「<span className="font-semibold text-stone-800">{query.trim()}</span>」的章节。
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {hits.map((hit, idx) => {
+                const active = idx === selectedIdx;
+                return (
+                  <button
+                    key={`${hit.chapterNumber}-${idx}`}
+                    type="button"
+                    onMouseEnter={() => setSelectedIdx(idx)}
+                    onClick={() => {
+                      onJumpToChapter(hit.chapterNumber, query.trim());
+                      onClose();
+                    }}
+                    className={`group flex w-full flex-col gap-1 rounded-xl border p-3 text-left transition ${
+                      active
+                        ? "border-amber-300 bg-amber-50/70"
+                        : "border-transparent hover:border-stone-200 hover:bg-stone-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-stone-900">
+                        第{hit.chapterNumber}章 {renderHighlightedText(hit.title, query)}
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        {hit.matchCount !== undefined && hit.matchCount > 0 && (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-800">
+                            命中 {hit.matchCount} 处
+                          </span>
+                        )}
+                        <ArrowRight className="h-3.5 w-3.5 text-stone-400 transition group-hover:translate-x-0.5 group-hover:text-amber-700" />
+                      </div>
+                    </div>
+                    <p className="line-clamp-2 text-xs leading-relaxed text-stone-600">
+                      {renderHighlightedText(hit.excerpt, query)}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Hints */}
+        <div className="flex items-center justify-between border-t border-stone-200 bg-stone-50 px-4 py-2 text-[11px] text-stone-500">
+          <span>
+            {hits.length > 0 ? `共找到 ${hits.length} 章命中` : "快捷键：⌘K / Ctrl+K 打开搜索"}
+          </span>
+          <span className="hidden sm:inline">↑↓ 选择 · Enter 跳转并高亮</span>
+        </div>
+      </div>
+    </div>
+  );
+}

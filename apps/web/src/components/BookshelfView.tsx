@@ -16,12 +16,14 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Smartphone,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import type { AppUpdaterController } from "../hooks/useAppUpdater";
+import { usePwaInstall } from "../hooks/usePwaInstall";
 import {
   formatRelativeReadTime,
   loadLastReadSlug,
@@ -39,6 +41,7 @@ import { ImportDraftModal } from "./ImportDraftModal";
 import { LibrarySettingsModal } from "./LibrarySettingsModal";
 import { MediaStudioModal } from "./MediaStudioModal";
 import { ModelSettingsModal } from "./ModelSettingsModal";
+import { PwaInstallModal } from "./PwaInstallModal";
 import { QrPairingModal } from "./QrPairingModal";
 import { UpdateBanner } from "./UpdateBanner";
 
@@ -81,6 +84,8 @@ export function BookshelfView({
   const [showImport, setShowImport] = useState(false);
   const [showLibrarySettings, setShowLibrarySettings] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  const [showPwaInstall, setShowPwaInstall] = useState(false);
+  const pwa = usePwaInstall();
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [modelSettingsTab, setModelSettingsTab] = useState<"providers" | "defaults" | "image">("providers");
   const [coverTarget, setCoverTarget] = useState<NovelListItem | null>(null);
@@ -264,6 +269,31 @@ export function BookshelfView({
               <QrCode className="h-3.5 w-3.5 text-stone-600" />
               <span className="hidden lg:inline">手机扫码</span>
             </button>
+            {pwa.shouldShowInstallEntry && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (pwa.canPromptInstall) {
+                    void pwa.promptInstall().then((outcome) => {
+                      if (outcome === "unavailable") setShowPwaInstall(true);
+                    });
+                  } else {
+                    setShowPwaInstall(true);
+                  }
+                }}
+                className={`items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition ${
+                  pwa.canPromptInstall
+                    ? "inline-flex border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    : pwa.isMobile
+                      ? "inline-flex border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                      : "inline-flex md:hidden border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                }`}
+                title="安装为独立手机 App（支持全屏追更、语音听书与离线缓存）"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span>安装 App</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void updater.checkForUpdates()}
@@ -940,6 +970,7 @@ export function BookshelfView({
       />
 
       <QrPairingModal open={showQr} onClose={() => setShowQr(false)} />
+      <PwaInstallModal open={showPwaInstall} pwa={pwa} onClose={() => setShowPwaInstall(false)} />
 
       <LibrarySettingsModal
         open={showLibrarySettings}

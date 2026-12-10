@@ -191,7 +191,9 @@ apps/
   server/   # 本地 Hono HTTP + SSE 服务宿主与后台任务管理
   web/      # React + Vite 跨端 Web/PWA 工作台
   desktop/  # Electron 跨平台桌面客户端壳层
+e2e/        # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
 docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4 优化路线图
+AGENTS.md   # 本仓库 AI 编程助手项目级上下文规范（研发/PR/CI/发版流程）
 novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录与快照）
 ```
 
@@ -203,13 +205,14 @@ novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录�
 npm run build      # 编译全部工作区（core / cli / server / web / desktop bundle）
 npm run typecheck  # TypeScript 严格类型检查
 npm test           # 运行 Vitest 单元与全链路 Mock 集成测试
+npm run test:e2e   # 运行 Playwright 端到端 UI 自动化测试（零外部 API 依赖）
 ```
 
 ---
 
 ## 参与贡献与安全反馈
 
-- 欢迎通过 Issue 反馈问题或通过 Pull Request 参与开发，请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+- 欢迎通过 Issue 反馈问题或通过 Pull Request 参与开发，请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)（`main` 分支已启用强制 PR + `CI / build-and-test` 保护，禁止直推 `main`）。
 - 若发现涉及 API 密钥或本地服务安全的漏洞，请遵循 [SECURITY.md](./SECURITY.md) 通过私密安全通告上报。
 
 ## 开源协议

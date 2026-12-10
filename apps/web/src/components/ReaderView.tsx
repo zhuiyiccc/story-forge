@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bookmark,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -9,15 +10,20 @@ import {
   Headphones,
   Image as ImageIcon,
   List,
+  Loader2,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Play,
   RefreshCw,
   Save,
   Search,
+  Settings2,
   ShieldCheck,
   SkipBack,
   SkipForward,
+  Sparkles,
   Square,
   Sun,
   Volume2,
@@ -25,12 +31,18 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
-import { useSpeechReader } from "../hooks/useSpeechReader";
+import { formatBrowserVoiceLabel, useSpeechReader } from "../hooks/useSpeechReader";
+import {
+  loadLocalReadingProgress,
+  resolveLatestReadingProgress,
+  saveLocalReadingProgress,
+} from "../readingProgress";
 import type {
   ChapterDetail,
   ChapterListItem,
   FontSize,
   LintReport,
+  ReadingProgress,
   ReadingTheme,
 } from "../types";
 import { BookSearchModal } from "./BookSearchModal";
@@ -44,6 +56,8 @@ interface ReaderViewProps {
   chapters: ChapterListItem[];
   selectedChapter: number;
   onSelectChapter: (num: number) => void;
+  initialReadingProgress?: ReadingProgress | null;
+  skipRestoreOnMount?: boolean;
   theme: ReadingTheme;
   onThemeChange: (t: ReadingTheme) => void;
   fontSize: FontSize;
@@ -111,6 +125,8 @@ export function ReaderView({
   chapters,
   selectedChapter,
   onSelectChapter,
+  initialReadingProgress,
+  skipRestoreOnMount = false,
   theme,
   onThemeChange,
   fontSize,
@@ -120,6 +136,13 @@ export function ReaderView({
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [showTocMobile, setShowTocMobile] = useState(false);
+  const [showTocDesktop, setShowTocDesktop] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sf_toc_open") !== "0";
+    } catch {
+      return true;
+    }
+  });
   const [showInspector, setShowInspector] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
@@ -140,14 +163,58 @@ export function ReaderView({
   const [showDiffModal, setShowDiffModal] = useState(false);
   const [showMediaModal, setShowMediaModal] = useState(false);
   const [showImageSettingsModal, setShowImageSettingsModal] = useState(false);
+  const [showTtsSettingsModal, setShowTtsSettingsModal] = useState(false);
+  const [dismissedVoiceTip, setDismissedVoiceTip] = useState(false);
   const [showAudioBar, setShowAudioBar] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  // Reading progress memory state
+  const [scrollPercent, setScrollPercent] = useState(0);
+  const [maxChapterRead, setMaxChapterRead] = useState<number>(() => {
+    const merged = resolveLatestReadingProgress(
+      initialReadingProgress,
+      loadLocalReadingProgress(slug),
+    );
+    return merged?.maxChapterRead ?? 0;
+  });
+  const [restoredBanner, setRestoredBanner] = useState<{
+    chapterNumber: number;
+    scrollPercent: number;
+  } | null>(null);
+
   const paragraphRefs = useRef<Array<HTMLParagraphElement | null>>([]);
+  const readyToTrackRef = useRef(false);
+  const shouldRestoreRef = useRef(!skipRestoreOnMount);
+  const restoredChapterKeyRef = useRef<string | null>(null);
+  const lastSavedSigRef = useRef<string>("");
+  const serverSyncTimerRef = useRef<number | null>(null);
+  const restoredBannerTimerRef = useRef<number | null>(null);
+  const latestProgressPayloadRef = useRef<{
+    chapterNumber: number;
+    chapterTitle?: string;
+    scrollPercent: number;
+    paragraphIndex: number;
+    audioParagraphIndex?: number;
+    maxChapterRead?: number;
+  } | null>(null);
+  const detailRef = useRef<ChapterDetail | null>(null);
+  detailRef.current = detail;
   const palette = THEME_CLASSES[theme];
 
   const reloadChapter = useCallback(() => {
     setReloadNonce((n) => n + 1);
+  }, []);
+
+  const toggleTocDesktop = useCallback(() => {
+    setShowTocDesktop((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sf_toc_open", next ? "1" : "0");
+      } catch {
+        // Ignore storage write errors (e.g. private browsing quota)
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -180,17 +247,29 @@ export function ReaderView({
     };
   }, [slug, selectedChapter, chapters.length, reloadNonce]);
 
-  // Global Cmd+K / Ctrl+K shortcut for cross-chapter search
+  // Global shortcuts: Cmd+K / Ctrl+K for cross-chapter search, Cmd+\ / Ctrl+\ for TOC sidebar
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowSearchModal(true);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key === "\\" || e.code === "Backslash")
+      ) {
+        e.preventDefault();
+        if (window.matchMedia("(min-width: 1024px)").matches) {
+          toggleTocDesktop();
+        } else {
+          setShowTocMobile((v) => !v);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleTocDesktop]);
 
   const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
   const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] : null;
@@ -204,13 +283,333 @@ export function ReaderView({
         .filter(Boolean),
     [detail?.body],
   );
+  const paragraphsCountRef = useRef(paragraphs.length);
+  paragraphsCountRef.current = paragraphs.length;
+
+  const detectCurrentPosition = useCallback((): { paragraphIndex: number; scrollPercent: number } => {
+    const count = paragraphsCountRef.current;
+    const scrollY = window.scrollY;
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+    if (scrollY < 40) {
+      return { paragraphIndex: 0, scrollPercent: 0 };
+    }
+
+    const pct =
+      maxScroll <= 20
+        ? 100
+        : scrollY >= maxScroll - 24
+          ? 100
+          : Math.max(0, Math.min(100, Math.round((scrollY / maxScroll) * 100)));
+
+    let paragraphIndex = 0;
+    const headerOffset = 128;
+    for (let i = 0; i < count; i++) {
+      const el = paragraphRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > headerOffset) {
+        paragraphIndex = i;
+        break;
+      }
+      paragraphIndex = i;
+    }
+
+    return { paragraphIndex, scrollPercent: pct };
+  }, []);
+
+  const persistProgress = useCallback(
+    (
+      payload: {
+        chapterNumber: number;
+        chapterTitle?: string;
+        scrollPercent: number;
+        paragraphIndex: number;
+        audioParagraphIndex?: number;
+      },
+      options?: { immediateServer?: boolean; keepalive?: boolean },
+    ) => {
+      const sig = `${slug}:${payload.chapterNumber}:${payload.paragraphIndex}:${payload.scrollPercent}:${payload.audioParagraphIndex ?? ""}`;
+      if (!options?.immediateServer && lastSavedSigRef.current === sig) return;
+      lastSavedSigRef.current = sig;
+
+      const saved = saveLocalReadingProgress(slug, payload);
+      setMaxChapterRead((prev) => Math.max(prev, saved.maxChapterRead));
+      const reqBody = {
+        chapterNumber: saved.chapterNumber,
+        chapterTitle: saved.chapterTitle,
+        scrollPercent: saved.scrollPercent,
+        paragraphIndex: saved.paragraphIndex,
+        audioParagraphIndex: saved.audioParagraphIndex,
+        maxChapterRead: saved.maxChapterRead,
+      };
+      latestProgressPayloadRef.current = reqBody;
+
+      if (serverSyncTimerRef.current !== null) {
+        window.clearTimeout(serverSyncTimerRef.current);
+        serverSyncTimerRef.current = null;
+      }
+
+      if (options?.immediateServer) {
+        void api.saveReadingProgress(slug, reqBody, { keepalive: options.keepalive }).catch(() => {});
+      } else {
+        serverSyncTimerRef.current = window.setTimeout(() => {
+          serverSyncTimerRef.current = null;
+          if (latestProgressPayloadRef.current) {
+            void api.saveReadingProgress(slug, latestProgressPayloadRef.current).catch(() => {});
+          }
+        }, 650);
+      }
+    },
+    [slug],
+  );
+
+  const navigateToChapter = useCallback(
+    (num: number, nextTitle?: string) => {
+      shouldRestoreRef.current = false;
+      if (num !== selectedChapter) {
+        readyToTrackRef.current = false;
+      }
+      setRestoredBanner(null);
+      setScrollPercent(0);
+      persistProgress(
+        {
+          chapterNumber: num,
+          chapterTitle: nextTitle,
+          scrollPercent: 0,
+          paragraphIndex: 0,
+        },
+        { immediateServer: true },
+      );
+      if (num !== selectedChapter) {
+        onSelectChapter(num);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [selectedChapter, onSelectChapter, persistProgress],
+  );
+
+  // Reset restoration state when switching to a different novel
+  useEffect(() => {
+    shouldRestoreRef.current = !skipRestoreOnMount;
+    restoredChapterKeyRef.current = null;
+    readyToTrackRef.current = false;
+    lastSavedSigRef.current = "";
+    setRestoredBanner(null);
+    const merged = resolveLatestReadingProgress(
+      initialReadingProgress,
+      loadLocalReadingProgress(slug),
+    );
+    setMaxChapterRead(merged?.maxChapterRead ?? 0);
+  }, [slug, skipRestoreOnMount]);
+
+  // Restore saved reading position once chapter content finishes loading
+  useEffect(() => {
+    if (loading || !detail || detail.chapterNumber !== selectedChapter) {
+      readyToTrackRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const merged = resolveLatestReadingProgress(
+      initialReadingProgress,
+      loadLocalReadingProgress(slug),
+    );
+    if (merged) {
+      setMaxChapterRead((prev) => Math.max(prev, merged.maxChapterRead));
+    }
+
+    const chKey = `${slug}:${detail.chapterNumber}`;
+    const shouldRestore =
+      shouldRestoreRef.current &&
+      restoredChapterKeyRef.current !== chKey &&
+      !highlightQuery.trim() &&
+      Boolean(
+        merged &&
+          merged.chapterNumber === detail.chapterNumber &&
+          (merged.paragraphIndex > 0 || merged.scrollPercent >= 3),
+      );
+
+    if (shouldRestore && merged) {
+      shouldRestoreRef.current = false;
+      restoredChapterKeyRef.current = chKey;
+
+      let raf2 = 0;
+      let settleTimer = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          const targetIdx = Math.min(
+            Math.max(0, merged.paragraphIndex),
+            Math.max(0, paragraphs.length - 1),
+          );
+          const targetEl = paragraphRefs.current[targetIdx];
+          if (targetEl && merged.paragraphIndex > 0) {
+            const top = Math.max(0, targetEl.getBoundingClientRect().top + window.scrollY - 128);
+            window.scrollTo({ top, behavior: "auto" });
+          } else if (merged.scrollPercent > 0) {
+            const maxScroll = Math.max(
+              0,
+              document.documentElement.scrollHeight - window.innerHeight,
+            );
+            window.scrollTo({
+              top: Math.round((merged.scrollPercent / 100) * maxScroll),
+              behavior: "auto",
+            });
+          }
+          setScrollPercent(merged.scrollPercent);
+          setRestoredBanner({
+            chapterNumber: detail.chapterNumber,
+            scrollPercent: merged.scrollPercent,
+          });
+          if (restoredBannerTimerRef.current !== null) {
+            window.clearTimeout(restoredBannerTimerRef.current);
+          }
+          restoredBannerTimerRef.current = window.setTimeout(() => {
+            setRestoredBanner(null);
+          }, 4500);
+
+          settleTimer = window.setTimeout(() => {
+            if (!cancelled) {
+              readyToTrackRef.current = true;
+            }
+          }, 220);
+        });
+      });
+
+      return () => {
+        cancelled = true;
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+        window.clearTimeout(settleTimer);
+      };
+    }
+
+    shouldRestoreRef.current = false;
+    setScrollPercent(0);
+    if (!merged || merged.chapterNumber !== detail.chapterNumber) {
+      persistProgress({
+        chapterNumber: detail.chapterNumber,
+        chapterTitle: detail.title,
+        scrollPercent: 0,
+        paragraphIndex: 0,
+      });
+    }
+    const timer = window.setTimeout(() => {
+      if (!cancelled) {
+        readyToTrackRef.current = true;
+      }
+    }, 160);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [loading, detail, selectedChapter, slug, initialReadingProgress, highlightQuery, paragraphs.length, persistProgress]);
+
+  // Continuously track scroll reading progress (trailing debounce) and flush on hide / unmount
+  useEffect(() => {
+    let rafId = 0;
+    let localSaveTimer: number | null = null;
+
+    const handleScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const currentDetail = detailRef.current;
+        if (!currentDetail || currentDetail.chapterNumber !== selectedChapter || editing) return;
+        const pos = detectCurrentPosition();
+        setScrollPercent(pos.scrollPercent);
+        if (!readyToTrackRef.current) return;
+
+        if (localSaveTimer !== null) {
+          window.clearTimeout(localSaveTimer);
+        }
+        localSaveTimer = window.setTimeout(() => {
+          localSaveTimer = null;
+          const activeDetail = detailRef.current;
+          if (
+            !readyToTrackRef.current ||
+            !activeDetail ||
+            activeDetail.chapterNumber !== selectedChapter ||
+            editing
+          ) {
+            return;
+          }
+          const settled = detectCurrentPosition();
+          setScrollPercent(settled.scrollPercent);
+          persistProgress({
+            chapterNumber: activeDetail.chapterNumber,
+            chapterTitle: activeDetail.title,
+            scrollPercent: settled.scrollPercent,
+            paragraphIndex: settled.paragraphIndex,
+          });
+        }, 220);
+      });
+    };
+
+    const flushNow = () => {
+      if (localSaveTimer !== null) {
+        window.clearTimeout(localSaveTimer);
+        localSaveTimer = null;
+      }
+      const currentDetail = detailRef.current;
+      if (!readyToTrackRef.current || !currentDetail || currentDetail.chapterNumber !== selectedChapter || editing) {
+        return;
+      }
+      const pos = detectCurrentPosition();
+      persistProgress(
+        {
+          chapterNumber: currentDetail.chapterNumber,
+          chapterTitle: currentDetail.title,
+          scrollPercent: pos.scrollPercent,
+          paragraphIndex: pos.paragraphIndex,
+        },
+        { immediateServer: true, keepalive: true },
+      );
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        flushNow();
+      }
+    };
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("pagehide", flushNow);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("pagehide", flushNow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (localSaveTimer !== null) {
+        window.clearTimeout(localSaveTimer);
+        localSaveTimer = null;
+      }
+      if (restoredBannerTimerRef.current !== null) {
+        window.clearTimeout(restoredBannerTimerRef.current);
+        restoredBannerTimerRef.current = null;
+      }
+      // On React unmount, the DOM may already be torn down (clamping window.scrollY to 0).
+      // Only flush the last verified in-DOM progress if a debounced server sync is pending.
+      if (serverSyncTimerRef.current !== null) {
+        window.clearTimeout(serverSyncTimerRef.current);
+        serverSyncTimerRef.current = null;
+        if (latestProgressPayloadRef.current) {
+          void api
+            .saveReadingProgress(slug, latestProgressPayloadRef.current, { keepalive: true })
+            .catch(() => {});
+        }
+      }
+    };
+  }, [slug, selectedChapter, editing, detectCurrentPosition, persistProgress]);
 
   const handleRequestNextChapter = useCallback(() => {
     if (nextCh) {
-      onSelectChapter(nextCh.chapterNumber);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      navigateToChapter(nextCh.chapterNumber, nextCh.title);
     }
-  }, [nextCh, onSelectChapter]);
+  }, [nextCh, navigateToChapter]);
 
   const speech = useSpeechReader({
     bookTitle: title,
@@ -221,15 +620,27 @@ export function ReaderView({
     onRequestNextChapter: handleRequestNextChapter,
   });
 
-  // Auto-scroll to currently spoken paragraph
+  // Auto-scroll to currently spoken paragraph and sync audiobook paragraph into reading progress
   useEffect(() => {
     if (speech.activeIndex >= 0 && speech.status !== "idle") {
       const el = paragraphRefs.current[speech.activeIndex];
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
+      const currentDetail = detailRef.current;
+      if (currentDetail && currentDetail.chapterNumber === selectedChapter && paragraphs.length > 0) {
+        const pct = Math.min(100, Math.round(((speech.activeIndex + 1) / paragraphs.length) * 100));
+        setScrollPercent(pct);
+        persistProgress({
+          chapterNumber: currentDetail.chapterNumber,
+          chapterTitle: currentDetail.title,
+          scrollPercent: pct,
+          paragraphIndex: speech.activeIndex,
+          audioParagraphIndex: speech.activeIndex,
+        });
+      }
     }
-  }, [speech.activeIndex, speech.status]);
+  }, [speech.activeIndex, speech.status, selectedChapter, paragraphs.length, persistProgress]);
 
   // Auto-scroll to first search match when jumping from BookSearchModal
   useEffect(() => {
@@ -333,24 +744,34 @@ export function ReaderView({
     <div className="space-y-1 p-2">
       {chapters.map((ch) => {
         const active = ch.chapterNumber === selectedChapter;
+        const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
         return (
           <button
             key={ch.chapterNumber}
             type="button"
             onClick={() => {
-              onSelectChapter(ch.chapterNumber);
+              navigateToChapter(ch.chapterNumber, ch.title);
               setShowTocMobile(false);
-              window.scrollTo({ top: 0, behavior: "smooth" });
             }}
             className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
               active
                 ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
-                : `${palette.text} hover:bg-stone-500/10`
+                : alreadyRead
+                  ? `${palette.muted} hover:bg-stone-500/10`
+                  : `${palette.text} hover:bg-stone-500/10`
             }`}
           >
-            <span className="truncate pr-2">
-              <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
-              {ch.title}
+            <span className="flex min-w-0 items-center truncate pr-2">
+              {alreadyRead && (
+                <span
+                  className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
+                  title="已读"
+                />
+              )}
+              <span className="truncate">
+                <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
+                {ch.title}
+              </span>
             </span>
             {ch.finalScore !== null && (
               <span
@@ -371,40 +792,61 @@ export function ReaderView({
 
   return (
     <div className={`flex min-h-[calc(100vh-3.5rem)] items-start ${palette.bg} ${palette.text} transition-colors`}>
-      {/* Desktop TOC Sidebar (pinned independently while reading) */}
+      {/* Desktop TOC Sidebar (pinned independently while reading, collapsible) */}
       <aside
-        className={`hidden w-72 shrink-0 self-start overflow-y-auto border-r lg:sticky lg:top-14 lg:block lg:h-[calc(100vh-3.5rem)] ${palette.border} ${palette.card}`}
+        id="reader-toc-sidebar"
+        aria-hidden={!showTocDesktop}
+        className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
+          showTocDesktop
+            ? `visible w-72 border-r opacity-100 ${palette.border}`
+            : "invisible pointer-events-none w-0 border-r-0 opacity-0"
+        } ${palette.card}`}
       >
-        <div className={`sticky top-0 z-10 flex items-center justify-between border-b px-4 py-3 ${palette.border} ${palette.card}`}>
-          <span className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-            目录（{chapters.length} 章）
-          </span>
-          <div className="flex items-center gap-1">
-            <a
-              href={api.exportUrl(slug, "epub")}
-              className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/25"
-              title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
-            >
-              <Download className="h-3.5 w-3.5" />
-              EPUB
-            </a>
-            <a
-              href={api.exportUrl(slug, "txt")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出整本 TXT"
-            >
-              TXT
-            </a>
-            <a
-              href={api.exportUrl(slug, "md")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出整本 Markdown"
-            >
-              MD
-            </a>
+        <div className="flex h-full w-72 flex-col overflow-y-auto">
+          <div
+            className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
+          >
+            <span className={`truncate text-xs font-semibold uppercase tracking-wider ${palette.muted}`}>
+              目录（{chapters.length} 章）
+            </span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <a
+                href={api.exportUrl(slug, "epub")}
+                className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/25"
+                title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
+              >
+                <Download className="h-3.5 w-3.5" />
+                EPUB
+              </a>
+              <a
+                href={api.exportUrl(slug, "txt")}
+                className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
+                title="导出整本 TXT"
+              >
+                TXT
+              </a>
+              <a
+                href={api.exportUrl(slug, "md")}
+                className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
+                title="导出整本 Markdown"
+              >
+                MD
+              </a>
+              <button
+                type="button"
+                onClick={toggleTocDesktop}
+                aria-controls="reader-toc-sidebar"
+                aria-expanded={showTocDesktop}
+                aria-label="收起目录"
+                title="收起目录 (⌘\ / Ctrl+\)"
+                className={`ml-0.5 rounded-lg p-1 transition hover:bg-stone-500/10 ${palette.muted}`}
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+          {renderTocList()}
         </div>
-        {renderTocList()}
       </aside>
 
       {/* Main Reading Area */}
@@ -413,6 +855,13 @@ export function ReaderView({
         <div
           className={`sticky top-14 z-10 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 backdrop-blur ${palette.border} ${palette.card}/95`}
         >
+          {/* Thin live chapter scroll progress bar */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-transparent">
+            <div
+              className="h-full bg-amber-500/80 transition-[width] duration-150"
+              style={{ width: `${scrollPercent}%` }}
+            />
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -422,9 +871,24 @@ export function ReaderView({
               <List className="h-4 w-4" />
               目录
             </button>
+            {!showTocDesktop && (
+              <button
+                type="button"
+                onClick={toggleTocDesktop}
+                aria-controls="reader-toc-sidebar"
+                aria-expanded={false}
+                aria-label="展开目录"
+                title="展开目录 (⌘\ / Ctrl+\)"
+                className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-stone-500/10 lg:inline-flex ${palette.border}`}
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+                目录
+              </button>
+            )}
             <span className={`text-xs ${palette.muted}`}>
               第 {selectedChapter} / {chapters.length} 章
               {detail?.summary && ` · ${detail.summary.wordCount} 字`}
+              {detail && !editing && ` · ${scrollPercent}%`}
             </span>
           </div>
 
@@ -451,7 +915,20 @@ export function ReaderView({
                   if (!showAudioBar) {
                     setShowAudioBar(true);
                     if (speech.status === "idle" && paragraphs.length > 0) {
-                      speech.play(0);
+                      const visibleIdx = detectCurrentPosition().paragraphIndex;
+                      const saved = resolveLatestReadingProgress(
+                        initialReadingProgress,
+                        loadLocalReadingProgress(slug),
+                      );
+                      const savedAudioIdx =
+                        saved &&
+                        saved.chapterNumber === selectedChapter &&
+                        saved.audioParagraphIndex !== undefined &&
+                        saved.audioParagraphIndex < paragraphs.length
+                          ? saved.audioParagraphIndex
+                          : 0;
+                      const startIdx = visibleIdx > 0 ? visibleIdx : savedAudioIdx;
+                      speech.play(Math.min(startIdx, paragraphs.length - 1));
                     }
                   } else {
                     speech.stop();
@@ -802,8 +1279,7 @@ export function ReaderView({
                     disabled={!prevCh}
                     onClick={() => {
                       if (prevCh) {
-                        onSelectChapter(prevCh.chapterNumber);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
+                        navigateToChapter(prevCh.chapterNumber, prevCh.title);
                       }
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-medium transition disabled:opacity-35 ${palette.border} ${palette.card}`}
@@ -819,8 +1295,7 @@ export function ReaderView({
                     disabled={!nextCh}
                     onClick={() => {
                       if (nextCh) {
-                        onSelectChapter(nextCh.chapterNumber);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
+                        navigateToChapter(nextCh.chapterNumber, nextCh.title);
                       }
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-medium transition disabled:opacity-35 ${palette.border} ${palette.card}`}
@@ -1018,7 +1493,7 @@ export function ReaderView({
       {showAudioBar && speech.supported && detail && (
         <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-6 sm:pb-4 pointer-events-none">
           <div
-            className={`pointer-events-auto mx-auto flex max-w-3xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur ${palette.border} ${palette.card}/95`}
+            className={`pointer-events-auto mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur ${palette.border} ${palette.card}/95`}
           >
             {/* Progress bar */}
             <div className="h-1 w-full overflow-hidden rounded-full bg-stone-500/15">
@@ -1033,6 +1508,74 @@ export function ReaderView({
                 }}
               />
             </div>
+
+            {speech.error && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300/70 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                <span className="min-w-0 flex-1">{speech.error}</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      speech.clearError();
+                      setShowTtsSettingsModal(true);
+                    }}
+                    className="rounded-md bg-rose-600 px-2 py-0.5 font-medium text-white hover:bg-rose-700"
+                  >
+                    语音设置
+                  </button>
+                  {speech.engine === "ai" && speech.browserSpeechSupported && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        speech.clearError();
+                        speech.setEngine("browser");
+                      }}
+                      className="rounded-md border border-rose-300 px-2 py-0.5 font-medium hover:bg-rose-500/10"
+                    >
+                      切回系统朗读
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!speech.error && speech.isRoboticBrowserVoice && !dismissedVoiceTip && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-[11px]">
+                <span className="min-w-0 flex-1 leading-relaxed">
+                  当前为系统基础离线音色（机械感较重）。推荐启用 <strong>AI 真人语音</strong>
+                  （硅基流动 CosyVoice2 / 百炼 Qwen-TTS / OpenAI / 本地 Kokoro），或在系统设置下载增强版中文语音。
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {speech.aiReady ? (
+                    <button
+                      type="button"
+                      onClick={() => speech.setEngine("ai")}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 font-medium text-white hover:bg-emerald-700"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      立即切到 AI 语音
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowTtsSettingsModal(true)}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-0.5 font-medium text-white hover:bg-amber-700"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      配置 AI 语音
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDismissedVoiceTip(true)}
+                    className={`rounded p-0.5 hover:bg-stone-500/10 ${palette.muted}`}
+                    title="暂时隐藏提示"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               {/* Playback controls */}
@@ -1049,9 +1592,11 @@ export function ReaderView({
                   type="button"
                   onClick={speech.togglePlayPause}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700"
-                  title={speech.status === "playing" ? "暂停" : "播放"}
+                  title={speech.loadingAudio ? "语音合成中..." : speech.status === "playing" ? "暂停" : "播放"}
                 >
-                  {speech.status === "playing" ? (
+                  {speech.loadingAudio ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : speech.status === "playing" ? (
                     <Pause className="h-4 w-4" />
                   ) : (
                     <Play className="h-4 w-4 translate-x-0.5" />
@@ -1074,19 +1619,62 @@ export function ReaderView({
                   <Square className="h-3.5 w-3.5" />
                 </button>
                 <div className="ml-1 min-w-0">
-                  <div className="max-w-[160px] truncate text-xs font-semibold sm:max-w-[220px]">
+                  <div className="max-w-[150px] truncate text-xs font-semibold sm:max-w-[200px]">
                     第{detail.chapterNumber}章 {detail.title}
                   </div>
                   <div className={`text-[11px] ${palette.muted}`}>
-                    {speech.activeIndex >= 0
-                      ? `第 ${speech.activeIndex + 1} / ${paragraphs.length} 段`
-                      : `准备朗读（共 ${paragraphs.length} 段）`}
+                    {speech.loadingAudio
+                      ? "正在合成 AI 语音..."
+                      : speech.activeIndex >= 0
+                        ? `第 ${speech.activeIndex + 1} / ${paragraphs.length} 段`
+                        : `准备朗读（共 ${paragraphs.length} 段）`}
                   </div>
                 </div>
               </div>
 
-              {/* Rate, Voice, Auto-next, Close */}
+              {/* Engine, Rate, Voice, Auto-next, Settings, Close */}
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {/* Engine toggle */}
+                <div className={`inline-flex rounded-lg border p-0.5 text-[11px] ${palette.border}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!speech.aiReady) {
+                        setShowTtsSettingsModal(true);
+                        return;
+                      }
+                      speech.setEngine("ai");
+                    }}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
+                      speech.engine === "ai"
+                        ? "bg-emerald-600 text-white"
+                        : `${palette.muted} hover:bg-stone-500/10`
+                    }`}
+                    title={
+                      speech.aiReady
+                        ? "使用超拟人 AI 神经语音引擎（自动预加载）"
+                        : "点击配置 AI 神经语音（CosyVoice2 / Qwen-TTS / OpenAI / 本地 Kokoro）"
+                    }
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    AI 语音
+                  </button>
+                  {speech.browserSpeechSupported && (
+                    <button
+                      type="button"
+                      onClick={() => speech.setEngine("browser")}
+                      className={`rounded px-2 py-0.5 font-medium transition ${
+                        speech.engine === "browser"
+                          ? "bg-stone-700 text-white"
+                          : `${palette.muted} hover:bg-stone-500/10`
+                      }`}
+                      title="使用浏览器 / 操作系统内置语音"
+                    >
+                      系统
+                    </button>
+                  )}
+                </div>
+
                 <select
                   value={speech.rate}
                   onChange={(e) => speech.setRate(Number(e.target.value))}
@@ -1095,24 +1683,41 @@ export function ReaderView({
                 >
                   {SPEECH_RATES.map((r) => (
                     <option key={r} value={r}>
-                      {r.toFixed(r % 1 === 0 ? 1 : 2).replace(/0$/, "")}x
+                      {Number.isInteger(r) ? r.toFixed(1) : String(r)}x
                     </option>
                   ))}
                 </select>
 
-                {speech.voices.length > 0 && (
-                  <select
-                    value={speech.voiceURI}
-                    onChange={(e) => speech.setVoiceURI(e.target.value)}
-                    className={`max-w-[140px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[180px] ${palette.border} ${palette.bg}`}
-                    title="选择系统朗读声线"
-                  >
-                    {speech.voices.slice(0, 24).map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI}>
-                        {v.name} ({v.lang})
-                      </option>
-                    ))}
-                  </select>
+                {speech.engine === "ai" ? (
+                  speech.aiVoiceOptions.length > 0 && (
+                    <select
+                      value={speech.aiVoice}
+                      onChange={(e) => speech.setAiVoice(e.target.value)}
+                      className={`max-w-[155px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[200px] ${palette.border} ${palette.bg}`}
+                      title="选择 AI 播讲音色"
+                    >
+                      {speech.aiVoiceOptions.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  )
+                ) : (
+                  speech.voices.length > 0 && (
+                    <select
+                      value={speech.voiceURI}
+                      onChange={(e) => speech.setVoiceURI(e.target.value)}
+                      className={`max-w-[155px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[200px] ${palette.border} ${palette.bg}`}
+                      title="选择系统朗读声线"
+                    >
+                      {speech.voices.slice(0, 24).map((v) => (
+                        <option key={v.voiceURI} value={v.voiceURI}>
+                          {formatBrowserVoiceLabel(v)}
+                        </option>
+                      ))}
+                    </select>
+                  )
                 )}
 
                 <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 ${palette.border}`}>
@@ -1124,6 +1729,15 @@ export function ReaderView({
                   />
                   <span className="whitespace-nowrap text-[11px]">连播下章</span>
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => setShowTtsSettingsModal(true)}
+                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border} ${palette.muted}`}
+                  title="配置 AI 语音接口与试听音色"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                </button>
 
                 <button
                   type="button"
@@ -1142,6 +1756,42 @@ export function ReaderView({
         </div>
       )}
 
+      {/* Auto-fading Reading Progress Restored Toast */}
+      {restoredBanner && (
+        <div
+          className={`fixed left-1/2 z-30 -translate-x-1/2 px-3 ${
+            showAudioBar ? "bottom-28 sm:bottom-24" : "bottom-20 sm:bottom-6"
+          }`}
+        >
+          <div
+            className={`flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs shadow-lg backdrop-blur ${palette.border} ${palette.card}/95`}
+          >
+            <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span className="whitespace-nowrap">
+              已定位到上次阅读位置 · 第 {restoredBanner.chapterNumber} 章 {restoredBanner.scrollPercent}%
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setRestoredBanner(null);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 hover:bg-amber-500/25"
+            >
+              回到章首
+            </button>
+            <button
+              type="button"
+              onClick={() => setRestoredBanner(null)}
+              className={`rounded-full p-0.5 hover:bg-stone-500/10 ${palette.muted}`}
+              aria-label="关闭提示"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Cross-Chapter Full-Text Search Modal */}
       <BookSearchModal
         open={showSearchModal}
@@ -1149,6 +1799,8 @@ export function ReaderView({
         bookTitle={title}
         onClose={() => setShowSearchModal(false)}
         onJumpToChapter={(chNum, q) => {
+          shouldRestoreRef.current = false;
+          setRestoredBanner(null);
           setHighlightQuery(q);
           if (chNum !== selectedChapter) {
             onSelectChapter(chNum);
@@ -1198,6 +1850,21 @@ export function ReaderView({
         onChanged={() => {
           setShowImageSettingsModal(false);
           setShowMediaModal(true);
+        }}
+      />
+
+      {/* Quick AI TTS Settings Modal */}
+      <ModelSettingsModal
+        open={showTtsSettingsModal}
+        initialTab="tts"
+        onClose={() => setShowTtsSettingsModal(false)}
+        onChanged={() => {
+          setShowTtsSettingsModal(false);
+          void speech.refreshTtsConfig().then((cfg) => {
+            if (cfg?.hasKey) {
+              speech.setEngine("ai");
+            }
+          });
         }}
       />
     </div>

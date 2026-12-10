@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -15,6 +15,11 @@ import { ReaderView } from "./components/ReaderView";
 import { RunConsoleView } from "./components/RunConsoleView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import {
+  loadLocalReadingProgress,
+  resolveLatestReadingProgress,
+  saveLocalReadingProgress,
+} from "./readingProgress";
 import type {
   FontSize,
   HealthInfo,
@@ -37,8 +42,10 @@ export function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>("reader");
   const [overview, setOverview] = useState<NovelOverview | null>(null);
   const [selectedChapter, setSelectedChapter] = useState<number>(1);
+  const [skipReaderRestore, setSkipReaderRestore] = useState<boolean>(false);
   const [liveJob, setLiveJob] = useState<JobSnapshot | null>(null);
   const [streamEvents, setStreamEvents] = useState<StreamBufferedEvent[]>([]);
+  const chapterInitSlugRef = useRef<string | null>(null);
 
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => {
     const saved = localStorage.getItem("sf_theme");
@@ -75,11 +82,36 @@ export function App() {
       const ov = await api.getNovel(slug);
       setOverview(ov);
       setLiveJob(ov.job);
-      setSelectedChapter((prev) => {
-        if (ov.chapters.length === 0) return 0;
-        if (ov.chapters.some((c) => c.chapterNumber === prev)) return prev;
-        return ov.chapters[ov.chapters.length - 1]!.chapterNumber;
-      });
+
+      const localProgress = loadLocalReadingProgress(slug);
+      const bestProgress = resolveLatestReadingProgress(ov.readingProgress, localProgress);
+      if (
+        ov.readingProgress &&
+        (!localProgress ||
+          (Date.parse(ov.readingProgress.updatedAt) || 0) > (Date.parse(localProgress.updatedAt) || 0))
+      ) {
+        saveLocalReadingProgress(slug, ov.readingProgress);
+      }
+
+      if (chapterInitSlugRef.current !== slug) {
+        chapterInitSlugRef.current = slug;
+        if (ov.chapters.length === 0) {
+          setSelectedChapter(0);
+        } else if (
+          bestProgress &&
+          ov.chapters.some((c) => c.chapterNumber === bestProgress.chapterNumber)
+        ) {
+          setSelectedChapter(bestProgress.chapterNumber);
+        } else {
+          setSelectedChapter(ov.chapters[0]!.chapterNumber);
+        }
+      } else {
+        setSelectedChapter((prev) => {
+          if (ov.chapters.length === 0) return 0;
+          if (ov.chapters.some((c) => c.chapterNumber === prev)) return prev;
+          return ov.chapters[ov.chapters.length - 1]!.chapterNumber;
+        });
+      }
     } catch {
       // Novel may still be initializing; keep stream open
     }
@@ -138,6 +170,10 @@ export function App() {
         updater={updater}
         onRefresh={() => void refreshLibrary()}
         onSelectNovel={(slug, initialTab) => {
+          const saved = loadLocalReadingProgress(slug);
+          chapterInitSlugRef.current = null;
+          setSkipReaderRestore(false);
+          setSelectedChapter(saved?.chapterNumber ?? 1);
           setSelectedSlug(slug);
           setActiveTab(initialTab ?? "reader");
         }}
@@ -163,6 +199,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
+                chapterInitSlugRef.current = null;
                 setSelectedSlug(null);
                 void refreshLibrary();
               }}
@@ -202,7 +239,12 @@ export function App() {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => {
+                    if (t.id === "reader") {
+                      setSkipReaderRestore(false);
+                    }
+                    setActiveTab(t.id);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? "bg-stone-900 text-white"
@@ -242,7 +284,12 @@ export function App() {
           title={overview.config.title}
           chapters={overview.chapters}
           selectedChapter={selectedChapter}
-          onSelectChapter={setSelectedChapter}
+          onSelectChapter={(num) => {
+            setSkipReaderRestore(false);
+            setSelectedChapter(num);
+          }}
+          initialReadingProgress={overview.readingProgress}
+          skipRestoreOnMount={skipReaderRestore}
           theme={readingTheme}
           onThemeChange={handleThemeChange}
           fontSize={fontSize}
@@ -257,6 +304,8 @@ export function App() {
           events={streamEvents}
           onRefreshOverview={() => void refreshOverview(selectedSlug)}
           onJumpToChapter={(num) => {
+            chapterInitSlugRef.current = selectedSlug;
+            setSkipReaderRestore(true);
             setSelectedChapter(num);
             setActiveTab("reader");
           }}
@@ -273,6 +322,8 @@ export function App() {
           chapters={overview.chapters}
           onRolledBack={() => void refreshOverview(selectedSlug)}
           onJumpToChapter={(num) => {
+            chapterInitSlugRef.current = selectedSlug;
+            setSkipReaderRestore(true);
             setSelectedChapter(num);
             setActiveTab("reader");
           }}
@@ -288,7 +339,12 @@ export function App() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => {
+                if (t.id === "reader") {
+                  setSkipReaderRestore(false);
+                }
+                setActiveTab(t.id);
+              }}
               className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium ${
                 active ? "text-amber-600" : "text-stone-500"
               }`}

@@ -12,6 +12,7 @@ import type {
   FolderScanResult,
   GlobalImageSettingsPayload,
   GlobalProvidersPayload,
+  GlobalTtsSettingsPayload,
   HealthInfo,
   ImageSettingsData,
   ImportedNovelResult,
@@ -26,8 +27,11 @@ import type {
   ProviderConfigItem,
   ProviderPreset,
   ProviderTestResult,
+  ReadingProgress,
   SearchHitItem,
   StreamBufferedEvent,
+  TtsProtocol,
+  TtsSettingsData,
   UpdateCheckResult,
 } from "./types";
 
@@ -125,6 +129,43 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  getTtsSettings: () => requestJson<GlobalTtsSettingsPayload>("/api/settings/tts"),
+
+  saveTtsSettings: (
+    payload: Partial<TtsSettingsData> & { apiKey?: string; clearKey?: boolean },
+  ) =>
+    requestJson<{ ok: boolean } & GlobalTtsSettingsPayload>("/api/settings/tts", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  synthesizeSpeech: async (
+    payload: {
+      text: string;
+      voice?: string;
+      speed?: number;
+      protocol?: TtsProtocol;
+      baseURL?: string;
+      apiKeyEnv?: string;
+      apiKey?: string;
+      model?: string;
+      instructions?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Blob> => {
+    const res = await fetch("/api/tts/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error ?? `语音合成失败 (${res.status})`);
+    }
+    return res.blob();
+  },
 
   getLibrarySettings: () => requestJson<LibrarySettingsInfo>("/api/settings/library"),
 
@@ -230,6 +271,36 @@ export const api = {
   deleteNovel: (slug: string) =>
     requestJson<{ ok: boolean; deleted: string }>(`/api/novels/${slug}`, {
       method: "DELETE",
+    }),
+
+  getReadingProgress: (slug: string) =>
+    requestJson<{ readingProgress: ReadingProgress | null }>(
+      `/api/novels/${encodeURIComponent(slug)}/reading-progress`,
+    ),
+
+  saveReadingProgress: (
+    slug: string,
+    payload: {
+      chapterNumber: number;
+      chapterTitle?: string;
+      scrollPercent: number;
+      paragraphIndex: number;
+      audioParagraphIndex?: number;
+      maxChapterRead?: number;
+    },
+    options?: { keepalive?: boolean },
+  ) =>
+    fetch(`/api/novels/${encodeURIComponent(slug)}/reading-progress`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      keepalive: options?.keepalive,
+    }).then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error ?? `保存阅读进度失败 (${res.status})`);
+      }
+      return data as { ok: boolean; readingProgress: ReadingProgress };
     }),
 
   backupUrl: (slug: string) => `/api/novels/${slug}/backup`,

@@ -7,6 +7,14 @@ import {
   ImageSettingsSchema,
   type ImageSettings,
 } from "./image-gen.js";
+import {
+  BUILTIN_TTS_PRESETS,
+  DEFAULT_TTS_INSTRUCTIONS,
+  TtsSettingsSchema,
+  isLocalTtsBaseURL,
+  type TtsProviderPreset,
+  type TtsSettings,
+} from "./tts-gen.js";
 
 export interface ProviderPreset {
   id: string;
@@ -157,6 +165,7 @@ export const GlobalSettingsFileSchema = z.object({
     styleSuffix:
       "cinematic lighting, atmospheric editorial book illustration, rich texture, no text, no watermark",
   }),
+  tts: TtsSettingsSchema.optional(),
   novelsRootDir: z.string().min(1).optional(),
 });
 
@@ -169,6 +178,11 @@ export interface ResolvedProviderInfo extends ProviderPreset {
   hasKey: boolean;
   keyMasked: string;
   envDetected: boolean;
+}
+
+export interface ResolvedTtsPresetInfo extends TtsProviderPreset {
+  hasKey: boolean;
+  keyMasked: string;
 }
 
 export function maskApiKey(raw: string | undefined): string {
@@ -475,6 +489,90 @@ export class GlobalSettingsStore {
     }
 
     return this.getImageSettings();
+  }
+
+  private resolveDefaultTtsSettings(): TtsSettings {
+    const autoReady = BUILTIN_TTS_PRESETS.find(
+      (p) => !p.isLocal && isUsableApiKey(this.env[p.apiKeyEnv]),
+    );
+    if (autoReady) {
+      return TtsSettingsSchema.parse({
+        presetId: autoReady.id,
+        protocol: autoReady.protocol,
+        baseURL: autoReady.baseURL,
+        apiKeyEnv: autoReady.apiKeyEnv,
+        model: autoReady.suggestedModels[0] ?? "gpt-4o-mini-tts",
+        voice: autoReady.defaultVoice,
+        instructions: DEFAULT_TTS_INSTRUCTIONS,
+      });
+    }
+    return TtsSettingsSchema.parse({});
+  }
+
+  async getTtsSettings(): Promise<{
+    settings: TtsSettings;
+    hasKey: boolean;
+    keyMasked: string;
+    isConfigured: boolean;
+    presets: ResolvedTtsPresetInfo[];
+  }> {
+    const saved = await this.readRaw();
+    const settings = saved.tts ?? this.resolveDefaultTtsSettings();
+    const rawKey = this.env[settings.apiKeyEnv];
+    const hasKey = isUsableApiKey(rawKey) || isLocalTtsBaseURL(settings.baseURL);
+    const presets: ResolvedTtsPresetInfo[] = BUILTIN_TTS_PRESETS.map((p) => {
+      const k = this.env[p.apiKeyEnv];
+      return {
+        ...p,
+        hasKey: Boolean(p.isLocal || isUsableApiKey(k)),
+        keyMasked: maskApiKey(k),
+      };
+    });
+    return {
+      settings,
+      hasKey,
+      keyMasked: maskApiKey(rawKey),
+      isConfigured: Boolean(saved.tts) || (!isLocalTtsBaseURL(settings.baseURL) && hasKey),
+      presets,
+    };
+  }
+
+  async saveTtsSettings(
+    input: Partial<TtsSettings> & { apiKey?: string; clearKey?: boolean },
+  ): Promise<{
+    settings: TtsSettings;
+    hasKey: boolean;
+    keyMasked: string;
+    isConfigured: boolean;
+    presets: ResolvedTtsPresetInfo[];
+  }> {
+    const saved = await this.readRaw();
+    const current = saved.tts ?? this.resolveDefaultTtsSettings();
+    const merged = TtsSettingsSchema.parse({
+      ...current,
+      ...input,
+      baseURL: (input.baseURL ?? current.baseURL).trim().replace(/\/+$/, ""),
+      apiKeyEnv: (input.apiKeyEnv ?? current.apiKeyEnv).trim().toUpperCase(),
+      model: (input.model ?? current.model).trim(),
+      voice: (input.voice ?? current.voice).trim(),
+    });
+    saved.tts = merged;
+    await this.writeRaw(saved);
+
+    if (input.clearKey) {
+      delete this.env[merged.apiKeyEnv];
+      if (this.envFilePath) {
+        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+      }
+    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+      const cleanKey = input.apiKey.trim();
+      this.env[merged.apiKeyEnv] = cleanKey;
+      if (this.envFilePath) {
+        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
+      }
+    }
+
+    return this.getTtsSettings();
   }
 
   resolveEnvValue(envName: string): string | undefined {

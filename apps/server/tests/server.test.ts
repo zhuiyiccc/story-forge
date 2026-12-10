@@ -865,4 +865,83 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(resetData.currentDir).toBe(path.resolve(defaultLib));
     expect(resetData.isCustom).toBe(false);
   });
+
+  it("persists per-novel reading progress (scroll, paragraph, audio, maxChapterRead) across bookshelf and overview", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-reading-progress-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "progress-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // Initially null
+    const initRes = await app.request("/api/novels/progress-book/reading-progress");
+    expect(initRes.status).toBe(200);
+    expect((await initRes.json()) as { readingProgress: unknown }).toEqual({ readingProgress: null });
+
+    // Save chapter 3 progress with audio paragraph index
+    const put1 = await app.request("/api/novels/progress-book/reading-progress", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chapterNumber: 3,
+        chapterTitle: "暗潮",
+        scrollPercent: 64.4,
+        paragraphIndex: 14,
+        audioParagraphIndex: 14,
+      }),
+    });
+    expect(put1.status).toBe(200);
+    const saved1 = (await put1.json()) as {
+      ok: boolean;
+      readingProgress: {
+        chapterNumber: number;
+        chapterTitle?: string;
+        scrollPercent: number;
+        paragraphIndex: number;
+        audioParagraphIndex?: number;
+        maxChapterRead: number;
+        updatedAt: string;
+      };
+    };
+    expect(saved1.ok).toBe(true);
+    expect(saved1.readingProgress.chapterNumber).toBe(3);
+    expect(saved1.readingProgress.chapterTitle).toBe("暗潮");
+    expect(saved1.readingProgress.scrollPercent).toBe(64);
+    expect(saved1.readingProgress.paragraphIndex).toBe(14);
+    expect(saved1.readingProgress.audioParagraphIndex).toBe(14);
+    expect(saved1.readingProgress.maxChapterRead).toBe(3);
+
+    // Revisiting chapter 1 preserves maxChapterRead = 3
+    const put2 = await app.request("/api/novels/progress-book/reading-progress", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chapterNumber: 1,
+        chapterTitle: "开篇",
+        scrollPercent: 25,
+        paragraphIndex: 4,
+      }),
+    });
+    expect(put2.status).toBe(200);
+    const saved2 = (await put2.json()) as {
+      readingProgress: { chapterNumber: number; maxChapterRead: number; audioParagraphIndex?: number };
+    };
+    expect(saved2.readingProgress.chapterNumber).toBe(1);
+    expect(saved2.readingProgress.maxChapterRead).toBe(3);
+    expect(saved2.readingProgress.audioParagraphIndex).toBeUndefined();
+
+    // Surfaced on both bookshelf list and novel overview
+    const listData = (await (await app.request("/api/novels")).json()) as {
+      novels: Array<{ slug: string; readingProgress?: { chapterNumber: number; scrollPercent: number } }>;
+    };
+    expect(listData.novels[0]?.readingProgress?.chapterNumber).toBe(1);
+    expect(listData.novels[0]?.readingProgress?.scrollPercent).toBe(25);
+
+    const ovData = (await (await app.request("/api/novels/progress-book")).json()) as {
+      readingProgress?: { chapterNumber: number; paragraphIndex: number; maxChapterRead: number };
+    };
+    expect(ovData.readingProgress?.chapterNumber).toBe(1);
+    expect(ovData.readingProgress?.paragraphIndex).toBe(4);
+    expect(ovData.readingProgress?.maxChapterRead).toBe(3);
+  });
 });

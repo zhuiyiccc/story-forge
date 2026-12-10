@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Archive,
   ArrowDownCircle,
+  Bookmark,
   BookOpen,
   CheckCircle2,
   Coins,
@@ -21,7 +22,19 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { AppUpdaterController } from "../hooks/useAppUpdater";
-import type { DefaultModelProfile, HealthInfo, NovelListItem, ProviderPreset } from "../types";
+import {
+  formatRelativeReadTime,
+  loadLastReadSlug,
+  loadLocalReadingProgress,
+  resolveLatestReadingProgress,
+} from "../readingProgress";
+import type {
+  DefaultModelProfile,
+  HealthInfo,
+  NovelListItem,
+  ProviderPreset,
+  ReadingProgress,
+} from "../types";
 import { ImportDraftModal } from "./ImportDraftModal";
 import { LibrarySettingsModal } from "./LibrarySettingsModal";
 import { MediaStudioModal } from "./MediaStudioModal";
@@ -341,6 +354,60 @@ export function BookshelfView({
             </button>
           </div>
         )}
+        {novels.length > 0 &&
+          (() => {
+            const lastSlug = loadLastReadSlug();
+            let bestResume: { novel: NovelListItem; progress: ReadingProgress } | null = null;
+            for (const n of novels) {
+              if (n.completedChapters === 0) continue;
+              const p = resolveLatestReadingProgress(n.readingProgress, loadLocalReadingProgress(n.slug));
+              if (!p) continue;
+              const pTime = Date.parse(p.updatedAt) || 0;
+              const bestTime = bestResume ? Date.parse(bestResume.progress.updatedAt) || 0 : -1;
+              if (
+                !bestResume ||
+                pTime > bestTime ||
+                (pTime === bestTime && n.slug === lastSlug)
+              ) {
+                bestResume = { novel: n, progress: p };
+              }
+            }
+            if (!bestResume) return null;
+            const { novel: resumeNovel, progress: rp } = bestResume;
+            const relTime = formatRelativeReadTime(rp.updatedAt);
+            return (
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs">
+                <div className="flex min-w-0 items-center gap-2.5 text-xs text-stone-700">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 ring-1 ring-amber-200/80">
+                    <Bookmark className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-stone-400">上次阅读</span>
+                      <span className="truncate font-bold text-stone-900">《{resumeNovel.title}》</span>
+                      {relTime && <span className="text-[11px] text-stone-400">· {relTime}</span>}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-stone-500">
+                      第 {rp.chapterNumber} 章{rp.chapterTitle ? ` ${rp.chapterTitle}` : ""} · 已读{" "}
+                      <strong className="text-amber-700">{rp.scrollPercent}%</strong>
+                      {rp.audioParagraphIndex !== undefined && rp.audioParagraphIndex > 0
+                        ? ` · 听书至第 ${rp.audioParagraphIndex + 1} 段`
+                        : ""}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectNovel(resumeNovel.slug, "reader")}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  继续阅读
+                </button>
+              </div>
+            );
+          })()}
+
         {novels.length === 0 && !loading ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
             <Sparkles className="mb-3 h-10 w-10 text-amber-500" />
@@ -387,6 +454,13 @@ export function BookshelfView({
               );
               const isRunning = novel.job?.status === "running";
               const isDone = novel.completedChapters >= novel.targetTotalChapters;
+              const readProgress =
+                novel.completedChapters > 0
+                  ? resolveLatestReadingProgress(
+                      novel.readingProgress,
+                      loadLocalReadingProgress(novel.slug),
+                    )
+                  : null;
 
               return (
                 <div
@@ -476,6 +550,21 @@ export function BookshelfView({
                           style={{ width: `${pct}%` }}
                         />
                       </div>
+
+                      {readProgress && (
+                        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-amber-50/80 px-2.5 py-1.5 text-[11px] text-amber-900 ring-1 ring-amber-200/70">
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            <Bookmark className="h-3 w-3 shrink-0 text-amber-600" />
+                            <span className="truncate">
+                              读至第 {readProgress.chapterNumber} 章
+                              {readProgress.chapterTitle ? ` · ${readProgress.chapterTitle}` : ""}
+                            </span>
+                          </span>
+                          <span className="shrink-0 font-semibold text-amber-700">
+                            {readProgress.scrollPercent}%
+                          </span>
+                        </div>
+                      )}
 
                       <div className="mt-3 flex items-center justify-between text-xs text-stone-500">
                         <span>未回收伏笔：{novel.openForeshadowing} 条</span>

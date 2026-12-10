@@ -11,3 +11,5 @@ novels/
 *.sqlite-shm
 *.sqlite-wal
 .DS_Store
+playwright-report/
+test-results/

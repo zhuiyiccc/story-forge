@@ -126,6 +126,16 @@ export interface DesktopUpdateState {
   error?: string;
 }
 
+export interface ReadingProgress {
+  chapterNumber: number;
+  chapterTitle?: string;
+  scrollPercent: number;
+  paragraphIndex: number;
+  audioParagraphIndex?: number;
+  maxChapterRead: number;
+  updatedAt: string;
+}
+
 export interface NovelListItem {
   slug: string;
   title: string;
@@ -139,6 +149,7 @@ export interface NovelListItem {
   maxBudgetUsd: number;
   updatedAt: string;
   coverUrl?: string | null;
+  readingProgress?: ReadingProgress | null;
   job: JobSnapshot | null;
 }
 
@@ -217,6 +228,47 @@ export interface GlobalImageSettingsPayload {
   hasKey: boolean;
   keyMasked: string;
   presets: ImageProviderPreset[];
+}
+
+export type TtsProtocol = "openai" | "dashscope";
+
+export interface TtsVoiceOption {
+  id: string;
+  label: string;
+}
+
+export interface TtsProviderPreset {
+  id: string;
+  label: string;
+  protocol: TtsProtocol;
+  baseURL: string;
+  apiKeyEnv: string;
+  suggestedModels: string[];
+  defaultVoice: string;
+  suggestedVoices: TtsVoiceOption[];
+  isLocal?: boolean;
+  supportsInstructions?: boolean;
+  docUrl?: string;
+  hasKey: boolean;
+  keyMasked: string;
+}
+
+export interface TtsSettingsData {
+  presetId: string;
+  protocol: TtsProtocol;
+  baseURL: string;
+  apiKeyEnv: string;
+  model: string;
+  voice: string;
+  instructions: string;
+}
+
+export interface GlobalTtsSettingsPayload {
+  settings: TtsSettingsData;
+  hasKey: boolean;
+  keyMasked: string;
+  isConfigured: boolean;
+  presets: TtsProviderPreset[];
 }
 
 export interface ChapterIllustrationInfo {
@@ -328,6 +380,7 @@ export interface NovelOverview {
     activeDirectorNotes?: number;
   };
   warnings: string[];
+  readingProgress?: ReadingProgress | null;
   job: JobSnapshot | null;
 }
 

@@ -61,6 +61,22 @@ export {
   type ImageProviderPreset,
   type ImageSettings,
 } from "./image-gen.js";
+import {
+  BUILTIN_TTS_PRESETS,
+  SpeechAudioCache,
+  TtsSettingsSchema,
+  normalizeTextForSpeech,
+  synthesizeSpeechAsset,
+} from "./tts-gen.js";
+export {
+  BUILTIN_TTS_PRESETS,
+  TtsSettingsSchema,
+  normalizeTextForSpeech,
+  type TtsProtocol,
+  type TtsProviderPreset,
+  type TtsSettings,
+  type TtsVoiceOption,
+} from "./tts-gen.js";
 export { splitManuscriptIntoChapters } from "./draft-importer.js";
 import { JobManager } from "./job-manager.js";
 import {
@@ -108,6 +124,7 @@ export interface ServerAppOptions {
   updateFetcher?: typeof fetch;
   providerTestFetcher?: typeof fetch;
   imageFetcher?: typeof fetch;
+  ttsFetcher?: typeof fetch;
   onLibraryDirChanged?: (newDir: string) => void;
 }
 
@@ -162,9 +179,47 @@ const SaveImageSettingsBodySchema = ImageSettingsSchema.partial().extend({
   clearKey: z.boolean().optional(),
 });
 
+const SaveTtsSettingsBodySchema = TtsSettingsSchema.partial().extend({
+  apiKey: z.string().max(500).optional(),
+  clearKey: z.boolean().optional(),
+});
+
+const SynthesizeSpeechBodySchema = z.object({
+  text: z.string().min(1).max(2500),
+  voice: z.string().max(200).optional(),
+  speed: z.number().min(0.5).max(2.0).optional(),
+  // Optional unsaved overrides for in-modal voice preview testing
+  protocol: z.enum(["openai", "dashscope"]).optional(),
+  baseURL: z.string().url().optional(),
+  apiKeyEnv: z.string().max(64).optional(),
+  apiKey: z.string().max(500).optional(),
+  model: z.string().min(1).max(200).optional(),
+  instructions: z.string().max(400).optional(),
+});
+
 const RenameNovelBodySchema = z.object({
   title: z.string().min(1).max(100),
 });
+
+const ReadingProgressSchema = z.object({
+  chapterNumber: z.number().int().min(1),
+  chapterTitle: z.string().max(200).optional(),
+  scrollPercent: z.number().min(0).max(100).default(0),
+  paragraphIndex: z.number().int().min(0).default(0),
+  audioParagraphIndex: z.number().int().min(0).optional(),
+  maxChapterRead: z.number().int().min(1).optional(),
+  updatedAt: z.string().optional(),
+});
+
+export type ReadingProgressRecord = {
+  chapterNumber: number;
+  chapterTitle?: string;
+  scrollPercent: number;
+  paragraphIndex: number;
+  audioParagraphIndex?: number;
+  maxChapterRead: number;
+  updatedAt: string;
+};
 
 const ImportDraftBodySchema = z.object({
   slug: z.string().regex(SLUG_REGEX, "slug 只能包含小写字母、数字和连字符"),
@@ -335,6 +390,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
   const settingsFilePath =
     options.settingsFilePath ?? path.join(defaultNovelsRootDir, ".story-forge-providers.json");
   const settingsStore = new GlobalSettingsStore(settingsFilePath, options.envFilePath, env);
+  const speechAudioCache = new SpeechAudioCache();
 
   const savedNovelsDir = settingsStore.getSavedNovelsRootDirSync();
   let activeNovelsRootDir =
@@ -378,6 +434,60 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
   const getRepo = (slug: string) =>
     new FileSystemNovelRepository(path.join(activeNovelsRootDir, validateSlug(slug)));
+
+  const readingProgressPath = (slug: string) =>
+    path.join(activeNovelsRootDir, validateSlug(slug), "state", "reading-progress.json");
+
+  const readReadingProgress = async (slug: string): Promise<ReadingProgressRecord | null> => {
+    try {
+      const raw = await fs.readFile(readingProgressPath(slug), "utf8");
+      const parsed = ReadingProgressSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success) return null;
+      return {
+        chapterNumber: parsed.data.chapterNumber,
+        ...(parsed.data.chapterTitle ? { chapterTitle: parsed.data.chapterTitle } : {}),
+        scrollPercent: Math.round(parsed.data.scrollPercent),
+        paragraphIndex: parsed.data.paragraphIndex,
+        ...(parsed.data.audioParagraphIndex !== undefined
+          ? { audioParagraphIndex: parsed.data.audioParagraphIndex }
+          : {}),
+        maxChapterRead: Math.max(parsed.data.maxChapterRead ?? 0, parsed.data.chapterNumber),
+        updatedAt: parsed.data.updatedAt ?? new Date(0).toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const writeReadingProgress = async (
+    slug: string,
+    input: z.infer<typeof ReadingProgressSchema>,
+  ): Promise<ReadingProgressRecord> => {
+    const existing = await readReadingProgress(slug);
+    const next: ReadingProgressRecord = {
+      chapterNumber: input.chapterNumber,
+      ...(input.chapterTitle?.trim() ? { chapterTitle: input.chapterTitle.trim() } : {}),
+      scrollPercent: Math.max(0, Math.min(100, Math.round(input.scrollPercent))),
+      paragraphIndex: Math.max(0, Math.floor(input.paragraphIndex)),
+      ...(input.audioParagraphIndex !== undefined
+        ? { audioParagraphIndex: Math.max(0, Math.floor(input.audioParagraphIndex)) }
+        : existing && existing.chapterNumber === input.chapterNumber && existing.audioParagraphIndex !== undefined
+          ? { audioParagraphIndex: existing.audioParagraphIndex }
+          : {}),
+      maxChapterRead: Math.max(
+        existing?.maxChapterRead ?? 0,
+        input.maxChapterRead ?? 0,
+        input.chapterNumber,
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    const filePath = readingProgressPath(slug);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    await fs.writeFile(tmpPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    await fs.rename(tmpPath, filePath);
+    return next;
+  };
 
   // 1. Health & runtime status (never exposes secret values)
   app.get("/api/health", async (c) => {
@@ -505,6 +615,93 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
   });
 
+  // 1d-1b. Global AI TTS (Audiobook Speech) Settings & Synthesis Endpoint
+  app.get("/api/settings/tts", async (c) => {
+    const data = await settingsStore.getTtsSettings();
+    return c.json(data);
+  });
+
+  app.put("/api/settings/tts", async (c) => {
+    const raw = await c.req.json();
+    const parsed = SaveTtsSettingsBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "语音听书配置校验失败", details: parsed.error.issues }, 400);
+    }
+    try {
+      const data = await settingsStore.saveTtsSettings(parsed.data);
+      return c.json({ ok: true, ...data });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post("/api/tts/synthesize", async (c) => {
+    const raw = await c.req.json().catch(() => null);
+    const parsed = SynthesizeSpeechBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "语音合成请求参数无效", details: parsed.error.issues }, 400);
+    }
+    try {
+      const savedTts = await settingsStore.getTtsSettings();
+      const protocol = parsed.data.protocol ?? savedTts.settings.protocol;
+      const baseURL = (parsed.data.baseURL ?? savedTts.settings.baseURL).trim().replace(/\/+$/, "");
+      const model = (parsed.data.model ?? savedTts.settings.model).trim();
+      const voice = (parsed.data.voice ?? savedTts.settings.voice).trim();
+      const speed = parsed.data.speed ?? 1.0;
+      const instructions = parsed.data.instructions ?? savedTts.settings.instructions;
+      const apiKeyEnv = (parsed.data.apiKeyEnv ?? savedTts.settings.apiKeyEnv).trim().toUpperCase();
+      const resolvedKey =
+        (parsed.data.apiKey && parsed.data.apiKey.trim()) ||
+        settingsStore.resolveEnvValue(apiKeyEnv);
+
+      const normalizedText = normalizeTextForSpeech(parsed.data.text);
+      if (!normalizedText) {
+        return c.json({ error: "待朗读文本为空" }, 400);
+      }
+
+      const useCache = !parsed.data.apiKey;
+      const cacheKey = speechAudioCache.makeKey({
+        protocol,
+        baseURL,
+        model,
+        voice,
+        speed,
+        instructions: model.toLowerCase().includes("gpt-4o-mini-tts") ? instructions : "",
+        text: normalizedText,
+      });
+
+      const cached = useCache ? speechAudioCache.get(cacheKey) : undefined;
+      const asset =
+        cached ??
+        (await synthesizeSpeechAsset({
+          protocol,
+          baseURL,
+          apiKey: resolvedKey,
+          model,
+          voice,
+          text: normalizedText,
+          speed,
+          instructions,
+          fetchImpl: options.ttsFetcher,
+        }));
+
+      if (useCache && !cached) {
+        speechAudioCache.set(cacheKey, asset);
+      }
+
+      return new Response(new Uint8Array(asset.data), {
+        status: 200,
+        headers: {
+          "Content-Type": asset.mediaType,
+          "Cache-Control": "private, max-age=3600",
+          "X-TTS-Cache": cached ? "hit" : "miss",
+        },
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   // 1d-2. Local Novels Library Directory Settings (switchable without restart)
   app.get("/api/settings/library", async (c) => {
     await fs.mkdir(activeNovelsRootDir, { recursive: true }).catch(() => {});
@@ -617,12 +814,13 @@ export function createServerApp(options: ServerAppOptions): Hono {
       const repo = getRepo(entry.name);
       if (!(await repo.exists())) continue;
       try {
-        const [config, runState, summaries, fsList, media] = await Promise.all([
+        const [config, runState, summaries, fsList, media, readingProgress] = await Promise.all([
           repo.readConfig(),
           repo.readRunState(),
           repo.readChapterSummaries(),
           repo.readForeshadowing(),
           repo.readMediaManifest(),
+          readReadingProgress(entry.name),
         ]);
         const totalWords = summaries.reduce((acc, s) => acc + s.wordCount, 0);
         const openForeshadowing = fsList.filter(
@@ -645,6 +843,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
           maxBudgetUsd: config.limits.maxBudgetUsd,
           updatedAt: runState.updatedAt,
           coverUrl,
+          readingProgress,
           job: job && job.jobId !== "idle" ? job : null,
         });
       } catch {
@@ -905,6 +1104,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       warnings,
       volNums,
       media,
+      readingProgress,
     ] = await Promise.all([
       repo.readConfig(),
       repo.readRunState(),
@@ -918,6 +1118,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       repo.readWarnings(),
       repo.listVolumeNumbers(),
       repo.readMediaManifest(),
+      readReadingProgress(slug),
     ]);
 
     const pendingBeats =
@@ -983,8 +1184,41 @@ export function createServerApp(options: ServerAppOptions): Hono {
         activeDirectorNotes: directorNotes.filter((n) => n.status === "active").length,
       },
       warnings,
+      readingProgress,
       job: job && job.jobId !== "idle" ? job : null,
     });
+  });
+
+  // 4b. Read / save per-novel reading progress (shared across desktop & mobile LAN clients)
+  app.get("/api/novels/:slug/reading-progress", async (c) => {
+    const slug = c.req.param("slug");
+    let repo: FileSystemNovelRepository;
+    try {
+      repo = getRepo(slug);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Invalid slug" }, 400);
+    }
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const readingProgress = await readReadingProgress(slug);
+    return c.json({ readingProgress });
+  });
+
+  app.put("/api/novels/:slug/reading-progress", async (c) => {
+    const slug = c.req.param("slug");
+    let repo: FileSystemNovelRepository;
+    try {
+      repo = getRepo(slug);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Invalid slug" }, 400);
+    }
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const raw = await c.req.json().catch(() => null);
+    const parsed = ReadingProgressSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "阅读进度参数无效", details: parsed.error.issues }, 400);
+    }
+    const readingProgress = await writeReadingProgress(slug, parsed.data);
+    return c.json({ ok: true, readingProgress });
   });
 
   // 5. Read single chapter with beats & full review report

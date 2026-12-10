@@ -10,10 +10,11 @@ export interface AppUpdaterController {
   dismissed: boolean;
   dismiss: () => void;
 
-  // Desktop Electron native/installer updater
+  // Desktop Electron native/self-replace/installer updater
   desktopState: DesktopUpdateState | null;
   downloadDesktopUpdate: () => Promise<void>;
   installDesktopUpdate: () => Promise<void>;
+  setDesktopAutoInstall: (enabled: boolean) => Promise<void>;
   openReleasePage: () => Promise<void>;
 
   // Mobile / Web PWA hot-update
@@ -254,6 +255,15 @@ export function useAppUpdater(): AppUpdaterController {
     await desktopBridge.updater.installUpdate();
   }, [desktopBridge]);
 
+  const setDesktopAutoInstall = useCallback(
+    async (enabled: boolean) => {
+      if (!desktopBridge?.updater?.setAutoInstallOnReady) return;
+      const next = await desktopBridge.updater.setAutoInstallOnReady(enabled);
+      setDesktopState(next);
+    },
+    [desktopBridge],
+  );
+
   const openReleasePage = useCallback(async () => {
     if (desktopBridge?.updater) {
       await desktopBridge.updater.openReleasePage();
@@ -314,6 +324,7 @@ export function useAppUpdater(): AppUpdaterController {
     desktopState,
     downloadDesktopUpdate,
     installDesktopUpdate,
+    setDesktopAutoInstall,
     openReleasePage,
     pwaUpdateAvailable,
     pwaLatestVersion,

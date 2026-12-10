@@ -82,7 +82,7 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
       ds.status === "downloaded" ||
       ds.status === "error")
   ) {
-    const isNative = ds.mode === "native";
+    const canAutoInstall = ds.mode === "native" || ds.mode === "self_replace";
     const speedLabel = formatSpeed(ds.bytesPerSecond);
 
     return (
@@ -119,19 +119,27 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
               )}
               {ds.status === "downloading" && (
                 <span>
-                  正在下载 <strong>v{ds.latestVersion}</strong>
+                  {ds.detail
+                    ? `${ds.detail}`
+                    : `正在后台下载 v${ds.latestVersion}`}
                   {typeof ds.percent === "number" ? `（${ds.percent}%` : "（"}
                   {speedLabel ? ` · ${speedLabel}` : ""}）
                 </span>
               )}
               {ds.status === "downloaded" && (
                 <span>
-                  新版本 <strong>v{ds.latestVersion}</strong> 已下载就绪
-                  {isNative
-                    ? "，点击即可重启并自动完成安装"
-                    : window.storyForgeDesktop?.platform === "darwin"
-                      ? '，已保存至下载目录（拖入「应用程序」后如遇系统拦截，终端执行 xattr -cr "/Applications/Story Forge.app"）'
-                      : "，已保存至下载目录"}
+                  {ds.detail ? (
+                    ds.detail
+                  ) : (
+                    <>
+                      新版本 <strong>v{ds.latestVersion}</strong> 已准备就绪
+                      {canAutoInstall
+                        ? "，点击即可重启并自动完成替换更新"
+                        : window.storyForgeDesktop?.platform === "darwin"
+                          ? '，已保存至下载目录（拖入「应用程序」后如遇系统拦截，终端执行 xattr -cr "/Applications/Story Forge.app"）'
+                          : "，已保存至下载目录"}
+                    </>
+                  )}
                 </span>
               )}
               {ds.status === "error" && (
@@ -155,6 +163,18 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
                 </button>
               )}
 
+              {ds.status === "downloading" && canAutoInstall && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300/80 bg-white/75 px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-white">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ds.autoInstallOnReady)}
+                    onChange={(e) => void updater.setDesktopAutoInstall(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-700"
+                  />
+                  <span>下完自动重启更新</span>
+                </label>
+              )}
+
               {ds.status === "available" && (
                 <button
                   type="button"
@@ -162,7 +182,18 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-stone-800"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>{isNative ? "立即下载更新" : "下载安装包"}</span>
+                  <span>{canAutoInstall ? "立即更新" : "下载安装包"}</span>
+                </button>
+              )}
+
+              {ds.status === "error" && (
+                <button
+                  type="button"
+                  onClick={() => void updater.checkForUpdates()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-rose-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>重试更新</span>
                 </button>
               )}
 
@@ -173,7 +204,7 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-800"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{isNative ? "立即重启安装" : "打开安装包"}</span>
+                  <span>{canAutoInstall ? "立即重启更新" : "打开安装包"}</span>
                 </button>
               )}
 

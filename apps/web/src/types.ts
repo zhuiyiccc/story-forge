@@ -109,13 +109,15 @@ export interface DesktopUpdateState {
     | "downloaded"
     | "up_to_date"
     | "error";
-  mode: "native" | "installer";
+  mode: "native" | "self_replace" | "installer";
   currentVersion: string;
   latestVersion?: string;
   releaseNotes?: string;
   releaseUrl: string;
   downloadUrl?: string;
   downloadedFilePath?: string;
+  detail?: string;
+  autoInstallOnReady?: boolean;
   percent?: number;
   transferred?: number;
   total?: number;

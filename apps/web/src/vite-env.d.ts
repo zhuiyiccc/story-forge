@@ -12,13 +12,15 @@ interface DesktopUpdateStateBridge {
     | "downloaded"
     | "up_to_date"
     | "error";
-  mode: "native" | "installer";
+  mode: "native" | "self_replace" | "installer";
   currentVersion: string;
   latestVersion?: string;
   releaseNotes?: string;
   releaseUrl: string;
   downloadUrl?: string;
   downloadedFilePath?: string;
+  detail?: string;
+  autoInstallOnReady?: boolean;
   percent?: number;
   transferred?: number;
   total?: number;
@@ -35,6 +37,7 @@ interface StoryForgeDesktopBridge {
     checkForUpdates: () => Promise<DesktopUpdateStateBridge>;
     downloadUpdate: () => Promise<DesktopUpdateStateBridge>;
     installUpdate: () => Promise<boolean>;
+    setAutoInstallOnReady?: (enabled: boolean) => Promise<DesktopUpdateStateBridge>;
     openReleasePage: () => Promise<boolean>;
     onStateChange: (callback: (state: DesktopUpdateStateBridge) => void) => () => void;
   };

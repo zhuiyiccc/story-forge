@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.5.1";
 export const GITHUB_OWNER = "zhuiyiccc";
 export const GITHUB_REPO = "story-forge";
 

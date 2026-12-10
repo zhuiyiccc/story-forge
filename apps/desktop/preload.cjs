@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("storyForgeDesktop", {
     checkForUpdates: () => ipcRenderer.invoke("sf:updater:check"),
     downloadUpdate: () => ipcRenderer.invoke("sf:updater:download"),
     installUpdate: () => ipcRenderer.invoke("sf:updater:install"),
+    setAutoInstallOnReady: (enabled) => ipcRenderer.invoke("sf:updater:set-auto-install", Boolean(enabled)),
     openReleasePage: () => ipcRenderer.invoke("sf:updater:open-release"),
     onStateChange: (callback) => {
       const listener = (_event, state) => callback(state);

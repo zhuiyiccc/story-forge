@@ -102,8 +102,8 @@ npm run desktop:linux # 打包 Linux (AppImage)
 
 - **桌面端自动更新（Electron）**：
   - 启动后自动静默检查 GitHub Releases（每 4 小时周期检查），也可在桌面菜单「检查更新…」或书架右上角版本号按钮手动触发。
-  - **Windows 安装版（NSIS）与 Linux（AppImage）**：基于 `electron-updater` + `latest.yml` 后台下载增量更新并实时展示进度条，一键「立即重启安装」。
-  - **macOS（未签名安装包）与 Windows 便携版**：自动匹配当前芯片架构（`arm64` / `x64`）直链下载 `.dmg` / 便携包至下载目录，下载完毕一键拉起安装器。
+  - **Windows 安装版（NSIS）与 Linux（AppImage）**：基于 `electron-updater` + `latest.yml` 发现新版后自动后台下载，支持勾选「下完自动重启更新」或一键「立即重启更新」。
+  - **macOS（`ad-hoc` 签名）**：支持**原地自替换自动更新**——检测到新版本后自动在后台下载对应架构 `.zip` 更新包、使用 `ditto` 解压校验并清除隔离属性（`xattr -cr`），点击「立即重启更新」（或勾选「下完自动重启更新」）即可自动退出、原子替换 `/Applications/Story Forge.app`（含失败自动回滚）并重新启动新版，无需手动挂载 DMG 或再次执行终端命令。
 - **手机端 / 平板自动更新（PWA）**：
   - 前端构建自动生成版本指纹 `version.json` 与版本化 `sw.js`，服务端对 `sw.js` / `index.html` / `version.json` 返回 `no-store`、对 `/assets/*` 返回 `immutable`。
   - 手机主屏幕 PWA 每次切回前台、Wi-Fi 重连或点击书架右上角版本按钮时自动比对新版本；电脑端升级后，手机顶部即弹出「立即刷新更新」横幅，一键清理旧缓存并热刷新至最新版（无需重新添加到主屏幕）。

@@ -127,7 +127,11 @@ export function UpdateBanner({ updater }: UpdateBannerProps) {
               {ds.status === "downloaded" && (
                 <span>
                   新版本 <strong>v{ds.latestVersion}</strong> 已下载就绪
-                  {isNative ? "，点击即可重启并自动完成安装" : "，已保存至下载目录"}
+                  {isNative
+                    ? "，点击即可重启并自动完成安装"
+                    : window.storyForgeDesktop?.platform === "darwin"
+                      ? '，已保存至下载目录（拖入「应用程序」后如遇系统拦截，终端执行 xattr -cr "/Applications/Story Forge.app"）'
+                      : "，已保存至下载目录"}
                 </span>
               )}
               {ds.status === "error" && (

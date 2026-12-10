@@ -80,5 +80,16 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          body: |
+            ### 首次安装提示（未购买商业签名证书）
+
+            - **macOS（Apple Silicon 选 `arm64.dmg`，Intel 选 `x64.dmg`）**：
+              由于未做 Apple Developer ID 公证，通过浏览器下载后首次打开可能提示「已损坏，无法打开」。将 `Story Forge.app` 拖入「应用程序」文件夹后，在终端执行一行命令解除隔离即可正常打开：
+              ```bash
+              xattr -cr "/Applications/Story Forge.app"
+              ```
+            - **Windows**：若 SmartScreen 弹出「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」即可。
+
+            ---
           files: |
             release-artifacts/*

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -451,6 +452,15 @@ export class DesktopUpdater {
       };
 
       await pipeline(nodeStream, createWriteStream(targetPath));
+
+      // Clear any inherited macOS quarantine xattr on the in-app downloaded installer
+      if (process.platform === "darwin") {
+        try {
+          execFileSync("xattr", ["-cr", targetPath], { stdio: "ignore" });
+        } catch {
+          // Best-effort only
+        }
+      }
 
       this.setState({
         status: "downloaded",

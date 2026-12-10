@@ -80,6 +80,13 @@ npm run desktop:win   # 打包 Windows (.exe 安装包)
 npm run desktop:linux # 打包 Linux (AppImage)
 ```
 
+> **从 GitHub Releases 下载安装包首次打开提示**：
+> - **macOS**：当前安装包采用免费 `ad-hoc` 签名（未做 Apple 公证），通过浏览器下载并把 `Story Forge.app` 拖入「应用程序」后，若系统提示「已损坏，无法打开」，在终端执行一行解除隔离命令即可正常打开：
+>   ```bash
+>   xattr -cr "/Applications/Story Forge.app"
+>   ```
+> - **Windows**：若 SmartScreen 弹出「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」即可。
+
 ### 4. 桌面端与手机端（PWA）自动更新
 
 - **桌面端自动更新（Electron）**：

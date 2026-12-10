@@ -7,6 +7,7 @@ buildDependenciesFromSource: false
 directories:
   output: release
   buildResources: build
+afterPack: ./scripts/after-pack.cjs
 files:
   - dist/main.bundle.cjs
   - preload.cjs

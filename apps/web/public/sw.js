@@ -6,7 +6,11 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(["/", "/manifest.webmanifest", "/icon.svg"]).catch(() => {}))
+      .then((cache) =>
+        cache
+          .addAll(["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"])
+          .catch(() => {}),
+      )
       .then(() => {
         // First install takes control immediately; upgrades wait for user/app confirmation
         if (!self.registration.active) {

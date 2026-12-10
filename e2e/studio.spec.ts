@@ -316,4 +316,62 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       await context.close();
     }
   });
+
+  test("PWA 清单包含 192/512 PNG 图标，Android 移动端可打开安装引导弹窗", async ({
+    browser,
+    request,
+  }) => {
+    // 1. Verify manifest & raster PNG icons required by Android Chrome WebAPK installability
+    const manifestRes = await request.get("/manifest.webmanifest");
+    expect(manifestRes.status()).toBe(200);
+    const manifest = (await manifestRes.json()) as {
+      display: string;
+      icons: Array<{ src: string; sizes: string; type: string; purpose?: string }>;
+    };
+    expect(manifest.display).toBe("standalone");
+    expect(
+      manifest.icons.some(
+        (i) => i.sizes === "192x192" && i.type === "image/png" && i.purpose === "any",
+      ),
+    ).toBe(true);
+    expect(
+      manifest.icons.some(
+        (i) => i.sizes === "512x512" && i.type === "image/png" && i.purpose === "any",
+      ),
+    ).toBe(true);
+
+    const icon192 = await request.get("/icon-192.png");
+    expect(icon192.status()).toBe(200);
+    expect(icon192.headers()["content-type"]).toContain("image/png");
+
+    const icon512 = await request.get("/icon-512.png");
+    expect(icon512.status()).toBe(200);
+    expect(icon512.headers()["content-type"]).toContain("image/png");
+
+    // 2. Verify mobile Android Chrome shows "安装 App" entry & Chrome LAN origin guide
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    });
+    const page = await context.newPage();
+    const errors = trackPageErrors(page);
+    try {
+      await page.goto("/");
+      const installBtn = page.getByRole("button", { name: "安装 App" });
+      await expect(installBtn).toBeVisible();
+      await installBtn.click();
+
+      await expect(page.getByRole("heading", { name: "安装「墨工坊」到桌面" })).toBeVisible();
+      await expect(
+        page.getByText("chrome://flags/#unsafely-treat-insecure-origin-as-secure"),
+      ).toBeVisible();
+
+      await page.getByRole("button", { name: "关闭安装引导" }).click();
+      await expect(page.getByRole("heading", { name: "安装「墨工坊」到桌面" })).toBeHidden();
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
 });

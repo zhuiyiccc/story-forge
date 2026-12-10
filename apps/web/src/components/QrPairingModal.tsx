@@ -37,12 +37,34 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
 
   const copyUrl = async () => {
     if (!info) return;
+    const text = info.preferredUrl;
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(info.preferredUrl);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      // fallback below
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        // ignore clipboard restrictions
+      }
+    }
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard restrictions
     }
   };
 
@@ -121,12 +143,14 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
               <div className="mt-4 w-full space-y-1.5 rounded-xl bg-amber-50/80 p-3 text-xs leading-relaxed text-amber-950 ring-1 ring-amber-200/80">
                 <div className="flex items-center gap-1.5 font-semibold">
                   <Smartphone className="h-3.5 w-3.5 text-amber-700" />
-                  变身独立手机 App（支持离线阅读、语音听书与自动更新）
+                  变身独立手机 App（支持阅读进度同步、语音听书与自动更新）
                 </div>
-                <p>· iPhone / iPad：Safari 打开后点击底部「分享」→「添加到主屏幕」</p>
-                <p>· Android：Chrome / Edge 菜单点击「安装应用」或「添加到主屏幕」</p>
+                <p>· iPhone / iPad：Safari 打开后点底部「分享」→「添加到主屏幕」</p>
+                <p>
+                  · Android：先在 <strong>Chrome / Edge</strong> 中打开（微信扫码请点右上角「在浏览器中打开」），菜单点「添加到主屏幕」；若需完整独立 App「安装应用」，点手机端顶栏「安装 App」一键复制 Chrome 局域网安全源设置。
+                </p>
                 <p className="text-[11px] text-amber-800/80">
-                  电脑端升级后，手机 App 切回前台会自动提示一键无感刷新更新。
+                  电脑端升级后，手机端切回前台会自动提示一键无感刷新更新。
                 </p>
               </div>
             </>

@@ -27,18 +27,22 @@
   - **分层导演指令**：支持 `global`（全书偏好）/ `volume`（分卷方向）/ `chapter`（单章指令，写完自动标记 `consumed`）。
   - **二段式细纲闸门（Outline-Gate）**：先仅生成下一章 L3 细纲并暂停，人工审阅/改写 Beat 后再一键起草正文。
   - **定向返工与幂等账本重同步**：支持对已提交章节下达批注执行 `polish`（定点精修）或 `rewrite`（带意见重写）；人工手改正文后可用 `resync` 基于 `ch-(N-1)` 快照幂等重建账本，不重复累加天数、道具或伏笔。
-- **多模型混跑 & 全端自动更新**：支持 DeepSeek / 通义千问 Qwen / Kimi / 智谱 GLM / OpenRouter / 本地 Ollama 按角色独立路由；内置 Web/PWA 局域网追更、Electron 桌面端、标准 EPUB 3 / TXT / Markdown 导出，以及**桌面端与手机端（PWA）自动检测更新**。
+- **可视化模型与 API 中心 & 全端自动更新**：内置 10 家常用厂商预设（DeepSeek / OpenAI / Gemini / 通义千问 / Kimi / 智谱 GLM / 火山方舟豆包 / 硅基流动 / OpenRouter / 本地 Ollama）+ **任意自定义 OpenAI 兼容中转站**；界面内直接填写 Key（热写入本地 `.env`、无需重启）、一键测试连通性、按角色独立混跑；内置 Web/PWA 局域网追更、Electron 桌面端、标准 EPUB 3 / TXT / Markdown 导出，以及**桌面端与手机端（PWA）自动检测更新**。
 
 ---
 
 ## 快速开始
 
-### 1. 安装依赖与配置 API Key
+### 1. 安装依赖与配置模型 API Key
+
+**方式 A（推荐，应用内可视化配置，支持任意模型）**：启动桌面客户端或工作台后，直接点击书架右上角 **「模型与 API」**，选择 DeepSeek / OpenAI / Gemini / 通义千问 / Kimi / 智谱 / 火山方舟 / 硅基流动 / OpenRouter / 本地 Ollama，或点击 **「+ 自定义接口」** 接入任意 OpenAI 兼容中转站（OneAPI / NewAPI / LM Studio 等），填入密钥后点击 **「测试连接」→「保存」** 即可热生效（自动安全写入本地 `.env`，无需重启）。
+
+**方式 B（CLI / 手动配置 `.env`）**：
 
 ```bash
 npm install
 cp .env.example .env
-# 编辑 .env，填入你的 DEEPSEEK_API_KEY（如需混跑其他模型，按需补充对应 Key）
+# 编辑 .env，按需填入 DEEPSEEK_API_KEY / OPENAI_API_KEY / DASHSCOPE_API_KEY 等
 ```
 
 ### 2. 启动跨端创作与追更工作台（PC / 手机 / iPad 通用 PWA）

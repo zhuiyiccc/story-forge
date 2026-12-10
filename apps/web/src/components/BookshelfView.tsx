@@ -1,19 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDownCircle,
   BookOpen,
   CheckCircle2,
   Coins,
+  Cpu,
+  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
   Sparkles,
-  Wifi,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import type { AppUpdaterController } from "../hooks/useAppUpdater";
-import type { HealthInfo, NovelListItem } from "../types";
+import type { DefaultModelProfile, HealthInfo, NovelListItem, ProviderPreset } from "../types";
+import { ModelSettingsModal } from "./ModelSettingsModal";
 import { UpdateBanner } from "./UpdateBanner";
 
 interface BookshelfViewProps {
@@ -52,6 +54,17 @@ export function BookshelfView({
   onSelectNovel,
 }: BookshelfViewProps) {
   const [showCreate, setShowCreate] = useState(false);
+  const [showModelSettings, setShowModelSettings] = useState(false);
+  const [globalProviders, setGlobalProviders] = useState<ProviderPreset[]>([]);
+  const [modelProfile, setModelProfile] = useState<DefaultModelProfile>({
+    fastProvider: "deepseek",
+    fastModel: "deepseek-chat",
+    fastThinking: false,
+    proProvider: "deepseek",
+    proModel: "deepseek-reasoner",
+    proThinking: true,
+  });
+
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [genre, setGenre] = useState("都市悬疑");
@@ -64,6 +77,22 @@ export function BookshelfView({
   const [maxBudgetUsd, setMaxBudgetUsd] = useState(5);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadProviderSettings = async () => {
+    try {
+      const res = await api.getGlobalProviders();
+      setGlobalProviders(res.providers);
+      setModelProfile(res.defaults);
+    } catch {
+      // ignore if offline
+    }
+  };
+
+  useEffect(() => {
+    if (showCreate) {
+      void loadProviderSettings();
+    }
+  }, [showCreate]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,6 +114,12 @@ export function BookshelfView({
         volumeClosingWindow,
         openEnding,
         pov,
+        fastProvider: modelProfile.fastProvider,
+        fastModel: modelProfile.fastModel,
+        fastThinking: modelProfile.fastThinking,
+        proProvider: modelProfile.proProvider,
+        proModel: modelProfile.proModel,
+        proThinking: modelProfile.proThinking,
         maxBudgetUsd,
       });
       setShowCreate(false);
@@ -102,6 +137,9 @@ export function BookshelfView({
     updater.desktopState?.status === "available" ||
     updater.desktopState?.status === "downloaded" ||
     Boolean(updater.remoteRelease?.hasUpdate);
+
+  const configuredCount = health?.configuredRemoteProviders?.length ?? (health?.hasDeepSeekKey ? 1 : 0);
+  const hasAnyRemoteKey = Boolean(health?.hasAnyProviderKey ?? health?.hasDeepSeekKey);
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
@@ -121,18 +159,22 @@ export function BookshelfView({
           </div>
 
           <div className="flex items-center gap-2">
-            {health && (
-              <span
-                className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium sm:inline-flex ${
-                  health.hasDeepSeekKey
-                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
-                    : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
-                }`}
-              >
-                <Wifi className="h-3.5 w-3.5" />
-                {health.hasDeepSeekKey ? "DeepSeek Key 已就绪" : "未检测到 DEEPSEEK_API_KEY"}
+            <button
+              type="button"
+              onClick={() => setShowModelSettings(true)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                hasAnyRemoteKey
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80"
+                  : "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              }`}
+              title="配置模型厂商、API Key、自定义 OpenAI 兼容接口与默认模型"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {hasAnyRemoteKey ? `模型与 API（已配 ${configuredCount} 家）` : "配置模型 API Key"}
               </span>
-            )}
+              <span className="sm:hidden">模型</span>
+            </button>
             <button
               type="button"
               onClick={() => void updater.checkForUpdates()}
@@ -178,6 +220,24 @@ export function BookshelfView({
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {health && !hasAnyRemoteKey && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950">
+            <div className="flex items-center gap-2.5">
+              <Cpu className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                尚未配置云端模型 API Key。支持 <strong>DeepSeek / OpenAI / Gemini / 通义千问 / Kimi / 智谱 / 豆包 / 硅基流动 / OpenRouter / 本地 Ollama</strong> 及任意 OpenAI 兼容中转站，界面内保存即生效（无需改 .env 或重启）。
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowModelSettings(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              立即配置模型
+            </button>
+          </div>
+        )}
         {novels.length === 0 && !loading ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
             <Sparkles className="mb-3 h-10 w-10 text-amber-500" />
@@ -430,6 +490,125 @@ export function BookshelfView({
                 </label>
               </div>
 
+              {/* Model selection for the new novel */}
+              <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50/80 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800">
+                    <Cpu className="h-3.5 w-3.5 text-amber-600" />
+                    本书模型方案（支持跨厂商混搭）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowModelSettings(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 hover:text-amber-900"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    管理 API Key / 自定义厂商
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-stone-600">
+                      规划 / 审校档（Architect · Critic）
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={modelProfile.proProvider}
+                        onChange={(e) => {
+                          const pid = e.target.value;
+                          const p = globalProviders.find((x) => x.id === pid);
+                          const suggested =
+                            p?.suggestedModels[1] ?? p?.suggestedModels[0] ?? modelProfile.proModel;
+                          setModelProfile((prev) => ({
+                            ...prev,
+                            proProvider: pid,
+                            proModel: suggested,
+                            proThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                          }));
+                        }}
+                        className="w-28 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+                      >
+                        {(globalProviders.length > 0
+                          ? globalProviders
+                          : [{ id: "deepseek", label: "DeepSeek", envDetected: true, baseURL: "", apiKeyEnv: "", suggestedModels: ["deepseek-chat", "deepseek-reasoner"] }]
+                        ).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        list="create-pro-models"
+                        value={modelProfile.proModel}
+                        onChange={(e) =>
+                          setModelProfile((prev) => ({ ...prev, proModel: e.target.value }))
+                        }
+                        className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 font-mono text-xs"
+                        placeholder="模型名"
+                      />
+                      <datalist id="create-pro-models">
+                        {(
+                          globalProviders.find((x) => x.id === modelProfile.proProvider)
+                            ?.suggestedModels ?? []
+                        ).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-stone-600">
+                      主力写作档（Writer · Outliner）
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={modelProfile.fastProvider}
+                        onChange={(e) => {
+                          const pid = e.target.value;
+                          const p = globalProviders.find((x) => x.id === pid);
+                          const suggested = p?.suggestedModels[0] ?? modelProfile.fastModel;
+                          setModelProfile((prev) => ({
+                            ...prev,
+                            fastProvider: pid,
+                            fastModel: suggested,
+                            fastThinking: false,
+                          }));
+                        }}
+                        className="w-28 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+                      >
+                        {(globalProviders.length > 0
+                          ? globalProviders
+                          : [{ id: "deepseek", label: "DeepSeek", envDetected: true, baseURL: "", apiKeyEnv: "", suggestedModels: ["deepseek-chat", "deepseek-reasoner"] }]
+                        ).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        list="create-fast-models"
+                        value={modelProfile.fastModel}
+                        onChange={(e) =>
+                          setModelProfile((prev) => ({ ...prev, fastModel: e.target.value }))
+                        }
+                        className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 font-mono text-xs"
+                        placeholder="模型名"
+                      />
+                      <datalist id="create-fast-models">
+                        {(
+                          globalProviders.find((x) => x.id === modelProfile.fastProvider)
+                            ?.suggestedModels ?? []
+                        ).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -451,6 +630,15 @@ export function BookshelfView({
           </div>
         </div>
       )}
+
+      <ModelSettingsModal
+        open={showModelSettings}
+        onClose={() => setShowModelSettings(false)}
+        onChanged={() => {
+          onRefresh();
+          void loadProviderSettings();
+        }}
+      />
     </div>
   );
 }

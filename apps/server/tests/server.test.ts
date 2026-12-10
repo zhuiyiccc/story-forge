@@ -396,4 +396,133 @@ describe("Story Forge HTTP/SSE Server API", () => {
     const assetRes = await app.request("/assets/app-hash123.js");
     expect(assetRes.headers.get("Cache-Control")).toContain("immutable");
   });
+
+  it("manages global providers, custom OpenAI-compatible endpoints, .env hot-writes (masked), connection tests, and defaults", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-settings-test-"));
+    tempDirs.push(tmpRoot);
+    const envFilePath = path.join(tmpRoot, ".env");
+    const settingsFilePath = path.join(tmpRoot, "providers.json");
+    await fs.writeFile(envFilePath, "# existing comment\nPORT=3456\n", "utf8");
+
+    const liveEnv: Record<string, string | undefined> = { PORT: "3456" };
+    let capturedAuth = "";
+    let capturedModel = "";
+    const mockProviderFetch: typeof fetch = async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedAuth = headers.Authorization ?? "";
+      const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      capturedModel = body.model ?? "";
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "OK" } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const app = createServerApp({
+      novelsRootDir: path.join(tmpRoot, "novels"),
+      env: liveEnv,
+      envFilePath,
+      settingsFilePath,
+      providerTestFetcher: mockProviderFetch,
+    });
+
+    // 1. Initial health shows no remote provider key yet
+    const h0 = (await (await app.request("/api/health")).json()) as {
+      hasAnyProviderKey: boolean;
+      configuredRemoteProviders: string[];
+    };
+    expect(h0.hasAnyProviderKey).toBe(false);
+    expect(h0.configuredRemoteProviders).toEqual([]);
+
+    // 2. Add a custom OpenAI-compatible provider with API key -> hot-writes .env & never leaks plaintext
+    const secretKey = "sk-custom-secret-key-9876";
+    const saveRes = await app.request("/api/settings/providers/oneapi", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: "我的 OneAPI 中转",
+        baseURL: "https://oneapi.example.com/v1/",
+        apiKeyEnv: "ONEAPI_API_KEY",
+        suggestedModels: ["claude-sonnet-4", "gpt-4.1"],
+        apiKey: secretKey,
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saveText = await saveRes.text();
+    expect(saveText).not.toContain(secretKey);
+    const saveData = JSON.parse(saveText) as {
+      provider: { id: string; hasKey: boolean; keyMasked: string; baseURL: string };
+    };
+    expect(saveData.provider.id).toBe("oneapi");
+    expect(saveData.provider.hasKey).toBe(true);
+    expect(saveData.provider.keyMasked).toBe("sk-cu••••9876");
+    expect(saveData.provider.baseURL).toBe("https://oneapi.example.com/v1");
+    expect(liveEnv.ONEAPI_API_KEY).toBe(secretKey);
+
+    // Verify .env preserved comment & PORT and persisted ONEAPI_API_KEY
+    const envContent = await fs.readFile(envFilePath, "utf8");
+    expect(envContent).toContain("# existing comment");
+    expect(envContent).toContain("PORT=3456");
+    expect(envContent).toContain(`ONEAPI_API_KEY=${secretKey}`);
+
+    // Health immediately reflects the new provider without restart
+    const h1 = (await (await app.request("/api/health")).json()) as {
+      hasAnyProviderKey: boolean;
+      configuredRemoteProviders: string[];
+    };
+    expect(h1.hasAnyProviderKey).toBe(true);
+    expect(h1.configuredRemoteProviders).toContain("oneapi");
+
+    // 3. Test live connection using hot-loaded key
+    const testRes = await app.request("/api/settings/providers/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerId: "oneapi", model: "claude-sonnet-4" }),
+    });
+    expect(testRes.status).toBe(200);
+    const testData = (await testRes.json()) as { ok: boolean; replyPreview?: string };
+    expect(testData.ok).toBe(true);
+    expect(testData.replyPreview).toBe("OK");
+    expect(capturedAuth).toBe(`Bearer ${secretKey}`);
+    expect(capturedModel).toBe("claude-sonnet-4");
+
+    // 4. Save global defaults pointing to custom provider
+    const defRes = await app.request("/api/settings/defaults", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fastProvider: "oneapi",
+        fastModel: "gpt-4.1",
+        fastThinking: false,
+        proProvider: "oneapi",
+        proModel: "claude-sonnet-4",
+        proThinking: false,
+      }),
+    });
+    expect(defRes.status).toBe(200);
+
+    // 5. Clear key & remove custom provider
+    const clearRes = await app.request("/api/settings/providers/oneapi", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: "我的 OneAPI 中转",
+        baseURL: "https://oneapi.example.com/v1",
+        apiKeyEnv: "ONEAPI_API_KEY",
+        suggestedModels: ["claude-sonnet-4"],
+        clearKey: true,
+      }),
+    });
+    expect(clearRes.status).toBe(200);
+    expect(liveEnv.ONEAPI_API_KEY).toBeUndefined();
+    expect(await fs.readFile(envFilePath, "utf8")).not.toContain("ONEAPI_API_KEY");
+
+    const delRes = await app.request("/api/settings/providers/oneapi", { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    const afterList = (await (await app.request("/api/settings/providers")).json()) as {
+      providers: Array<{ id: string }>;
+    };
+    expect(afterList.providers.some((p) => p.id === "oneapi")).toBe(false);
+    expect(afterList.providers.length).toBeGreaterThanOrEqual(10);
+  });
 });

@@ -8,7 +8,8 @@ import { createServerApp } from "./app.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 
-dotenv.config({ path: path.join(repoRoot, ".env") });
+const envFilePath = path.join(repoRoot, ".env");
+dotenv.config({ path: envFilePath });
 
 const port = Number.parseInt(process.env.PORT ?? "3456", 10);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -19,6 +20,7 @@ const app = createServerApp({
   novelsRootDir,
   webDistDir,
   env: process.env,
+  envFilePath,
 });
 
 function getLanAddresses(): string[] {

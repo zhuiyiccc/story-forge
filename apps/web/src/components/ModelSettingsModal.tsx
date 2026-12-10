@@ -1,0 +1,850 @@
+import { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Cpu,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  PlugZap,
+  Plus,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { api } from "../api";
+import type { DefaultModelProfile, ProviderPreset, ProviderTestResult } from "../types";
+
+interface ModelSettingsModalProps {
+  open: boolean;
+  initialProviderId?: string;
+  onClose: () => void;
+  onChanged?: () => void;
+}
+
+type SettingsTab = "providers" | "defaults";
+
+function suggestEnvName(providerId: string): string {
+  const clean = providerId
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return `${clean || "CUSTOM"}_API_KEY`;
+}
+
+export function ModelSettingsModal({
+  open,
+  initialProviderId,
+  onClose,
+  onChanged,
+}: ModelSettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>("providers");
+  const [loading, setLoading] = useState(true);
+  const [providers, setProviders] = useState<ProviderPreset[]>([]);
+  const [defaults, setDefaults] = useState<DefaultModelProfile>({
+    fastProvider: "deepseek",
+    fastModel: "deepseek-chat",
+    fastThinking: false,
+    proProvider: "deepseek",
+    proModel: "deepseek-reasoner",
+    proThinking: true,
+  });
+  const [envFilePath, setEnvFilePath] = useState<string | undefined>();
+
+  const [selectedId, setSelectedId] = useState<string>("deepseek");
+  const [creatingCustom, setCreatingCustom] = useState(false);
+
+  // Provider editor fields
+  const [editId, setEditId] = useState("");
+  const [editLabel, setEditLabel] = useState("");
+  const [editBaseURL, setEditBaseURL] = useState("");
+  const [editApiKeyEnv, setEditApiKeyEnv] = useState("");
+  const [editApiKey, setEditApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [editModelsText, setEditModelsText] = useState("");
+  const [testModel, setTestModel] = useState("");
+
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const hydrateForm = (p: ProviderPreset) => {
+    setCreatingCustom(false);
+    setSelectedId(p.id);
+    setEditId(p.id);
+    setEditLabel(p.label);
+    setEditBaseURL(p.baseURL);
+    setEditApiKeyEnv(p.apiKeyEnv);
+    setEditApiKey("");
+    setShowKey(false);
+    setEditModelsText(p.suggestedModels.join(", "));
+    setTestModel(p.suggestedModels[0] ?? "");
+    setTestResult(null);
+    setNotice(null);
+  };
+
+  const loadSettings = async (preferredId?: string) => {
+    setLoading(true);
+    try {
+      const res = await api.getGlobalProviders();
+      setProviders(res.providers);
+      setDefaults(res.defaults);
+      setEnvFilePath(res.envFilePath);
+
+      const targetId = preferredId ?? selectedId;
+      const found =
+        res.providers.find((p) => p.id === targetId) ??
+        res.providers.find((p) => p.hasKey) ??
+        res.providers[0];
+      if (found) {
+        hydrateForm(found);
+      }
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setTab("providers");
+    void loadSettings(initialProviderId);
+  }, [open, initialProviderId]);
+
+  if (!open) return null;
+
+  const selectedProvider = creatingCustom
+    ? null
+    : providers.find((p) => p.id === selectedId) ?? null;
+
+  const startCreateCustom = () => {
+    setCreatingCustom(true);
+    setSelectedId("__new__");
+    setEditId("");
+    setEditLabel("");
+    setEditBaseURL("https://");
+    setEditApiKeyEnv("CUSTOM_API_KEY");
+    setEditApiKey("");
+    setShowKey(false);
+    setEditModelsText("");
+    setTestModel("");
+    setTestResult(null);
+    setNotice(null);
+  };
+
+  const parseModels = (text: string): string[] =>
+    text
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const handleSaveProvider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    const cleanId = editId.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleanId)) {
+      setNotice({ ok: false, text: "厂商 ID 仅支持小写字母、数字、连字符和下划线（如 my-proxy）" });
+      return;
+    }
+    const cleanEnv = editApiKeyEnv.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnv)) {
+      setNotice({ ok: false, text: "环境变量名仅支持大写字母、数字与下划线（如 MY_PROXY_API_KEY）" });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const modelsList = parseModels(editModelsText);
+      const res = await api.saveGlobalProvider(cleanId, {
+        label: editLabel.trim() || cleanId,
+        baseURL: editBaseURL.trim(),
+        apiKeyEnv: cleanEnv,
+        suggestedModels: modelsList,
+        ...(editApiKey.trim() ? { apiKey: editApiKey.trim() } : {}),
+      });
+      setProviders(res.providers);
+      setDefaults(res.defaults);
+      hydrateForm(res.provider);
+      setNotice({
+        ok: true,
+        text: editApiKey.trim()
+          ? `已保存 ${res.provider.label} 与 API Key（已热生效并写入本地 .env，无需重启）`
+          : `已保存 ${res.provider.label} 的接口与模型列表配置`,
+      });
+      onChanged?.();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearKey = async () => {
+    if (!selectedProvider) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.saveGlobalProvider(selectedProvider.id, {
+        label: editLabel.trim() || selectedProvider.label,
+        baseURL: editBaseURL.trim() || selectedProvider.baseURL,
+        apiKeyEnv: editApiKeyEnv.trim().toUpperCase() || selectedProvider.apiKeyEnv,
+        suggestedModels: parseModels(editModelsText),
+        clearKey: true,
+      });
+      setProviders(res.providers);
+      hydrateForm(res.provider);
+      setNotice({ ok: true, text: `已清除 ${res.provider.apiKeyEnv} 密钥` });
+      onChanged?.();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCustom = async () => {
+    if (!selectedProvider || selectedProvider.isBuiltin) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.deleteGlobalProvider(selectedProvider.id);
+      setProviders(res.providers);
+      setDefaults(res.defaults);
+      if (res.providers[0]) hydrateForm(res.providers[0]);
+      setNotice({ ok: true, text: `已移除自定义厂商 ${selectedProvider.label}` });
+      onChanged?.();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    const targetModel = testModel.trim() || parseModels(editModelsText)[0] || "";
+    if (!targetModel) {
+      setTestResult({ ok: false, latencyMs: 0, model: "", error: "请先在上方填写至少一个模型名称" });
+      return;
+    }
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testProviderConnection({
+        providerId: creatingCustom ? undefined : selectedId,
+        baseURL: editBaseURL.trim(),
+        apiKey: editApiKey.trim() || undefined,
+        apiKeyEnv: editApiKeyEnv.trim().toUpperCase() || undefined,
+        model: targetModel,
+      });
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        latencyMs: 0,
+        model: targetModel,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSaveDefaults = async () => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await api.saveGlobalDefaults(defaults);
+      setDefaults(res.defaults);
+      setNotice({ ok: true, text: "已更新新建小说的全局默认模型方案" });
+      onChanged?.();
+    } catch (err) {
+      setNotice({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const applySingleProviderAsDefault = (p: ProviderPreset) => {
+    const fast = p.suggestedModels[0] ?? "deepseek-chat";
+    const pro = p.suggestedModels[1] ?? p.suggestedModels[0] ?? fast;
+    const proIsReasoner = /reasoner|r1|o3|o1|thinking/i.test(pro);
+    setDefaults({
+      fastProvider: p.id,
+      fastModel: fast,
+      fastThinking: false,
+      proProvider: p.id,
+      proModel: pro,
+      proThinking: proIsReasoner,
+    });
+  };
+
+  const fastProviderObj = providers.find((p) => p.id === defaults.fastProvider);
+  const proProviderObj = providers.find((p) => p.id === defaults.proProvider);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-3 backdrop-blur-xs sm:p-5">
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
+              <KeyRound className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-stone-900">模型与 API 密钥中心</h2>
+              <p className="text-xs text-stone-500">
+                支持 DeepSeek、OpenAI、Gemini、通义千问、Kimi、智谱、豆包、硅基流动、OpenRouter、Ollama 及任意 OpenAI 兼容接口
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Sub-tab bar */}
+        <div className="flex items-center justify-between border-b border-stone-100 bg-stone-50/70 px-5 py-2.5">
+          <div className="inline-flex rounded-xl border border-stone-200 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setTab("providers");
+                setNotice(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                tab === "providers"
+                  ? "bg-stone-900 text-white"
+                  : "text-stone-600 hover:bg-stone-100"
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              模型厂商 & API Key
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab("defaults");
+                setNotice(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                tab === "defaults"
+                  ? "bg-stone-900 text-white"
+                  : "text-stone-600 hover:bg-stone-100"
+              }`}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              新建小说默认模型
+            </button>
+          </div>
+
+          <span className="hidden items-center gap-1 text-[11px] text-stone-500 sm:inline-flex">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+            仅存本地，保存即热生效
+          </span>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5">
+          {loading ? (
+            <div className="flex items-center justify-center py-16 text-sm text-stone-500">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              正在加载模型厂商配置…
+            </div>
+          ) : tab === "providers" ? (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+              {/* Left provider list */}
+              <div className="space-y-1.5 md:col-span-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-stone-600">
+                    已内置 / 自定义（{providers.length}）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={startCreateCustom}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                  >
+                    <Plus className="h-3 w-3" />
+                    自定义接口
+                  </button>
+                </div>
+
+                <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
+                  {providers.map((p) => {
+                    const active = !creatingCustom && selectedId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => hydrateForm(p)}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
+                          active
+                            ? "border-stone-900 bg-stone-900 text-white"
+                            : "border-stone-200 bg-white text-stone-800 hover:border-stone-300 hover:bg-stone-50"
+                        }`}
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="truncate text-xs font-semibold">{p.label}</div>
+                          <div
+                            className={`truncate font-mono text-[10px] ${
+                              active ? "text-stone-300" : "text-stone-400"
+                            }`}
+                          >
+                            {p.id} · {p.isLocal ? "本地免 Key" : p.keyMasked || p.apiKeyEnv}
+                          </div>
+                        </div>
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                            p.hasKey
+                              ? "bg-emerald-500"
+                              : p.isLocal
+                                ? "bg-sky-500"
+                                : active
+                                  ? "bg-stone-500"
+                                  : "bg-stone-300"
+                          }`}
+                          title={p.hasKey ? "API Key 已配置" : p.isLocal ? "本地免密钥" : "未配置 Key"}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Right provider form */}
+              <div className="md:col-span-8">
+                <form
+                  onSubmit={handleSaveProvider}
+                  className="space-y-4 rounded-2xl border border-stone-200 bg-stone-50/50 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 pb-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-stone-900">
+                        {creatingCustom
+                          ? "添加自定义 OpenAI 兼容厂商"
+                          : selectedProvider?.label ?? editLabel}
+                      </h3>
+                      <p className="text-[11px] text-stone-500">
+                        {creatingCustom
+                          ? "适用于 OneAPI / NewAPI / LM Studio / vLLM / 企业私有网关等任意 /v1/chat/completions 接口"
+                          : selectedProvider?.hasKey
+                            ? `当前状态：已配置密钥（${selectedProvider.keyMasked}）`
+                            : selectedProvider?.isLocal
+                              ? "本地服务无需 API Key，确保本地端口已启动即可"
+                              : `尚未配置密钥，填写后保存即可立即使用`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {selectedProvider?.docUrl && (
+                        <a
+                          href={selectedProvider.docUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          获取 Key
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                      {selectedProvider && !selectedProvider.isBuiltin && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCustom()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {notice && (
+                    <div
+                      className={`rounded-xl px-3.5 py-2.5 text-xs font-medium ${
+                        notice.ok
+                          ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                          : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                      }`}
+                    >
+                      {notice.text}
+                    </div>
+                  )}
+
+                  {creatingCustom && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-stone-700">
+                          厂商 ID（英文/数字/-）*
+                        </label>
+                        <input
+                          required
+                          value={editId}
+                          onChange={(e) => {
+                            const val = e.target.value.toLowerCase();
+                            setEditId(val);
+                            setEditApiKeyEnv(suggestEnvName(val));
+                          }}
+                          placeholder="例如：oneapi / claude-proxy"
+                          className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-stone-700">
+                          显示名称 *
+                        </label>
+                        <input
+                          required
+                          value={editLabel}
+                          onChange={(e) => setEditLabel(e.target.value)}
+                          placeholder="例如：我的 OneAPI 中转站"
+                          className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      API Base URL（OpenAI 兼容根地址）*
+                    </label>
+                    <input
+                      required
+                      type="url"
+                      value={editBaseURL}
+                      onChange={(e) => setEditBaseURL(e.target.value)}
+                      placeholder="https://api.example.com/v1"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                    <div className="sm:col-span-8">
+                      <label className="mb-1 flex items-center justify-between text-xs font-medium text-stone-700">
+                        <span>API Key（{selectedProvider?.hasKey ? "留空保持原密钥不变" : "粘贴后自动写入 .env"}）</span>
+                        {selectedProvider?.hasKey && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearKey()}
+                            className="text-[11px] font-normal text-rose-600 hover:underline"
+                          >
+                            清除已存密钥
+                          </button>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showKey ? "text" : "password"}
+                          value={editApiKey}
+                          onChange={(e) => setEditApiKey(e.target.value)}
+                          placeholder={
+                            selectedProvider?.hasKey
+                              ? `已配置 ${selectedProvider.keyMasked}（输入新 Key 可覆盖）`
+                              : selectedProvider?.isLocal
+                                ? "本地模型通常无需填写"
+                                : "sk-..."
+                          }
+                          className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-3 pr-9 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowKey((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                          title={showKey ? "隐藏" : "显示"}
+                        >
+                          {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="mb-1 block text-xs font-medium text-stone-700">
+                        对应环境变量名
+                      </label>
+                      <input
+                        required
+                        value={editApiKeyEnv}
+                        onChange={(e) => setEditApiKeyEnv(e.target.value.toUpperCase())}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      常用模型列表（逗号分隔，供各角色下拉补全）
+                    </label>
+                    <input
+                      value={editModelsText}
+                      onChange={(e) => setEditModelsText(e.target.value)}
+                      placeholder="例如：gpt-4.1, gpt-4.1-mini, o3-mini"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Live connection test box */}
+                  <div className="rounded-xl border border-stone-200 bg-white p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-stone-700">连通性测试模型：</span>
+                      <input
+                        value={testModel}
+                        onChange={(e) => setTestModel(e.target.value)}
+                        placeholder={parseModels(editModelsText)[0] || "输入模型名"}
+                        className="min-w-[160px] flex-1 rounded-lg border border-stone-300 px-2.5 py-1.5 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={testing}
+                        onClick={() => void handleTestConnection()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-60"
+                      >
+                        {testing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="h-3.5 w-3.5 text-amber-600" />
+                        )}
+                        {testing ? "测试中…" : "测试连接"}
+                      </button>
+                    </div>
+
+                    {testResult && (
+                      <div
+                        className={`mt-2.5 flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${
+                          testResult.ok
+                            ? "bg-emerald-50 text-emerald-800"
+                            : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        {testResult.ok ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        ) : (
+                          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                        )}
+                        <div className="min-w-0 break-all">
+                          {testResult.ok ? (
+                            <>
+                              <strong>连接成功</strong>（{testResult.model} · {testResult.latencyMs}ms）
+                              {testResult.replyPreview ? ` — 返回：「${testResult.replyPreview}」` : ""}
+                            </>
+                          ) : (
+                            <>
+                              <strong>连接失败</strong>（{testResult.latencyMs}ms）：{testResult.error}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {selectedProvider && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applySingleProviderAsDefault(selectedProvider);
+                          setTab("defaults");
+                          setNotice({
+                            ok: true,
+                            text: `已预填入「${selectedProvider.label}」，点击下方保存即可设为新建小说默认方案`,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        将此厂商设为新建小说默认
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-stone-800 disabled:opacity-50"
+                    >
+                      {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                      {creatingCustom ? "添加并保存" : "保存配置"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          ) : (
+            /* Global Default Model Profile Tab */
+            <div className="mx-auto max-w-2xl space-y-5">
+              {notice && (
+                <div
+                  className={`rounded-xl px-4 py-2.5 text-xs font-medium ${
+                    notice.ok
+                      ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                      : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                  }`}
+                >
+                  {notice.text}
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4 text-xs text-stone-600">
+                新建小说时将自动套用此双档默认方案（建书弹窗内也可临场修改；建好后仍可在「设定大纲 → 多模型路由」为 7 个角色逐一微调）。
+              </div>
+
+              {/* Pro Tier */}
+              <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                <div className="mb-3">
+                  <h3 className="text-sm font-bold text-stone-900">
+                    深度规划 / 审校档（Architect · Critic · Arc Auditor）
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    负责全书大纲、连贯性挑刺与防漂移校准，推荐使用强推理模型（如 deepseek-reasoner / gemini-2.5-pro / claude-sonnet-4 / qwen-max）
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs font-medium text-stone-700">厂商</label>
+                    <select
+                      value={defaults.proProvider}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        const p = providers.find((x) => x.id === pid);
+                        const suggested = p?.suggestedModels[1] ?? p?.suggestedModels[0] ?? defaults.proModel;
+                        setDefaults((prev) => ({
+                          ...prev,
+                          proProvider: pid,
+                          proModel: suggested,
+                          proThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
+                    >
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} {p.envDetected ? "✓" : "(未配 Key)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs font-medium text-stone-700">模型名</label>
+                    <input
+                      list="default-pro-models"
+                      value={defaults.proModel}
+                      onChange={(e) => setDefaults((prev) => ({ ...prev, proModel: e.target.value }))}
+                      className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs"
+                    />
+                    <datalist id="default-pro-models">
+                      {(proProviderObj?.suggestedModels ?? []).map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="flex items-end pb-2 sm:col-span-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-stone-700">
+                      <input
+                        type="checkbox"
+                        checked={defaults.proThinking}
+                        onChange={(e) =>
+                          setDefaults((prev) => ({ ...prev, proThinking: e.target.checked }))
+                        }
+                      />
+                      思考模式
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Fast Tier */}
+              <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                <div className="mb-3">
+                  <h3 className="text-sm font-bold text-stone-900">
+                    主力写作 / 精修档（Writer · Outliner · LineEditor · Archivist）
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    负责正文生成、节拍规划、定点去套话与记忆沉淀，推荐中文文笔流畅且响应快的模型（如 deepseek-chat / kimi-k2 / qwen-plus / gpt-4.1）
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs font-medium text-stone-700">厂商</label>
+                    <select
+                      value={defaults.fastProvider}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        const p = providers.find((x) => x.id === pid);
+                        const suggested = p?.suggestedModels[0] ?? defaults.fastModel;
+                        setDefaults((prev) => ({
+                          ...prev,
+                          fastProvider: pid,
+                          fastModel: suggested,
+                          fastThinking: false,
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
+                    >
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} {p.envDetected ? "✓" : "(未配 Key)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs font-medium text-stone-700">模型名</label>
+                    <input
+                      list="default-fast-models"
+                      value={defaults.fastModel}
+                      onChange={(e) => setDefaults((prev) => ({ ...prev, fastModel: e.target.value }))}
+                      className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs"
+                    />
+                    <datalist id="default-fast-models">
+                      {(fastProviderObj?.suggestedModels ?? []).map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="flex items-end pb-2 sm:col-span-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-stone-700">
+                      <input
+                        type="checkbox"
+                        checked={defaults.fastThinking}
+                        onChange={(e) =>
+                          setDefaults((prev) => ({ ...prev, fastThinking: e.target.checked }))
+                        }
+                      />
+                      思考模式
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveDefaults()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-stone-800 disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  保存全局默认方案
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 bg-stone-50 px-5 py-2.5 text-[11px] text-stone-500">
+          <span className="truncate">
+            本地密钥文件：<code className="rounded bg-stone-200/70 px-1.5 py-0.5">{envFilePath ?? ".env"}</code>
+          </span>
+          <span>与命令行 CLI 共享同一份密钥配置</span>
+        </div>
+      </div>
+    </div>
+  );
+}

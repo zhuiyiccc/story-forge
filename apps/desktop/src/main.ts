@@ -64,14 +64,15 @@ function resolvePaths() {
 }
 
 function startEmbeddedServer(
-  novelsRootDir: string,
-  webDistDir: string,
+  paths: { envFile: string; novelsRootDir: string; webDistDir: string },
   preferredPort: number,
 ): Promise<number> {
   const honoApp = createServerApp({
-    novelsRootDir,
-    webDistDir,
+    novelsRootDir: paths.novelsRootDir,
+    webDistDir: paths.webDistDir,
     env: process.env,
+    envFilePath: paths.envFile,
+    settingsFilePath: path.join(path.dirname(paths.envFile), "providers.json"),
     appVersion: app.getVersion(),
   });
 
@@ -195,6 +196,7 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
 }
 
 async function ensureEmbeddedServer(paths: {
+  envFile: string;
   novelsRootDir: string;
   webDistDir: string;
 }): Promise<number> {
@@ -202,7 +204,7 @@ async function ensureEmbeddedServer(paths: {
     return activePort;
   }
   const preferredPort = Number.parseInt(process.env.PORT ?? "3456", 10);
-  activePort = await startEmbeddedServer(paths.novelsRootDir, paths.webDistDir, preferredPort);
+  activePort = await startEmbeddedServer(paths, preferredPort);
   const lanIp = getLanIp();
   console.log(`[Story Forge Desktop] Embedded server listening on http://127.0.0.1:${activePort}`);
   if (lanIp) {

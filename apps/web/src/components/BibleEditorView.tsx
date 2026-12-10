@@ -5,6 +5,7 @@ import {
   Cpu,
   FileCode2,
   FileText,
+  KeyRound,
   Layers,
   Plus,
   Save,
@@ -12,6 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
+import { ModelSettingsModal } from "./ModelSettingsModal";
 import type {
   BiblePayload,
   ModelRouteItem,
@@ -48,6 +50,13 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   const [models, setModels] = useState<Record<RoleKey, ModelRouteItem> | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsProviderId, setSettingsProviderId] = useState<string | undefined>();
+
+  const openProviderSettings = (providerId?: string) => {
+    setSettingsProviderId(providerId);
+    setSettingsModalOpen(true);
+  };
 
   const loadAll = () => {
     Promise.all([api.getBible(slug), api.providerPresets()])
@@ -230,9 +239,17 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
               <div>
                 <h3 className="text-sm font-bold text-stone-900">模型厂商接入（OpenAI 兼容多 Provider 混跑）</h3>
                 <p className="mt-0.5 text-xs text-stone-500">
-                  API Key 只保存在本地 <code className="rounded bg-stone-100 px-1">.env</code> 环境变量中，前端界面不接触明文密钥。
+                  可直接点击右侧按钮在界面内填写 API Key、测试连通性或添加自定义中转站（热生效并同步写入本地 <code className="rounded bg-stone-100 px-1">.env</code>）。
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => openProviderSettings()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+                管理 API Key / 自定义厂商
+              </button>
             </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
@@ -264,23 +281,26 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-sm font-bold text-stone-900">{id}</span>
                         {preset && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+                          <button
+                            type="button"
+                            onClick={() => openProviderSettings(id)}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition ${
                               envReady
-                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
-                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
+                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
                             }`}
+                            title="点击直接配置或测试此厂商 API Key"
                           >
                             {envReady ? (
                               <>
-                                <CheckCircle2 className="h-3 w-3" /> Key 已就绪
+                                <CheckCircle2 className="h-3 w-3" /> {preset.isLocal ? "本地免 Key" : `已就绪 ${preset.keyMasked || ""}`.trim()}
                               </>
                             ) : (
                               <>
-                                <TriangleAlert className="h-3 w-3" /> 待设 {cfg.apiKeyEnv}
+                                <TriangleAlert className="h-3 w-3" /> 点击配置 {cfg.apiKeyEnv}
                               </>
                             )}
-                          </span>
+                          </button>
                         )}
                       </div>
                       {providerKeys.length > 1 && (
@@ -508,6 +528,15 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
           ))}
         </div>
       )}
+      <ModelSettingsModal
+        open={settingsModalOpen}
+        initialProviderId={settingsProviderId}
+        onClose={() => setSettingsModalOpen(false)}
+        onChanged={() => {
+          loadAll();
+          onSaved();
+        }}
+      />
     </div>
   );
 }

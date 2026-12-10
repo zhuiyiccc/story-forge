@@ -24,6 +24,23 @@ import {
 } from "@story-forge/core";
 import { JobManager } from "./job-manager.js";
 import {
+  DefaultModelProfileSchema,
+  ENV_VAR_NAME_REGEX,
+  GlobalSettingsStore,
+  PROVIDER_ID_REGEX,
+  isUsableApiKey,
+  type ProviderPreset,
+} from "./settings-store.js";
+export {
+  BUILTIN_PROVIDER_PRESETS,
+  GlobalSettingsStore,
+  maskApiKey,
+  upsertEnvFileVar,
+  type DefaultModelProfile,
+  type ProviderPreset,
+  type ResolvedProviderInfo,
+} from "./settings-store.js";
+import {
   APP_VERSION,
   checkGithubReleaseUpdate,
   type UpdateCheckCache,
@@ -43,10 +60,13 @@ export interface ServerAppOptions {
   novelsRootDir: string;
   webDistDir?: string;
   env?: Record<string, string | undefined>;
+  envFilePath?: string;
+  settingsFilePath?: string;
   gatewayFactory?: (config: NovelConfig) => LLMGateway;
   jobManager?: JobManager;
   appVersion?: string;
   updateFetcher?: typeof fetch;
+  providerTestFetcher?: typeof fetch;
 }
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -61,9 +81,38 @@ const CreateNovelBodySchema = z.object({
   volumeClosingWindow: z.number().int().min(1).max(3).default(1),
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
+  fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
+  fastThinking: z.boolean().optional(),
+  proProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   proModel: z.string().min(1).optional(),
+  proThinking: z.boolean().optional(),
   maxBudgetUsd: z.number().positive().default(5),
+});
+
+const SaveProviderSettingsBodySchema = z.object({
+  label: z.string().min(1).max(60),
+  baseURL: z.string().url(),
+  apiKeyEnv: z.string().regex(ENV_VAR_NAME_REGEX),
+  suggestedModels: z.array(z.string().min(1)).default([]),
+  pricingPer1M: z
+    .object({
+      inputCacheHit: z.number().nonnegative(),
+      inputCacheMiss: z.number().nonnegative(),
+      output: z.number().nonnegative(),
+    })
+    .optional(),
+  isLocal: z.boolean().optional(),
+  apiKey: z.string().max(500).optional(),
+  clearKey: z.boolean().optional(),
+});
+
+const TestProviderBodySchema = z.object({
+  providerId: z.string().optional(),
+  baseURL: z.string().url().optional(),
+  apiKey: z.string().max(500).optional(),
+  apiKeyEnv: z.string().optional(),
+  model: z.string().min(1),
 });
 
 const RunNovelBodySchema = z.object({
@@ -115,68 +164,6 @@ const UpdateModelsBodySchema = z.object({
   }),
 });
 
-export interface ProviderPreset {
-  id: string;
-  label: string;
-  baseURL: string;
-  apiKeyEnv: string;
-  suggestedModels: string[];
-  pricingPer1M?: {
-    inputCacheHit: number;
-    inputCacheMiss: number;
-    output: number;
-  };
-  isLocal?: boolean;
-}
-
-const PROVIDER_PRESETS: ProviderPreset[] = [
-  {
-    id: "deepseek",
-    label: "DeepSeek 官方",
-    baseURL: "https://api.deepseek.com",
-    apiKeyEnv: "DEEPSEEK_API_KEY",
-    suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
-    pricingPer1M: { inputCacheHit: 0.028, inputCacheMiss: 0.27, output: 1.1 },
-  },
-  {
-    id: "qwen",
-    label: "通义千问 (阿里云百炼)",
-    baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    apiKeyEnv: "DASHSCOPE_API_KEY",
-    suggestedModels: ["qwen-plus", "qwen-max", "qwen3-235b-a22b"],
-  },
-  {
-    id: "moonshot",
-    label: "Kimi (月之暗面)",
-    baseURL: "https://api.moonshot.cn/v1",
-    apiKeyEnv: "MOONSHOT_API_KEY",
-    suggestedModels: ["kimi-k2-0711-preview", "moonshot-v1-32k"],
-  },
-  {
-    id: "zhipu",
-    label: "智谱 GLM",
-    baseURL: "https://open.bigmodel.cn/api/paas/v4",
-    apiKeyEnv: "ZHIPU_API_KEY",
-    suggestedModels: ["glm-4-plus", "glm-4-air"],
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter (Claude/Gemini/GPT 聚合)",
-    baseURL: "https://openrouter.ai/api/v1",
-    apiKeyEnv: "OPENROUTER_API_KEY",
-    suggestedModels: ["anthropic/claude-sonnet-4", "google/gemini-2.5-pro", "openai/gpt-4.1"],
-  },
-  {
-    id: "ollama",
-    label: "Ollama 本地模型（零费用离线）",
-    baseURL: "http://127.0.0.1:11434/v1",
-    apiKeyEnv: "OLLAMA_API_KEY",
-    suggestedModels: ["qwen2.5:14b", "deepseek-r1:14b"],
-    pricingPer1M: { inputCacheHit: 0, inputCacheMiss: 0, output: 0 },
-    isLocal: true,
-  },
-];
-
 function validateSlug(slug: string): string {
   if (!SLUG_REGEX.test(slug)) {
     throw new Error(`Invalid novel slug: "${slug}"`);
@@ -219,6 +206,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     options.gatewayFactory ?? ((cfg: NovelConfig) => new OpenAICompatibleGateway(cfg, env));
   const appVersion = options.appVersion ?? APP_VERSION;
   const updateCacheRef: { current: UpdateCheckCache | null } = { current: null };
+  const settingsFilePath =
+    options.settingsFilePath ?? path.join(novelsRootDir, ".story-forge-providers.json");
+  const settingsStore = new GlobalSettingsStore(settingsFilePath, options.envFilePath, env);
 
   const readWebBuildMeta = async (): Promise<{ buildId?: string; builtAt?: string }> => {
     if (!options.webDistDir) return {};
@@ -242,7 +232,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
   // 1. Health & runtime status (never exposes secret values)
   app.get("/api/health", async (c) => {
-    const buildMeta = await readWebBuildMeta();
+    const [buildMeta, providerState] = await Promise.all([
+      readWebBuildMeta(),
+      settingsStore.listProviders(),
+    ]);
+    const configuredRemoteProviders = providerState.providers
+      .filter((p) => p.hasKey)
+      .map((p) => p.id);
+    const readyProviderIds = providerState.providers
+      .filter((p) => p.envDetected)
+      .map((p) => p.id);
     return c.json({
       ok: true,
       version: appVersion,
@@ -251,7 +250,13 @@ export function createServerApp(options: ServerAppOptions): Hono {
       platform: process.platform,
       arch: process.arch,
       novelsRootDir,
-      hasDeepSeekKey: Boolean(env.DEEPSEEK_API_KEY && env.DEEPSEEK_API_KEY.trim().length > 10),
+      envFilePath: providerState.envFilePath,
+      hasDeepSeekKey: isUsableApiKey(env.DEEPSEEK_API_KEY),
+      hasAnyProviderKey: configuredRemoteProviders.length > 0,
+      configuredRemoteProviders,
+      readyProviderIds,
+      defaultFastProvider: providerState.defaults.fastProvider,
+      defaultProProvider: providerState.defaults.proProvider,
       activeJobs: jobs.listSnapshots().filter((j) => j.status === "running"),
     });
   });
@@ -268,13 +273,66 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json(result);
   });
 
-  // 1b. Multi-provider presets & live env detection (boolean only, never leaks keys)
-  app.get("/api/providers/presets", (c) => {
-    const presets = PROVIDER_PRESETS.map((p) => ({
-      ...p,
-      envDetected: Boolean(p.isLocal || (env[p.apiKeyEnv] && env[p.apiKeyEnv]!.trim().length > 6)),
-    }));
-    return c.json({ presets });
+  // 1b. Multi-provider presets & live env detection (boolean + masked preview only, never leaks keys)
+  app.get("/api/providers/presets", async (c) => {
+    const { providers, defaults, envFilePath } = await settingsStore.listProviders();
+    return c.json({ presets: providers, defaults, envFilePath });
+  });
+
+  // 1c. Global Model & API Key Settings Center
+  app.get("/api/settings/providers", async (c) => {
+    const data = await settingsStore.listProviders();
+    return c.json(data);
+  });
+
+  app.put("/api/settings/providers/:id", async (c) => {
+    const id = c.req.param("id");
+    const raw = await c.req.json();
+    const parsed = SaveProviderSettingsBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "厂商配置校验失败", details: parsed.error.issues }, 400);
+    }
+    try {
+      const provider = await settingsStore.saveProvider({ id, ...parsed.data });
+      const all = await settingsStore.listProviders();
+      return c.json({ ok: true, provider, ...all });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.delete("/api/settings/providers/:id", async (c) => {
+    const id = c.req.param("id");
+    try {
+      await settingsStore.removeProvider(id);
+      const all = await settingsStore.listProviders();
+      return c.json({ ok: true, ...all });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.put("/api/settings/defaults", async (c) => {
+    const raw = await c.req.json();
+    const parsed = DefaultModelProfileSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "默认模型配置校验失败", details: parsed.error.issues }, 400);
+    }
+    const defaults = await settingsStore.saveDefaults(parsed.data);
+    return c.json({ ok: true, defaults });
+  });
+
+  app.post("/api/settings/providers/test", async (c) => {
+    const raw = await c.req.json();
+    const parsed = TestProviderBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "测试参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const result = await settingsStore.testConnection({
+      ...parsed.data,
+      fetchImpl: options.providerTestFetcher,
+    });
+    return c.json(result);
   });
 
   // 2. List all novels in bookshelf
@@ -339,7 +397,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       return c.json({ error: `小说 "${body.slug}" 正在初始化中` }, 409);
     }
 
-    const config = createDefaultNovelConfig({
+    const baseConfig = createDefaultNovelConfig({
       slug: body.slug,
       title: body.title,
       genre: body.genre,
@@ -352,8 +410,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
       proModel: body.proModel ?? env.STORY_MODEL_PRO ?? "deepseek-reasoner",
       maxBudgetUsd: body.maxBudgetUsd,
     });
-    config.volumeClosingWindow = body.volumeClosingWindow;
-    config.openEnding = body.openEnding;
+    baseConfig.volumeClosingWindow = body.volumeClosingWindow;
+    baseConfig.openEnding = body.openEnding;
+    const config = await settingsStore.applyModelSelectionsToNovelConfig(baseConfig, {
+      fastProvider: body.fastProvider,
+      fastModel: body.fastModel,
+      fastThinking: body.fastThinking,
+      proProvider: body.proProvider,
+      proModel: body.proModel,
+      proThinking: body.proThinking,
+    });
 
     const snapshot = jobs.startJob(body.slug, "init", async ({ emit }) => {
       const gateway = makeGateway(config);

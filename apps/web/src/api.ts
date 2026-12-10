@@ -4,7 +4,9 @@ import type {
   ChapterBeatsData,
   ChapterDetail,
   CharacterItem,
+  DefaultModelProfile,
   DirectorNoteItem,
+  GlobalProvidersPayload,
   HealthInfo,
   JobSnapshot,
   LintReport,
@@ -14,6 +16,7 @@ import type {
   NovelOverview,
   ProviderConfigItem,
   ProviderPreset,
+  ProviderTestResult,
   StreamBufferedEvent,
   UpdateCheckResult,
 } from "./types";
@@ -50,7 +53,58 @@ export const api = {
     }
   },
 
-  providerPresets: () => requestJson<{ presets: ProviderPreset[] }>("/api/providers/presets"),
+  providerPresets: () =>
+    requestJson<{
+      presets: ProviderPreset[];
+      defaults?: DefaultModelProfile;
+      envFilePath?: string;
+    }>("/api/providers/presets"),
+
+  getGlobalProviders: () => requestJson<GlobalProvidersPayload>("/api/settings/providers"),
+
+  saveGlobalProvider: (
+    id: string,
+    payload: {
+      label: string;
+      baseURL: string;
+      apiKeyEnv: string;
+      suggestedModels: string[];
+      isLocal?: boolean;
+      apiKey?: string;
+      clearKey?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; provider: ProviderPreset } & GlobalProvidersPayload>(
+      `/api/settings/providers/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteGlobalProvider: (id: string) =>
+    requestJson<{ ok: boolean } & GlobalProvidersPayload>(
+      `/api/settings/providers/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+
+  saveGlobalDefaults: (payload: DefaultModelProfile) =>
+    requestJson<{ ok: boolean; defaults: DefaultModelProfile }>("/api/settings/defaults", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  testProviderConnection: (payload: {
+    providerId?: string;
+    baseURL?: string;
+    apiKey?: string;
+    apiKeyEnv?: string;
+    model: string;
+  }) =>
+    requestJson<ProviderTestResult>("/api/settings/providers/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listNovels: () => requestJson<{ novels: NovelListItem[] }>("/api/novels"),
 
@@ -64,6 +118,12 @@ export const api = {
     volumeClosingWindow: number;
     openEnding: boolean;
     pov: "third_limited" | "first_person";
+    fastProvider?: string;
+    fastModel?: string;
+    fastThinking?: boolean;
+    proProvider?: string;
+    proModel?: string;
+    proThinking?: boolean;
     maxBudgetUsd: number;
   }) =>
     requestJson<{ job: JobSnapshot; slug: string }>("/api/novels", {

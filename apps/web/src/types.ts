@@ -72,7 +72,13 @@ export interface HealthInfo {
   platform?: string;
   arch?: string;
   novelsRootDir: string;
+  envFilePath?: string;
   hasDeepSeekKey: boolean;
+  hasAnyProviderKey?: boolean;
+  configuredRemoteProviders?: string[];
+  readyProviderIds?: string[];
+  defaultFastProvider?: string;
+  defaultProProvider?: string;
   activeJobs: JobSnapshot[];
 }
 
@@ -315,7 +321,34 @@ export interface ProviderPreset {
     output: number;
   };
   isLocal?: boolean;
+  isBuiltin?: boolean;
+  hasKey?: boolean;
+  keyMasked?: string;
+  docUrl?: string;
   envDetected: boolean;
+}
+
+export interface DefaultModelProfile {
+  fastProvider: string;
+  fastModel: string;
+  fastThinking: boolean;
+  proProvider: string;
+  proModel: string;
+  proThinking: boolean;
+}
+
+export interface GlobalProvidersPayload {
+  providers: ProviderPreset[];
+  defaults: DefaultModelProfile;
+  envFilePath?: string;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  replyPreview?: string;
+  error?: string;
 }
 
 export interface BiblePayload {

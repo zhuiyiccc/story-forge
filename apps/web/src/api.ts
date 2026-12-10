@@ -8,11 +8,15 @@ import type {
   CharacterItem,
   DefaultModelProfile,
   DirectorNoteItem,
+  FolderConflictPolicy,
+  FolderScanResult,
   GlobalImageSettingsPayload,
   GlobalProvidersPayload,
   HealthInfo,
   ImageSettingsData,
+  ImportedNovelResult,
   JobSnapshot,
+  LibrarySettingsInfo,
   LintReport,
   MemoryPayload,
   ModelRouteItem,
@@ -121,6 +125,61 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  getLibrarySettings: () => requestJson<LibrarySettingsInfo>("/api/settings/library"),
+
+  saveLibrarySettings: (payload: { dir?: string; resetToDefault?: boolean }) =>
+    requestJson<{ ok: boolean } & LibrarySettingsInfo>("/api/settings/library", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  scanImportFolder: (folderPath: string) =>
+    requestJson<FolderScanResult>("/api/novels/import/folder/scan", {
+      method: "POST",
+      body: JSON.stringify({ folderPath }),
+    }),
+
+  importLocalFolder: (payload: {
+    folderPath: string;
+    selectedSlugs?: string[];
+    conflictPolicy?: FolderConflictPolicy;
+    looseTitle?: string;
+    looseSlug?: string;
+    looseGenre?: string;
+    loosePremise?: string;
+    targetTotalChapters?: number;
+    chaptersPerVolume?: number;
+    pov?: "third_limited" | "first_person";
+    maxBudgetUsd?: number;
+  }) =>
+    requestJson<{ ok: boolean; kind: FolderScanResult["kind"]; imported: ImportedNovelResult[] }>(
+      "/api/novels/import/folder",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  importUploadedFolderFiles: (payload: {
+    files: Array<{ relativePath: string; contentBase64: string }>;
+    conflictPolicy?: FolderConflictPolicy;
+    looseTitle?: string;
+    looseSlug?: string;
+    looseGenre?: string;
+    loosePremise?: string;
+    targetTotalChapters?: number;
+    chaptersPerVolume?: number;
+    pov?: "third_limited" | "first_person";
+    maxBudgetUsd?: number;
+  }) =>
+    requestJson<{ ok: boolean; kind: FolderScanResult["kind"]; imported: ImportedNovelResult[] }>(
+      "/api/novels/import/folder-files",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   getNetworkInfo: (url?: string) =>
     requestJson<NetworkQrInfo>(

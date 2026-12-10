@@ -150,6 +150,48 @@ export interface NetworkQrInfo {
   qrSvg: string;
 }
 
+export interface LibrarySettingsInfo {
+  currentDir: string;
+  defaultDir: string;
+  isCustom: boolean;
+  novelCount: number;
+}
+
+export type FolderConflictPolicy = "skip" | "rename" | "overwrite";
+
+export interface ScannedProjectItem {
+  sourceDir: string;
+  folderName: string;
+  slug: string;
+  title: string;
+  genre: string;
+  completedChapters: number;
+  totalWords: number;
+  alreadyExists: boolean;
+}
+
+export interface FolderScanResult {
+  folderPath: string;
+  kind: "single_project" | "multi_project" | "loose_chapters" | "empty";
+  isSameAsLibrary: boolean;
+  projects: ScannedProjectItem[];
+  looseFiles: Array<{ relativePath: string; fileName: string; wordCount: number }>;
+  totalLooseWords: number;
+  suggestedTitle?: string;
+  suggestedSlug?: string;
+}
+
+export interface ImportedNovelResult {
+  slug: string;
+  title: string;
+  sourceSlug?: string;
+  mode: "project_copy" | "loose_chapters";
+  chaptersCount: number;
+  totalWords: number;
+  status: "imported" | "skipped";
+  reason?: string;
+}
+
 export interface ImageProviderPreset {
   id: string;
   label: string;

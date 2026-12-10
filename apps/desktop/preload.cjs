@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("storyForgeDesktop", {
   isDesktop: true,
   platform: process.platform,
+  pickFolder: (options) => ipcRenderer.invoke("sf:dialog:pick-folder", options ?? {}),
   updater: {
     getState: () => ipcRenderer.invoke("sf:updater:get-state"),
     checkForUpdates: () => ipcRenderer.invoke("sf:updater:check"),

@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { NovelConfig, ProviderConfig } from "@story-forge/core";
@@ -157,6 +157,7 @@ export const GlobalSettingsFileSchema = z.object({
     styleSuffix:
       "cinematic lighting, atmospheric editorial book illustration, rich texture, no text, no watermark",
   }),
+  novelsRootDir: z.string().min(1).optional(),
 });
 
 export type SavedProviderOverride = z.infer<typeof SavedProviderOverrideSchema>;
@@ -551,6 +552,28 @@ export class GlobalSettingsStore {
       providers: nextProviders,
       models: nextModels,
     };
+  }
+
+  getSavedNovelsRootDirSync(): string | null {
+    try {
+      if (!existsSync(this.settingsFilePath)) return null;
+      const raw = readFileSync(this.settingsFilePath, "utf8");
+      const parsed = GlobalSettingsFileSchema.safeParse(JSON.parse(raw));
+      if (!parsed.success || !parsed.data.novelsRootDir) return null;
+      return parsed.data.novelsRootDir;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveNovelsRootDir(dir: string | null): Promise<void> {
+    const file = await this.readRaw();
+    if (dir && dir.trim()) {
+      file.novelsRootDir = path.resolve(dir.trim());
+    } else {
+      delete file.novelsRootDir;
+    }
+    await this.writeRaw(file);
   }
 
   async testConnection(input: {

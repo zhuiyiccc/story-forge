@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  ipcMain,
   Menu,
   shell,
   type MenuItemConstructorOptions,
@@ -24,6 +25,8 @@ const repoRoot = path.resolve(currentDir, "..", "..", "..");
 let mainWindow: BrowserWindow | null = null;
 let httpServer: ServerType | null = null;
 let activePort = 3456;
+let currentNovelsRootDir = "";
+let desktopIpcRegistered = false;
 const desktopUpdater = new DesktopUpdater(() => mainWindow);
 
 function getLanIp(): string | null {
@@ -67,6 +70,7 @@ function startEmbeddedServer(
   paths: { envFile: string; novelsRootDir: string; webDistDir: string },
   preferredPort: number,
 ): Promise<number> {
+  currentNovelsRootDir = paths.novelsRootDir;
   const honoApp = createServerApp({
     novelsRootDir: paths.novelsRootDir,
     webDistDir: paths.webDistDir,
@@ -74,6 +78,9 @@ function startEmbeddedServer(
     envFilePath: paths.envFile,
     settingsFilePath: path.join(path.dirname(paths.envFile), "providers.json"),
     appVersion: app.getVersion(),
+    onLibraryDirChanged: (newDir) => {
+      currentNovelsRootDir = newDir;
+    },
   });
 
   return new Promise((resolve, reject) => {
@@ -125,7 +132,42 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
       submenu: [
         {
           label: "打开本地小说仓库文件夹",
-          click: () => void shell.openPath(paths.novelsRootDir),
+          click: () => void shell.openPath(currentNovelsRootDir || paths.novelsRootDir),
+        },
+        {
+          label: "切换本地书库目录…",
+          click: async () => {
+            const picked = await dialog.showOpenDialog({
+              title: "选择 Story Forge 墨工坊本地书库目录",
+              defaultPath: currentNovelsRootDir || paths.novelsRootDir,
+              properties: ["openDirectory", "createDirectory"],
+            });
+            if (picked.canceled || !picked.filePaths[0]) return;
+            try {
+              const res = await fetch(`http://127.0.0.1:${port}/api/settings/library`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ dir: picked.filePaths[0] }),
+              });
+              const data = (await res.json()) as { ok?: boolean; error?: string; novelCount?: number };
+              if (!res.ok) {
+                dialog.showErrorBox("切换书库目录失败", data.error ?? `HTTP ${res.status}`);
+                return;
+              }
+              mainWindow?.webContents.reload();
+              void dialog.showMessageBox({
+                type: "info",
+                title: "书库目录已切换",
+                message: `当前书库目录已切换至：\n${picked.filePaths[0]}`,
+                detail: `已检测到 ${data.novelCount ?? 0} 本小说，书架已自动刷新。`,
+              });
+            } catch (err) {
+              dialog.showErrorBox(
+                "切换书库目录失败",
+                err instanceof Error ? err.message : String(err),
+              );
+            }
+          },
         },
         {
           label: "打开 .env API 密钥配置文件",
@@ -252,6 +294,21 @@ async function createMainWindow() {
 }
 
 app.whenReady().then(() => {
+  if (!desktopIpcRegistered) {
+    desktopIpcRegistered = true;
+    ipcMain.handle(
+      "sf:dialog:pick-folder",
+      async (_event, opts?: { title?: string; defaultPath?: string }) => {
+        const result = await dialog.showOpenDialog({
+          title: opts?.title || "选择文件夹",
+          defaultPath: opts?.defaultPath || currentNovelsRootDir || app.getPath("documents"),
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (result.canceled || !result.filePaths[0]) return null;
+        return result.filePaths[0];
+      },
+    );
+  }
   desktopUpdater.registerIpc();
   void createMainWindow()
     .then(() => {

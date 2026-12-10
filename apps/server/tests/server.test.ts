@@ -716,4 +716,153 @@ describe("Story Forge HTTP/SSE Server API", () => {
     const listAfter = (await (await app.request("/api/novels")).json()) as { novels: unknown[] };
     expect(listAfter.novels).toHaveLength(0);
   });
+
+  it("supports smart folder import (multi-project, loose chapters, browser upload) and live switchable library directory", async () => {
+    const tmpBase = await fs.mkdtemp(path.join(os.tmpdir(), "sf-folder-lib-test-"));
+    tempDirs.push(tmpBase);
+
+    const defaultLib = path.join(tmpBase, "default-lib");
+    const externalSource = path.join(tmpBase, "cli-novels");
+    const looseDir = path.join(tmpBase, "loose-book");
+    const settingsPath = path.join(tmpBase, "settings.json");
+
+    await fs.mkdir(defaultLib, { recursive: true });
+    await fs.mkdir(externalSource, { recursive: true });
+    await fs.mkdir(looseDir, { recursive: true });
+
+    // Seed 2 full Story Forge novels in externalSource
+    await seedTestNovel(externalSource, "book-one");
+    await seedTestNovel(externalSource, "book-two");
+
+    // Create loose chapter files with natural numeric sorting (1, 2, 10)
+    await fs.writeFile(path.join(looseDir, "第1章 初逢.txt"), "第一章正文：细雨打在屋檐上，少年推开木门。", "utf8");
+    await fs.writeFile(path.join(looseDir, "第2章 伏笔.md"), "# 第2章 伏笔\n\n第二章正文：桌角放着半枚铜钥。", "utf8");
+    await fs.writeFile(path.join(looseDir, "第10章 终局.txt"), "第十章正文：晨光穿透雾气，一切尘埃落定。", "utf8");
+
+    let switchedCallbackDir = "";
+    const app = createServerApp({
+      novelsRootDir: defaultLib,
+      settingsFilePath: settingsPath,
+      onLibraryDirChanged: (d) => {
+        switchedCallbackDir = d;
+      },
+    });
+
+    // 1. Scan multi-project parent folder
+    const scanRes = await app.request("/api/novels/import/folder/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folderPath: externalSource }),
+    });
+    expect(scanRes.status).toBe(200);
+    const scanData = (await scanRes.json()) as {
+      kind: string;
+      projects: Array<{ slug: string }>;
+    };
+    expect(scanData.kind).toBe("multi_project");
+    expect(scanData.projects.map((p) => p.slug).sort()).toEqual(["book-one", "book-two"]);
+
+    // 2. Batch-import both novels into defaultLib losslessly
+    const importRes = await app.request("/api/novels/import/folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folderPath: externalSource, conflictPolicy: "skip" }),
+    });
+    expect(importRes.status).toBe(201);
+    const importData = (await importRes.json()) as {
+      ok: boolean;
+      imported: Array<{ slug: string; status: string }>;
+    };
+    expect(importData.imported).toHaveLength(2);
+    expect(importData.imported.every((i) => i.status === "imported")).toBe(true);
+
+    // Search works on copied project because FTS5 index was rebuilt automatically
+    const searchCopied = await app.request("/api/novels/book-one/search?q=三号泊位");
+    expect(searchCopied.status).toBe(200);
+    const searchCopiedData = (await searchCopied.json()) as { hits: Array<{ chapterNumber: number }> };
+    expect(searchCopiedData.hits[0]?.chapterNumber).toBe(1);
+
+    // 3. Import loose .txt/.md chapters folder (natural order: 1 -> 2 -> 10)
+    const looseRes = await app.request("/api/novels/import/folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        folderPath: looseDir,
+        looseTitle: "散章合集",
+        looseSlug: "loose-col",
+        looseGenre: "古风悬疑",
+      }),
+    });
+    expect(looseRes.status).toBe(201);
+    const ch3 = (await (await app.request("/api/novels/loose-col/chapters/3")).json()) as {
+      title: string;
+      body: string;
+    };
+    expect(ch3.body).toContain("第十章正文");
+
+    // 4. Browser webkitdirectory upload flow
+    const cfgRaw = await fs.readFile(path.join(externalSource, "book-one", "novel.config.yaml"));
+    const ch1Raw = await fs.readFile(path.join(externalSource, "book-one", "chapters", "ch-001.md"));
+    const sumRaw = await fs.readFile(path.join(externalSource, "book-one", "summaries", "chapters.jsonl"));
+    const stateRaw = await fs.readFile(path.join(externalSource, "book-one", "state", "run-state.json"));
+    const uploadRes = await app.request("/api/novels/import/folder-files", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conflictPolicy: "rename",
+        files: [
+          { relativePath: "book-one/novel.config.yaml", contentBase64: cfgRaw.toString("base64") },
+          { relativePath: "book-one/chapters/ch-001.md", contentBase64: ch1Raw.toString("base64") },
+          { relativePath: "book-one/summaries/chapters.jsonl", contentBase64: sumRaw.toString("base64") },
+          { relativePath: "book-one/state/run-state.json", contentBase64: stateRaw.toString("base64") },
+        ],
+      }),
+    });
+    expect(uploadRes.status).toBe(201);
+    const uploadData = (await uploadRes.json()) as { imported: Array<{ slug: string; status: string }> };
+    expect(uploadData.imported[0]?.slug).toBe("book-one-2");
+    expect(uploadData.imported[0]?.status).toBe("imported");
+
+    // 5. Switch local library directory live & verify persistence across restart
+    const switchRes = await app.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: externalSource }),
+    });
+    expect(switchRes.status).toBe(200);
+    const switchData = (await switchRes.json()) as {
+      currentDir: string;
+      isCustom: boolean;
+      novelCount: number;
+    };
+    expect(switchData.currentDir).toBe(path.resolve(externalSource));
+    expect(switchData.isCustom).toBe(true);
+    expect(switchData.novelCount).toBe(2);
+    expect(switchedCallbackDir).toBe(path.resolve(externalSource));
+
+    // A freshly booted server reads the persisted custom library directory automatically!
+    const rebootedApp = createServerApp({
+      novelsRootDir: defaultLib,
+      settingsFilePath: settingsPath,
+    });
+    const libInfo = (await (await rebootedApp.request("/api/settings/library")).json()) as {
+      currentDir: string;
+      isCustom: boolean;
+      novelCount: number;
+    };
+    expect(libInfo.currentDir).toBe(path.resolve(externalSource));
+    expect(libInfo.isCustom).toBe(true);
+    expect(libInfo.novelCount).toBe(2);
+
+    // Reset back to default directory
+    const resetRes = await rebootedApp.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resetToDefault: true }),
+    });
+    expect(resetRes.status).toBe(200);
+    const resetData = (await resetRes.json()) as { currentDir: string; isCustom: boolean };
+    expect(resetData.currentDir).toBe(path.resolve(defaultLib));
+    expect(resetData.isCustom).toBe(false);
+  });
 });

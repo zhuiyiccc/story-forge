@@ -32,6 +32,7 @@ interface DesktopUpdateStateBridge {
 interface StoryForgeDesktopBridge {
   isDesktop: boolean;
   platform: string;
+  pickFolder?: (options?: { title?: string; defaultPath?: string }) => Promise<string | null>;
   updater?: {
     getState: () => Promise<DesktopUpdateStateBridge>;
     checkForUpdates: () => Promise<DesktopUpdateStateBridge>;

@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
@@ -30,6 +30,21 @@ import {
   importManuscriptToNovel,
   splitManuscriptIntoChapters,
 } from "./draft-importer.js";
+import {
+  expandUserPath,
+  importLocalFolder,
+  importUploadedFolderFiles,
+  scanLocalFolder,
+} from "./folder-importer.js";
+export {
+  expandUserPath,
+  importLocalFolder,
+  importUploadedFolderFiles,
+  scanLocalFolder,
+  type FolderConflictPolicy,
+  type FolderScanResult,
+  type ImportedNovelResult,
+} from "./folder-importer.js";
 import {
   BUILTIN_IMAGE_PRESETS,
   ImageSettingsSchema,
@@ -93,6 +108,7 @@ export interface ServerAppOptions {
   updateFetcher?: typeof fetch;
   providerTestFetcher?: typeof fetch;
   imageFetcher?: typeof fetch;
+  onLibraryDirChanged?: (newDir: string) => void;
 }
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -168,6 +184,50 @@ const ImportDraftBodySchema = z.object({
   proProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   proModel: z.string().min(1).optional(),
   proThinking: z.boolean().optional(),
+});
+
+const SaveLibraryDirBodySchema = z.object({
+  dir: z.string().min(1).max(1000).optional(),
+  resetToDefault: z.boolean().optional(),
+});
+
+const ScanFolderBodySchema = z.object({
+  folderPath: z.string().min(1).max(1000),
+});
+
+const ImportLocalFolderBodySchema = z.object({
+  folderPath: z.string().min(1).max(1000),
+  selectedSlugs: z.array(z.string().min(1)).optional(),
+  conflictPolicy: z.enum(["skip", "rename", "overwrite"]).default("skip"),
+  looseTitle: z.string().max(100).optional(),
+  looseSlug: z.string().max(60).optional(),
+  looseGenre: z.string().max(60).optional(),
+  loosePremise: z.string().max(2000).optional(),
+  targetTotalChapters: z.number().int().min(3).max(500).optional(),
+  chaptersPerVolume: z.number().int().min(3).max(50).optional(),
+  pov: z.enum(["third_limited", "first_person"]).optional(),
+  maxBudgetUsd: z.number().positive().optional(),
+});
+
+const ImportFolderFilesBodySchema = z.object({
+  files: z
+    .array(
+      z.object({
+        relativePath: z.string().min(1).max(500),
+        contentBase64: z.string(),
+      }),
+    )
+    .min(1)
+    .max(2500),
+  conflictPolicy: z.enum(["skip", "rename", "overwrite"]).default("skip"),
+  looseTitle: z.string().max(100).optional(),
+  looseSlug: z.string().max(60).optional(),
+  looseGenre: z.string().max(60).optional(),
+  loosePremise: z.string().max(2000).optional(),
+  targetTotalChapters: z.number().int().min(3).max(500).optional(),
+  chaptersPerVolume: z.number().int().min(3).max(50).optional(),
+  pov: z.enum(["third_limited", "first_person"]).optional(),
+  maxBudgetUsd: z.number().positive().optional(),
 });
 
 const MediaGenerateOrUploadSchema = z.object({
@@ -265,7 +325,7 @@ function getContentType(filePath: string): string {
 
 export function createServerApp(options: ServerAppOptions): Hono {
   const app = new Hono();
-  const novelsRootDir = path.resolve(options.novelsRootDir);
+  const defaultNovelsRootDir = path.resolve(options.novelsRootDir);
   const env = options.env ?? process.env;
   const jobs = options.jobManager ?? new JobManager();
   const makeGateway =
@@ -273,8 +333,31 @@ export function createServerApp(options: ServerAppOptions): Hono {
   const appVersion = options.appVersion ?? APP_VERSION;
   const updateCacheRef: { current: UpdateCheckCache | null } = { current: null };
   const settingsFilePath =
-    options.settingsFilePath ?? path.join(novelsRootDir, ".story-forge-providers.json");
+    options.settingsFilePath ?? path.join(defaultNovelsRootDir, ".story-forge-providers.json");
   const settingsStore = new GlobalSettingsStore(settingsFilePath, options.envFilePath, env);
+
+  const savedNovelsDir = settingsStore.getSavedNovelsRootDirSync();
+  let activeNovelsRootDir =
+    savedNovelsDir && existsSync(savedNovelsDir)
+      ? path.resolve(savedNovelsDir)
+      : defaultNovelsRootDir;
+  if (activeNovelsRootDir !== defaultNovelsRootDir) {
+    options.onLibraryDirChanged?.(activeNovelsRootDir);
+  }
+
+  const countNovelsInDir = async (dir: string): Promise<number> => {
+    try {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      let count = 0;
+      for (const e of entries) {
+        if (!e.isDirectory() || !SLUG_REGEX.test(e.name)) continue;
+        if (existsSync(path.join(dir, e.name, "novel.config.yaml"))) count++;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  };
 
   const readWebBuildMeta = async (): Promise<{ buildId?: string; builtAt?: string }> => {
     if (!options.webDistDir) return {};
@@ -294,7 +377,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
   app.use("/api/*", cors());
 
   const getRepo = (slug: string) =>
-    new FileSystemNovelRepository(path.join(novelsRootDir, validateSlug(slug)));
+    new FileSystemNovelRepository(path.join(activeNovelsRootDir, validateSlug(slug)));
 
   // 1. Health & runtime status (never exposes secret values)
   app.get("/api/health", async (c) => {
@@ -315,7 +398,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
       builtAt: buildMeta.builtAt,
       platform: process.platform,
       arch: process.arch,
-      novelsRootDir,
+      novelsRootDir: activeNovelsRootDir,
+      defaultNovelsRootDir,
       envFilePath: providerState.envFilePath,
       hasDeepSeekKey: isUsableApiKey(env.DEEPSEEK_API_KEY),
       hasAnyProviderKey: configuredRemoteProviders.length > 0,
@@ -421,6 +505,71 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
   });
 
+  // 1d-2. Local Novels Library Directory Settings (switchable without restart)
+  app.get("/api/settings/library", async (c) => {
+    await fs.mkdir(activeNovelsRootDir, { recursive: true }).catch(() => {});
+    const novelCount = await countNovelsInDir(activeNovelsRootDir);
+    return c.json({
+      currentDir: activeNovelsRootDir,
+      defaultDir: defaultNovelsRootDir,
+      isCustom: activeNovelsRootDir !== defaultNovelsRootDir,
+      novelCount,
+    });
+  });
+
+  app.put("/api/settings/library", async (c) => {
+    const activeJobs = jobs.listSnapshots().filter((j) => j.status === "running");
+    if (activeJobs.length > 0) {
+      return c.json({ error: "当前有写作任务正在运行，请先停止任务后再切换书库目录。" }, 409);
+    }
+
+    const parsed = SaveLibraryDirBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "目录参数校验失败", details: parsed.error.issues }, 400);
+    }
+
+    try {
+      if (parsed.data.resetToDefault) {
+        await fs.mkdir(defaultNovelsRootDir, { recursive: true });
+        await settingsStore.saveNovelsRootDir(null);
+        activeNovelsRootDir = defaultNovelsRootDir;
+      } else {
+        const rawDir = parsed.data.dir?.trim();
+        if (!rawDir) {
+          return c.json({ error: "请提供有效的本地文件夹路径" }, 400);
+        }
+        const resolved = path.resolve(expandUserPath(rawDir));
+        await fs.mkdir(resolved, { recursive: true });
+        const st = await fs.stat(resolved);
+        if (!st.isDirectory()) {
+          return c.json({ error: "目标路径不是文件夹" }, 400);
+        }
+        await fs.access(resolved, fsConstants.R_OK | fsConstants.W_OK);
+        if (resolved === defaultNovelsRootDir) {
+          await settingsStore.saveNovelsRootDir(null);
+        } else {
+          await settingsStore.saveNovelsRootDir(resolved);
+        }
+        activeNovelsRootDir = resolved;
+      }
+
+      options.onLibraryDirChanged?.(activeNovelsRootDir);
+      const novelCount = await countNovelsInDir(activeNovelsRootDir);
+      return c.json({
+        ok: true,
+        currentDir: activeNovelsRootDir,
+        defaultDir: defaultNovelsRootDir,
+        isCustom: activeNovelsRootDir !== defaultNovelsRootDir,
+        novelCount,
+      });
+    } catch (err) {
+      return c.json(
+        { error: `无法切换到该目录：${err instanceof Error ? err.message : String(err)}` },
+        400,
+      );
+    }
+  });
+
   // 1e. LAN network & scannable QR code for mobile PWA pairing
   app.get("/api/network/info", async (c) => {
     const hostHeader = c.req.header("host") ?? "localhost:3456";
@@ -459,8 +608,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
   // 2. List all novels in bookshelf
   app.get("/api/novels", async (c) => {
-    await fs.mkdir(novelsRootDir, { recursive: true });
-    const entries = await fs.readdir(novelsRootDir, { withFileTypes: true });
+    await fs.mkdir(activeNovelsRootDir, { recursive: true });
+    const entries = await fs.readdir(activeNovelsRootDir, { withFileTypes: true });
     const list: Array<Record<string, unknown>> = [];
 
     for (const entry of entries) {
@@ -613,6 +762,56 @@ export function createServerApp(options: ServerAppOptions): Hono {
         }),
     });
     return c.json({ ok: true, slug: body.slug, ...result }, 201);
+  });
+
+  // 3c-2. Scan a local folder to detect Story Forge project(s) or loose .txt/.md chapters
+  app.post("/api/novels/import/folder/scan", async (c) => {
+    const parsed = ScanFolderBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "请提供有效的文件夹路径" }, 400);
+    }
+    try {
+      const result = await scanLocalFolder(parsed.data.folderPath, activeNovelsRootDir);
+      return c.json(result);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  // 3c-3. Import from a local folder (single Story Forge project, multi-project novels/ dir, or loose chapter files)
+  app.post("/api/novels/import/folder", async (c) => {
+    const parsed = ImportLocalFolderBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "文件夹导入参数校验失败", details: parsed.error.issues }, 400);
+    }
+    try {
+      const result = await importLocalFolder({
+        ...parsed.data,
+        targetNovelsRootDir: activeNovelsRootDir,
+        configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
+      });
+      return c.json({ ok: true, ...result }, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  // 3c-4. Import folder uploaded from a web browser (webkitdirectory)
+  app.post("/api/novels/import/folder-files", async (c) => {
+    const parsed = ImportFolderFilesBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "上传文件夹参数校验失败", details: parsed.error.issues }, 400);
+    }
+    try {
+      const result = await importUploadedFolderFiles({
+        ...parsed.data,
+        targetNovelsRootDir: activeNovelsRootDir,
+        configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
+      });
+      return c.json({ ok: true, ...result }, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   // 3d. Rename a novel title

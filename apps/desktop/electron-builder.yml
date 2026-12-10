@@ -33,7 +33,7 @@ mac:
     - dmg
     - zip
 dmg:
-  format: ULMO
+  format: ULFO
 win:
   target:
     - target: nsis

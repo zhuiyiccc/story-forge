@@ -81,7 +81,7 @@ npm run dev:web  # 终端 2：启动 Vite 前端 (:5173，自动代理 /api)
 
 ### 3. 启动 / 打包跨平台桌面客户端（Electron：macOS / Windows / Linux）
 
-桌面客户端内置同一套 HTTP + SSE 引擎宿主，打开桌面应用的同时手机/iPad 可直接在书架点击「手机扫码」连入同步追更与听书。安装包已默认启用路线 A 体积瘦身（主进程 bundle 压缩且默认剥离 sourcemap、`compression: maximum`、`electronLanguages` 仅保留中英文语言包、macOS 采用 `ULMO` LZMA 压缩 DMG）：
+桌面客户端内置同一套 HTTP + SSE 引擎宿主，打开桌面应用的同时手机/iPad 可直接在书架点击「手机扫码」连入同步追更与听书。安装包已默认启用路线 A 体积瘦身（主进程 bundle 压缩且默认剥离 sourcemap、`compression: maximum`、`electronLanguages` 仅保留中英文语言包、macOS 采用 `ULFO` LZFSE 高压缩 DMG）：
 
 ```bash
 npm run build         # 编译 core + server + web + desktop

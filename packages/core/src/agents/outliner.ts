@@ -9,9 +9,11 @@ import {
   type ForeshadowingItem,
   type NarrativeMode,
   type NovelConfig,
+  type SagaSummary,
   type TimelineState,
   type VolumeOutline,
   type VolumeSummary,
+  type WorldLedger,
 } from "../schemas/index.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
 import type { LLMGateway } from "../llm/gateway.js";
@@ -26,6 +28,10 @@ import {
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
 import { getNarrativeModePreset } from "../core/narrative-mode.js";
+import {
+  selectActiveCharactersForContext,
+  selectRelevantForeshadowing,
+} from "../core/memory-selector.js";
 import { OUTLINER_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
 const CHAPTER_BEATS_HINT = `{
@@ -171,6 +177,8 @@ export interface GenerateBeatsInput {
   bookOutline: BookOutline;
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger | null;
   chapterNumber: number;
   timeline: TimelineState;
   characters: CharacterState[];
@@ -198,6 +206,8 @@ export async function generateChapterBeats(
   const volumeMsg = buildVolumeContextMessage({
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
+    sagaSummaries: input.sagaSummaries,
+    worldLedger: input.worldLedger,
   });
 
   const last5 = input.recentSummaries.slice(-5);
@@ -214,18 +224,32 @@ export async function generateChapterBeats(
     (sk) => sk.chapterNumber === input.chapterNumber,
   );
 
-  const openFs = input.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted");
-  const allActiveNames = input.characters
-    .filter((c) => c.status !== "dead")
-    .slice(0, 8)
-    .map((c) => c.id);
+  const queryTexts = [
+    ...(sketch ? [sketch.workingTitle, sketch.summary, sketch.conflictPattern] : []),
+    ...input.recentSummaries.slice(-3).map((s) => s.summary),
+    input.directorDirectivesText ?? "",
+  ];
+  const openFs = selectRelevantForeshadowing({
+    foreshadowing: input.foreshadowing,
+    currentVolume: input.volumeOutline.volumeNumber,
+    queryTexts,
+    maxItems: 16,
+  });
+  const { detailed: activeCast } = selectActiveCharactersForContext({
+    characters: input.characters,
+    currentChapter: input.chapterNumber,
+    queryTexts,
+    dormancyWindowChapters: Math.max(30, input.config.chaptersPerVolume * 2),
+    maxDetailed: 12,
+  });
+  const allActiveNames = activeCast.map((c) => c.id);
 
   const dynamicCtx = formatDynamicChapterContext({
     chapterNumber: input.chapterNumber,
     timeline: input.timeline,
     characters: input.characters,
     featuredNamesOrIds: allActiveNames,
-    relevantForeshadowing: openFs.slice(0, 12),
+    relevantForeshadowing: openFs,
     canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries.slice(-6),
     previousChapterTail: input.previousChapterTail,

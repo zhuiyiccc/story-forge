@@ -59,6 +59,17 @@ export type EngineEvent =
       chapterNumber: number;
       detail: string;
     }
+  | {
+      type: "saga_extended";
+      fromVolume: number;
+      toVolume: number;
+      newTotalChapters: number;
+    }
+  | {
+      type: "saga_compressed";
+      sagaNumber: number;
+      volumeRange: [number, number];
+    }
   | { type: "warning"; chapterNumber?: number; message: string }
   | { type: "budget_exceeded"; spentUsd: number; limitUsd: number };
 

@@ -22,6 +22,7 @@ import type {
   JobSnapshot,
   NarrativeMode,
   NovelOverview,
+  SerialMode,
   StreamBufferedEvent,
 } from "../types";
 
@@ -142,6 +143,16 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
         label: `↻ 第 ${ev.chapterNumber} 章记忆账本重同步：${ev.detail}`,
         tone: "info",
       };
+    case "saga_extended":
+      return {
+        label: `✦ 滚动篇章已扩展：新规划第 ${ev.fromVolume}–${ev.toVolume} 卷（目标总章 ${ev.newTotalChapters} 章）`,
+        tone: "info",
+      };
+    case "saga_compressed":
+      return {
+        label: `✦ 历史篇章压缩归档：第 ${ev.sagaNumber} 篇（第 ${(ev.volumeRange as number[])?.[0] ?? "?"}–${(ev.volumeRange as number[])?.[1] ?? "?"} 卷）`,
+        tone: "info",
+      };
     case "warning":
       return { label: `⚠ ${ev.message}`, tone: "warn" };
     case "budget_exceeded":
@@ -177,6 +188,16 @@ export function RunConsoleView({
   const [noteContent, setNoteContent] = useState("");
   const [pendingBeats, setPendingBeats] = useState<ChapterBeatsData | null>(null);
   const [savingBeats, setSavingBeats] = useState(false);
+  const [showExtendPanel, setShowExtendPanel] = useState(false);
+  const [extendTargetChapters, setExtendTargetChapters] = useState(
+    Math.min(2000, overview.config.targetTotalChapters + overview.config.chaptersPerVolume * 2),
+  );
+  const [extendSerialMode, setExtendSerialMode] = useState<SerialMode>(
+    overview.config.serialMode ?? "fixed",
+  );
+  const [extendDirectionHint, setExtendDirectionHint] = useState("");
+  const [extendPlanNow, setExtendPlanNow] = useState(false);
+  const [extending, setExtending] = useState(false);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   const isRunning = job?.status === "running";
@@ -187,6 +208,13 @@ export function RunConsoleView({
   useEffect(() => {
     setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
   }, [slug, overview.config.style.narrativeMode]);
+
+  useEffect(() => {
+    setExtendTargetChapters(
+      Math.min(2000, overview.config.targetTotalChapters + overview.config.chaptersPerVolume * 2),
+    );
+    setExtendSerialMode(overview.config.serialMode ?? "fixed");
+  }, [slug, overview.config.targetTotalChapters, overview.config.chaptersPerVolume, overview.config.serialMode]);
 
   useEffect(() => {
     api
@@ -240,6 +268,38 @@ export function RunConsoleView({
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingMode(false);
+    }
+  };
+
+  const handleExtendNovel = async (override?: {
+    addVolumes?: number;
+    newTargetTotalChapters?: number;
+    serialMode?: SerialMode;
+    planNextSagaNow?: boolean;
+  }) => {
+    setExtending(true);
+    setNotice(null);
+    try {
+      const res = await api.extendNovel(slug, {
+        addVolumes: override?.addVolumes,
+        newTargetTotalChapters:
+          override?.addVolumes !== undefined
+            ? undefined
+            : (override?.newTargetTotalChapters ?? extendTargetChapters),
+        serialMode: override?.serialMode ?? extendSerialMode,
+        directionHint: extendDirectionHint.trim() || undefined,
+        planNextSagaNow: override?.planNextSagaNow ?? extendPlanNow,
+      });
+      setNotice(
+        `篇幅已更新：${res.previousTargetTotalChapters} → ${res.targetTotalChapters} 章（${res.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}，已规划 ${res.plannedVolumes} 卷${res.addedPlannedVolumes > 0 ? `，本次新增规划 +${res.addedPlannedVolumes} 卷` : ""}）。`,
+      );
+      setExtendDirectionHint("");
+      setShowExtendPanel(false);
+      onRefreshOverview();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExtending(false);
     }
   };
 
@@ -348,18 +408,116 @@ export function RunConsoleView({
               全自动创作控制台（后台运行，手机锁屏不断线）
             </h2>
             <p className="mt-0.5 text-xs text-stone-500">
-              当前进度：{overview.runState.completedChapters} / {overview.config.targetTotalChapters} 章 ·
-              累计 {(overview.stats.totalWords / 10000).toFixed(2)} 万字 · 缓存命中 {cacheHitPct}% ·
-              已用 ${usage.estimatedCostUsd.toFixed(4)}
+              当前进度：{overview.runState.completedChapters} / {overview.config.targetTotalChapters} 章（已规划 {overview.bookOutline.volumes.length} 卷 ·{" "}
+              {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}） · 累计{" "}
+              {(overview.stats.totalWords / 10000).toFixed(2)} 万字 · 缓存命中 {cacheHitPct}% · 已用 $
+              {usage.estimatedCostUsd.toFixed(4)}
             </p>
           </div>
-          {isRunning && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {job.stopRequested ? "将在本章结束后安全暂停..." : "引擎运行中"}
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {!isRunning && (
+              <button
+                type="button"
+                onClick={() => setShowExtendPanel((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+              >
+                <Plus className="h-3.5 w-3.5 text-amber-600" />
+                {showExtendPanel ? "收起篇幅扩容" : "追加新卷 / 扩容"}
+              </button>
+            )}
+            {isRunning && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {job.stopRequested ? "将在本章结束后安全暂停..." : "引擎运行中"}
+              </span>
+            )}
+          </div>
         </div>
+
+        {showExtendPanel && !isRunning && (
+          <div className="mt-3.5 space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-stone-900">
+                  动态扩容 / 滚动篇章规划（最高支持 2000 章）
+                </div>
+                <div className="mt-0.5 text-[11px] text-stone-600">
+                  当前目标 {overview.config.targetTotalChapters} 章（每卷 {overview.config.chaptersPerVolume} 章），已规划至第 {overview.bookOutline.volumes.length} 卷。超过已规划卷数时引擎会自动滚动规划下一大篇章，也可在此指定方向提前规划。
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 3, 5].map((vCount) => (
+                  <button
+                    key={vCount}
+                    type="button"
+                    disabled={extending}
+                    onClick={() => void handleExtendNovel({ addVolumes: vCount, planNextSagaNow: false })}
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    +{vCount} 卷（+{vCount * overview.config.chaptersPerVolume} 章）
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  新目标总章数 (最高 2000)
+                </label>
+                <input
+                  type="number"
+                  min={Math.max(3, overview.runState.completedChapters)}
+                  max={2000}
+                  value={extendTargetChapters}
+                  onChange={(e) => setExtendTargetChapters(Number(e.target.value))}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  连载收官策略
+                </label>
+                <select
+                  value={extendSerialMode}
+                  onChange={(e) => setExtendSerialMode(e.target.value as SerialMode)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="ongoing">开放长连载（卷末不强制大结局）</option>
+                  <option value="fixed">固定终卷（到达目标章数即收官）</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <label className="inline-flex items-center gap-1.5 pb-1.5 text-[11px] text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={extendPlanNow}
+                    onChange={(e) => setExtendPlanNow(e.target.checked)}
+                  />
+                  立即调用 Architect 规划下一篇章卷纲
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={extendDirectionHint}
+                onChange={(e) => setExtendDirectionHint(e.target.value)}
+                placeholder="（选填，勾「立即规划」时生效）下一大篇章走向提示：如主角北上王都、换地图揭开教廷秘密…"
+                className="min-w-[220px] flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <button
+                type="button"
+                disabled={extending}
+                onClick={() => void handleExtendNovel()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                {extending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {extending ? "更新中…" : "确认更新篇幅"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {notice && (
           <div className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
@@ -430,7 +588,7 @@ export function RunConsoleView({
               <input
                 type="number"
                 min={1}
-                max={100}
+                max={200}
                 disabled={isRunning}
                 value={chaptersToRun}
                 onChange={(e) => setChaptersToRun(Math.max(1, Number(e.target.value)))}

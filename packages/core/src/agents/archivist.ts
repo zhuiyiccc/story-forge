@@ -1,4 +1,5 @@
 import {
+  SagaSummarySchema,
   StateExtractionDiffSchema,
   VolumeSummarySchema,
   type CanonicalFact,
@@ -6,10 +7,12 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
+  type SagaSummary,
   type StateExtractionDiff,
   type TimelineState,
   type VolumeOutline,
   type VolumeSummary,
+  type WorldLedger,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
@@ -17,6 +20,12 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
+import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
+import {
+  selectActiveCharactersForContext,
+  selectRelevantCanonicalFacts,
+  selectRelevantForeshadowing,
+} from "../core/memory-selector.js";
 import { ARCHIVIST_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
 function buildStateDiffHint(currentVolumeNumber: number): string {
@@ -33,6 +42,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "id": "现有角色id",
       "gender": "male | female (仅当原档案为 unknown 且本章正文已明确性别时补充，否则省略)",
       "status": "alive | injured | missing | dead | captured (无变化可省略)",
+      "faction": "所属势力或阵营(仅变化或首次明确时填写，否则省略)",
       "location": "新地点(无变化可省略)",
       "currentGoal": "新目标(无变化可省略)",
       "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，禁止塞入整句笔记或已丢弃物品)"],
@@ -68,7 +78,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
     { "id": "现有伏笔id如fs_001", "status": "hinted | resolved | abandoned", "clueAdd": "新进展", "resolutionNote": "回收或关闭说明" }
   ],
   "canonicalFactsAdd": [
-    { "category": "timeline | number | rule | identity | item_custody | location", "fact": "本章首次确立的全书硬事实(如精确案号/时间戳/人物年龄学段/关键道具当前持有者，0-4条)" }
+    { "category": "timeline | number | rule | identity | item_custody | location", "fact": "本章首次确立的全书硬事实(0-4条)", "pinned": false, "entities": ["关联人名或地名(可选)"] }
   ],
   "canonicalFactsSupersede": [
     { "id": "旧硬事实id如cf_001", "reason": "仅当原道具归属变更或旧信息被推翻时填写" }
@@ -78,7 +88,8 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
     "newTimeOfDay": "深夜(若跨天/次日/过午夜，daysElapsed必须>=1)",
     "majorEventNote": "若发生重大事件可记一句，否则省略"
   }
-}`;
+}
+注：只有关乎全书长程核心铁律/主角身世/世界底层规则的硬事实才将 pinned 设为 true（常规临时信息保持 false 或省略）。`;
 }
 
 const VOLUME_SUMMARY_HINT = `{
@@ -86,7 +97,23 @@ const VOLUME_SUMMARY_HINT = `{
   "title": "卷名",
   "chapterRange": [1, 20],
   "summary": "300-500字本卷高度浓缩总结",
-  "majorConsequences": ["改变全书格局的关键后果1", "关键后果2"]
+  "majorConsequences": ["改变全书格局的关键后果1", "关键后果2"],
+  "worldProgression": {
+    "currentStage": "本卷结束后故事所处主舞台/阶段(有切换则更新)",
+    "protagonistTier": "本卷结束后主角最新阶位/实力/身份",
+    "factionsUpsert": [{ "id": "fac_1", "name": "势力名", "stance": "ally | hostile | neutral | fallen", "territory": "据点", "powerLevel": "现状", "notes": "本卷变化", "lastUpdatedVolume": 1 }],
+    "regionsUpsert": [{ "id": "reg_1", "name": "地域名", "controller": "控制方", "status": "当前局势", "notes": "关键变更" }]
+  }
+}`;
+
+const SAGA_SUMMARY_HINT = `{
+  "sagaNumber": 1,
+  "title": "本大篇章总称(4-12字)",
+  "volumeRange": [1, 4],
+  "chapterRange": [1, 80],
+  "summary": "350-600字跨卷大事纪，高度提炼主线演进、核心胜负与世界变化",
+  "permanentWorldChanges": ["不可逆的格局/势力/规则变化1", "变化2"],
+  "keyCharacterArcs": ["核心人物成长/阵亡/反目归宿1", "人物弧光2"]
 }`;
 
 export interface ExtractStateInput {
@@ -104,21 +131,51 @@ export async function extractChapterStateDiff(
   input: ExtractStateInput,
 ): Promise<{ diff: StateExtractionDiff; reasoning?: string }> {
   const stateDiffHint = buildStateDiffHint(input.beats.volumeNumber);
-  const existingChars = input.characters
+  const queryTexts = [
+    input.beats.title,
+    input.beats.coreConflict ?? "",
+    ...input.beats.featuredCharacters,
+    ...input.beats.beats.map((b) => `${b.sceneLocation} ${b.characters.join(" ")}`),
+    input.finalBody.slice(0, 1200),
+  ];
+  const { detailed: activeChars, dormantIndex } = selectActiveCharactersForContext({
+    characters: input.characters,
+    currentChapter: input.beats.chapterNumber,
+    featuredNamesOrIds: input.beats.featuredCharacters,
+    queryTexts,
+    maxDetailed: 24,
+  });
+
+  const existingChars = activeChars
     .map((c) => {
       const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
-      return `- ${c.id} | ${c.name}(性别:${g}) | 状态:${c.status} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
+      const fac = c.faction ? ` | 势力:${c.faction}` : "";
+      return `- ${c.id} | ${c.name}(性别:${g}) | 状态:${c.status}${fac} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
     })
     .join("\n");
 
-  const openFs = input.foreshadowing
-    .filter((f) => f.status === "open" || f.status === "hinted")
+  const dormantCharsSummary =
+    dormantIndex.length > 0
+      ? dormantIndex
+          .map((c) => `${c.id}:${c.name}(${c.role}/${c.status}${c.faction ? `/${c.faction}` : ""})`)
+          .join("，")
+      : "";
+
+  const openFs = selectRelevantForeshadowing({
+    foreshadowing: input.foreshadowing,
+    currentVolume: input.beats.volumeNumber,
+    queryTexts,
+    maxItems: 25,
+  })
     .map((f) => `- ${f.id}（第${f.plantedChapter}章，${f.status}）：${f.summary}`)
     .join("\n");
 
-  const activeCanonicalFacts = (input.canonicalFacts ?? [])
-    .filter((f) => f.status === "active")
-    .map((f) => `- ${f.id}（${f.category}，第${f.sourceChapter}章）：${f.fact}`)
+  const activeCanonicalFacts = selectRelevantCanonicalFacts({
+    facts: input.canonicalFacts ?? [],
+    queryTexts,
+    maxTotal: 45,
+  })
+    .map((f) => `- ${f.id}（${f.category}${f.pinned ? "/永驻" : ""}，第${f.sourceChapter}章）：${f.fact}`)
     .join("\n");
 
   const closingDirective = input.closingContext
@@ -129,13 +186,18 @@ export async function extractChapterStateDiff(
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
     closingDirective ? `\n${closingDirective}` : "",
     "",
-    "【现有角色清单（更新时请使用精确 id）】",
+    "【当前活跃/关联角色清单（更新时请使用精确 id）】",
     existingChars || "无",
+    ...(dormantCharsSummary
+      ? [
+          `【暂离/已退场老角色索引（若本章再度出场请复用其原 id，严禁重复新建）】：${dormantCharsSummary}`,
+        ]
+      : []),
     "",
-    "【当前未回收伏笔清单（更新时请使用精确 id）】",
+    "【相关未回收伏笔清单（更新时请使用精确 id）】",
     openFs || "无",
     "",
-    "【当前已确立的全书硬事实档案（勿重复新增，仅在变更/推翻时用 canonicalFactsSupersede）】",
+    "【当前关键全书硬事实档案（勿重复新增，仅在变更/推翻时用 canonicalFactsSupersede）】",
     activeCanonicalFacts || "无",
     "",
     `================ 第 ${input.beats.chapterNumber} 章《${input.beats.title}》终稿正文 ================`,
@@ -167,16 +229,20 @@ export async function summarizeCompletedVolume(input: {
   gateway: LLMGateway;
   volumeOutline: VolumeOutline;
   chapterSummaries: ChapterSummary[];
+  currentWorldLedger?: WorldLedger | null;
 }): Promise<{ summary: VolumeSummary; reasoning?: string }> {
   const inVol = input.chapterSummaries.filter(
     (s) => s.volumeNumber === input.volumeOutline.volumeNumber,
   );
   const startCh = inVol[0]?.chapterNumber ?? 1;
   const endCh = inVol[inVol.length - 1]?.chapterNumber ?? startCh;
+  const ledgerText = formatWorldLedgerForPrompt(input.currentWorldLedger);
 
   const userPrompt = [
-    `请为已完结的第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》（第 ${startCh}-${endCh} 章）生成紧凑卷级总结：`,
+    `请为已完结的第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》（第 ${startCh}-${endCh} 章）生成紧凑卷级总结，并同步提炼本卷引起的主舞台/主角阶位/势力与地域版图演进（worldProgression）：`,
+    ...(ledgerText ? ["", "【本卷开始前的世界与势力账本】", ledgerText] : []),
     "",
+    "【本卷各章摘要】",
     inVol.map((s) => `- 第${s.chapterNumber}章《${s.title}》：${s.summary}`).join("\n"),
     "",
     "严格按以下 JSON 结构输出：",
@@ -197,6 +263,56 @@ export async function summarizeCompletedVolume(input: {
 
   return {
     summary: result.data,
+    reasoning: result.reasoningContent,
+  };
+}
+
+export async function summarizeCompletedSaga(input: {
+  gateway: LLMGateway;
+  sagaNumber: number;
+  volumes: VolumeSummary[];
+  currentWorldLedger?: WorldLedger | null;
+}): Promise<{ sagaSummary: SagaSummary; reasoning?: string }> {
+  const sorted = [...input.volumes].sort((a, b) => a.volumeNumber - b.volumeNumber);
+  const firstVol = sorted[0]?.volumeNumber ?? 1;
+  const lastVol = sorted[sorted.length - 1]?.volumeNumber ?? firstVol;
+  const firstCh = sorted[0]?.chapterRange[0] ?? 1;
+  const lastCh = sorted[sorted.length - 1]?.chapterRange[1] ?? firstCh;
+  const ledgerText = formatWorldLedgerForPrompt(input.currentWorldLedger);
+
+  const userPrompt = [
+    `请将已完结的第 ${firstVol} 至第 ${lastVol} 卷（第 ${firstCh}–${lastCh} 章）压缩归档为第 ${input.sagaNumber} 大篇章大事纪，供后续数百章长程记忆复用：`,
+    ...(ledgerText ? ["", "【当前世界与势力版图】", ledgerText] : []),
+    "",
+    "【待压缩的各卷总结】",
+    ...sorted.map(
+      (v) =>
+        `- 第${v.volumeNumber}卷《${v.title}》（${v.chapterRange[0]}-${v.chapterRange[1]}章）：${v.summary}｜关键后果：${v.majorConsequences.join("；") || "无"}`,
+    ),
+    "",
+    "严格按以下 JSON 结构输出：",
+    SAGA_SUMMARY_HINT,
+  ].join("\n");
+
+  const result = await generateStructured({
+    gateway: input.gateway,
+    role: "archivist",
+    messages: [
+      { role: "system", content: ARCHIVIST_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    schema: SagaSummarySchema,
+    schemaHint: SAGA_SUMMARY_HINT,
+    label: `archivist:saga-${input.sagaNumber}`,
+  });
+
+  return {
+    sagaSummary: {
+      ...result.data,
+      sagaNumber: input.sagaNumber,
+      volumeRange: [firstVol, lastVol],
+      chapterRange: [firstCh, lastCh],
+    },
     reasoning: result.reasoningContent,
   };
 }

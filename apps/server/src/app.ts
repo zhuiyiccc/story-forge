@@ -20,6 +20,7 @@ import {
   ProviderConfigSchema,
   StoryOrchestrator,
   StoryProposalSchema,
+  WorldLedgerSchema,
   createDefaultNovelConfig,
   extractEntityWhitelist,
   generateStoryProposals,
@@ -138,8 +139,9 @@ const CreateNovelBodySchema = z.object({
   title: z.string().min(1),
   genre: z.string().min(1),
   premise: z.string().min(5),
-  targetTotalChapters: z.number().int().min(3).max(500).default(30),
-  chaptersPerVolume: z.number().int().min(3).max(50).default(15),
+  targetTotalChapters: z.number().int().min(3).max(2000).default(30),
+  chaptersPerVolume: z.number().int().min(3).max(100).default(15),
+  serialMode: z.enum(["fixed", "ongoing"]).default("fixed"),
   volumeClosingWindow: z.number().int().min(1).max(3).default(1),
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
@@ -154,12 +156,20 @@ const CreateNovelBodySchema = z.object({
   selectedProposal: StoryProposalSchema.optional(),
 });
 
+const ExtendNovelBodySchema = z.object({
+  addVolumes: z.number().int().min(1).max(50).optional(),
+  newTargetTotalChapters: z.number().int().min(3).max(2000).optional(),
+  serialMode: z.enum(["fixed", "ongoing"]).optional(),
+  directionHint: z.string().max(1500).optional(),
+  planNextSagaNow: z.boolean().default(false),
+});
+
 const GenerateProposalsBodySchema = z.object({
   idea: z.string().min(4, "请至少输入 4 个字的创意方向"),
   genre: z.string().max(60).optional(),
   title: z.string().max(100).optional(),
-  targetTotalChapters: z.number().int().min(3).max(500).default(60),
-  chaptersPerVolume: z.number().int().min(3).max(50).default(15),
+  targetTotalChapters: z.number().int().min(3).max(2000).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(100).default(15),
   count: z.number().int().min(2).max(4).default(3),
   refinementHint: z.string().max(600).optional(),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
@@ -253,8 +263,8 @@ const ImportDraftBodySchema = z.object({
   genre: z.string().min(1).max(60),
   premise: z.string().min(5).max(2000),
   rawText: z.string().min(20),
-  targetTotalChapters: z.number().int().min(3).max(500).default(60),
-  chaptersPerVolume: z.number().int().min(3).max(50).default(15),
+  targetTotalChapters: z.number().int().min(3).max(2000).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(100).default(15),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
   maxBudgetUsd: z.number().positive().default(5),
   worldMarkdown: z.string().optional(),
@@ -284,8 +294,8 @@ const ImportLocalFolderBodySchema = z.object({
   looseSlug: z.string().max(60).optional(),
   looseGenre: z.string().max(60).optional(),
   loosePremise: z.string().max(2000).optional(),
-  targetTotalChapters: z.number().int().min(3).max(500).optional(),
-  chaptersPerVolume: z.number().int().min(3).max(50).optional(),
+  targetTotalChapters: z.number().int().min(3).max(2000).optional(),
+  chaptersPerVolume: z.number().int().min(3).max(100).optional(),
   pov: z.enum(["third_limited", "first_person"]).optional(),
   maxBudgetUsd: z.number().positive().optional(),
 });
@@ -305,8 +315,8 @@ const ImportFolderFilesBodySchema = z.object({
   looseSlug: z.string().max(60).optional(),
   looseGenre: z.string().max(60).optional(),
   loosePremise: z.string().max(2000).optional(),
-  targetTotalChapters: z.number().int().min(3).max(500).optional(),
-  chaptersPerVolume: z.number().int().min(3).max(50).optional(),
+  targetTotalChapters: z.number().int().min(3).max(2000).optional(),
+  chaptersPerVolume: z.number().int().min(3).max(100).optional(),
   pov: z.enum(["third_limited", "first_person"]).optional(),
   maxBudgetUsd: z.number().positive().optional(),
 });
@@ -320,7 +330,7 @@ const MediaGenerateOrUploadSchema = z.object({
 });
 
 const RunNovelBodySchema = z.object({
-  chapters: z.number().int().min(1).max(100).default(1),
+  chapters: z.number().int().min(1).max(200).default(1),
   resume: z.boolean().default(true),
   outlineOnly: z.boolean().default(false),
   directorNote: z.string().max(1500).optional(),
@@ -959,6 +969,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       premise: body.premise,
       targetTotalChapters: body.targetTotalChapters,
       chaptersPerVolume: body.chaptersPerVolume,
+      serialMode: body.serialMode,
       pov: body.pov,
       narrativeMode: body.narrativeMode,
       baseURL: env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com",
@@ -1550,7 +1561,36 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json({ ok: true, style: nextConfig.style });
   });
 
-  // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Audits, Volume Summaries)
+  // 8d. Extend target chapters / serialMode / optionally roll out next Saga outline (supports 500-2000 chapters)
+  app.post("/api/novels/:slug/extend", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先等待结束或安全暂停后再调整篇幅" }, 409);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const parsed = ExtendNovelBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "扩容参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const config = await repo.readConfig();
+    const gateway = makeGateway(config);
+    const orchestrator = new StoryOrchestrator(repo, gateway);
+    try {
+      const result = await orchestrator.extendNovel({
+        addVolumes: parsed.data.addVolumes,
+        newTargetTotalChapters: parsed.data.newTargetTotalChapters,
+        serialMode: parsed.data.serialMode,
+        directionHint: parsed.data.directionHint,
+        planNextSagaNow: parsed.data.planNextSagaNow,
+      });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Audits, Volume/Saga Summaries, World Ledger)
   app.get("/api/novels/:slug/memory", async (c) => {
     const slug = c.req.param("slug");
     const repo = getRepo(slug);
@@ -1564,6 +1604,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
       timeline,
       audits,
       volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      snapshotChapters,
     ] = await Promise.all([
       repo.readCharacters(),
       repo.readForeshadowing(),
@@ -1572,6 +1615,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
       repo.readTimeline(),
       repo.listAuditReports(),
       repo.readVolumeSummaries(),
+      repo.readSagaSummaries(),
+      repo.readWorldLedger(),
+      repo.listSnapshotChapters(),
     ]);
 
     return c.json({
@@ -1582,7 +1628,27 @@ export function createServerApp(options: ServerAppOptions): Hono {
       timeline,
       audits,
       volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      snapshotChapters,
     });
+  });
+
+  // 9a-2. Save Living World & Faction Ledger
+  app.put("/api/novels/:slug/world-ledger", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改势力与世界账本" }, 409);
+    }
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = WorldLedgerSchema.safeParse(raw?.worldLedger ?? raw);
+    if (!parsed.success) {
+      return c.json({ error: "世界与势力账本校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeWorldLedger(parsed.data);
+    return c.json({ ok: true, worldLedger: parsed.data });
   });
 
   // 9b. Canonical Hard Facts Ledger (read & save)

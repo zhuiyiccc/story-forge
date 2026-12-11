@@ -12,7 +12,7 @@ export const StoryProposalSchema = z.object({
   protagonistSetup: z.string().min(1),
   conflictAndRevealStrategy: z.string().min(1),
   openingThreeChapters: z.array(z.string().min(1)).min(1).max(3),
-  volumeArcs: z.array(z.string().min(1)).min(1).max(6),
+  volumeArcs: z.array(z.string().min(1)).min(1).max(10),
   toneKeywords: z.array(z.string().min(1)).min(2).max(6),
 });
 
@@ -44,23 +44,27 @@ export const EmotionalBeatSchema = z.enum([
   "climax_closure", // 卷高潮正面清算与收束
 ]);
 
+export const BookOutlineVolumeSchema = z.object({
+  volumeNumber: z.number().int().positive(),
+  title: z.string().min(1),
+  chapterRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+  goal: z.string().min(1),
+  climax: z.string().min(1),
+  keyTurningPoint: z.string().min(1),
+});
+
 export const BookOutlineSchema = z.object({
   premise: z.string().min(1),
   theme: z.string().min(1),
   protagonistArc: z.string().min(1),
   endingAnchor: z.string().min(1),
-  volumes: z
-    .array(
-      z.object({
-        volumeNumber: z.number().int().positive(),
-        title: z.string().min(1),
-        chapterRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
-        goal: z.string().min(1),
-        climax: z.string().min(1),
-        keyTurningPoint: z.string().min(1),
-      }),
-    )
-    .min(1),
+  volumes: z.array(BookOutlineVolumeSchema).min(1),
+});
+
+export const BookOutlineSagaExtensionSchema = z.object({
+  updatedProtagonistArc: z.string().optional(),
+  updatedEndingAnchor: z.string().optional(),
+  newVolumes: z.array(BookOutlineVolumeSchema).min(1).max(8),
 });
 
 export const VolumeOutlineSchema = z.object({
@@ -156,7 +160,9 @@ export type StoryProposalBatch = z.infer<typeof StoryProposalBatchSchema>;
 export type OpeningType = z.infer<typeof OpeningTypeSchema>;
 export type EndingType = z.infer<typeof EndingTypeSchema>;
 export type EmotionalBeat = z.infer<typeof EmotionalBeatSchema>;
+export type BookOutlineVolume = z.infer<typeof BookOutlineVolumeSchema>;
 export type BookOutline = z.infer<typeof BookOutlineSchema>;
+export type BookOutlineSagaExtension = z.infer<typeof BookOutlineSagaExtensionSchema>;
 export type VolumeOutline = z.infer<typeof VolumeOutlineSchema>;
 export type ChapterBeat = z.infer<typeof ChapterBeatSchema>;
 export type ChapterBeats = z.infer<typeof ChapterBeatsSchema>;

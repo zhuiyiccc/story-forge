@@ -772,7 +772,7 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
                 <input
                   type="number"
                   min={5}
-                  max={500}
+                  max={2000}
                   value={targetTotalChapters}
                   onChange={(e) => setTargetTotalChapters(Number(e.target.value))}
                   className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
@@ -783,7 +783,7 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
                 <input
                   type="number"
                   min={5}
-                  max={50}
+                  max={100}
                   value={chaptersPerVolume}
                   onChange={(e) => setChaptersPerVolume(Number(e.target.value))}
                   className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"

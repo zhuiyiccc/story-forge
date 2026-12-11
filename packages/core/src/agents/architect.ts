@@ -1,18 +1,23 @@
 import {
+  BookOutlineSagaExtensionSchema,
   InitialProjectBundleSchema,
   StoryProposalBatchSchema,
   VolumeOutlineSchema,
   type BookOutline,
+  type BookOutlineSagaExtension,
   type InitialProjectBundle,
   type NarrativeMode,
   type NovelConfig,
+  type SagaSummary,
   type StoryProposal,
   type VolumeOutline,
   type VolumeSummary,
+  type WorldLedger,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
 import {
   ARCHITECT_SYSTEM_PROMPT,
   PROPOSAL_SYSTEM_PROMPT,
@@ -86,7 +91,23 @@ const INITIAL_BUNDLE_HINT = `{
     }
   ],
   "initialTimeline": { "currentDay": 1, "timeOfDay": "清晨", "seasonOrDate": "深秋" },
+  "initialWorldLedger": {
+    "currentStage": "开局主舞台名称与局面(如 边陲裂地/初入秩序)",
+    "protagonistTier": "主角开局实力/地位档位",
+    "powerLadderSummary": "世界实力或地位阶梯概览(可选)",
+    "factions": [{ "id": "fac_1", "name": "势力名", "stance": "neutral | hostile | ally", "territory": "据点", "powerLevel": "实力描述", "notes": "当前动向", "lastUpdatedVolume": 1 }],
+    "regions": [{ "id": "reg_1", "name": "地域名", "controller": "控制方", "status": "局势", "notes": "特征" }],
+    "updatedAtVolume": 1
+  },
   "whitelistEntities": ["专有地名", "势力名", "核心术语"]
+}`;
+
+const SAGA_EXTENSION_HINT = `{
+  "updatedProtagonistArc": "结合前期演变更新后的主角长线弧光(可选，无需改动可省略)",
+  "updatedEndingAnchor": "结合格局升级微调后的终局锚点(可选，无需改动可省略)",
+  "newVolumes": [
+    { "volumeNumber": 5, "title": "新卷名", "chapterRange": [81, 100], "goal": "本卷升级后的核心目标与新舞台", "climax": "本卷正面大高潮", "keyTurningPoint": "改变格局的关键转折" }
+  ]
 }`;
 
 const NEXT_VOLUME_HINT = `{
@@ -179,8 +200,12 @@ export async function generateInitialProjectBundle(
   config: NovelConfig,
   options?: { selectedProposal?: StoryProposal },
 ): Promise<{ bundle: InitialProjectBundle; reasoning?: string }> {
-  const numVolumes = Math.max(1, Math.ceil(config.targetTotalChapters / config.chaptersPerVolume));
+  const totalVolumes = Math.max(1, Math.ceil(config.targetTotalChapters / config.chaptersPerVolume));
+  const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
+  const initialPlannedVolumes =
+    totalVolumes > sagaHorizon + 1 ? Math.min(totalVolumes, sagaHorizon) : totalVolumes;
   const vol1End = Math.min(config.targetTotalChapters, config.chaptersPerVolume);
+  const isRollingLongSerial = totalVolumes > initialPlannedVolumes;
 
   const userPrompt = [
     `请为以下中长篇小说创建完整初始设定与第一卷大纲：`,
@@ -188,7 +213,12 @@ export async function generateInitialProjectBundle(
     `- 题材：${config.genre}`,
     `- 创意种子：${config.premise}`,
     `- 叙事人称：${config.style.pov === "first_person" ? "第一人称" : "第三人称限知视角"}`,
-    `- 预计总章数：${config.targetTotalChapters} 章（分 ${numVolumes} 卷，每卷约 ${config.chaptersPerVolume} 章）`,
+    `- 预计总章数：${config.targetTotalChapters} 章（预计共 ${totalVolumes} 卷，每卷约 ${config.chaptersPerVolume} 章${config.serialMode === "ongoing" ? "，开放式长连载模式" : ""}）`,
+    ...(isRollingLongSerial
+      ? [
+          `- 【超长篇滚动篇章规划】本书体量较大（共 ${totalVolumes} 卷），本次 bookOutline.volumes 只需精细规划**第一大篇章（第 1 至第 ${initialPlannedVolumes} 卷，覆盖第 1–${Math.min(config.targetTotalChapters, initialPlannedVolumes * config.chaptersPerVolume)} 章）**，严禁把 10+ 卷写成空泛流水账；后续大篇章将在进入下一阶段时由 Architect 结合真实剧情演进滚动规划。`,
+        ]
+      : []),
     ...(options?.selectedProposal
       ? ["", formatSelectedProposalDirective(options.selectedProposal)]
       : []),
@@ -198,7 +228,7 @@ export async function generateInitialProjectBundle(
     `要求：`,
     `1. 第一卷覆盖第 1 至第 ${vol1End} 章，生成全部 ${vol1End} 条 chapterSketches，相邻章因果紧咬、冲突模式多样，前 3 章内完成首次明确破局回报。`,
     `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples。`,
-    `3. 为本书量身撰写 worldMarkdown 与 styleGuideMarkdown，贴合本题材本身的气质与读者体验。`,
+    `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldLedger（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
     "",
     "请严格输出符合以下结构的纯 JSON：",
     INITIAL_BUNDLE_HINT,
@@ -228,11 +258,97 @@ export async function generateInitialProjectBundle(
   };
 }
 
+export async function extendBookOutlineSaga(input: {
+  gateway: LLMGateway;
+  worldBible: string;
+  bookOutline: BookOutline;
+  sagaSummaries: SagaSummary[];
+  recentVolumeSummaries: VolumeSummary[];
+  worldLedger?: WorldLedger | null;
+  openForeshadowingSummary: string;
+  fromVolume: number;
+  toVolume: number;
+  chaptersPerVolume: number;
+  targetTotalChapters: number;
+  serialMode?: "fixed" | "ongoing";
+  userDirectionHint?: string;
+  narrativeMode?: NarrativeMode;
+}): Promise<{ extension: BookOutlineSagaExtension; reasoning?: string }> {
+  const worldLedgerText = formatWorldLedgerForPrompt(input.worldLedger);
+  const volumePlanSpec: string[] = [];
+  for (let v = input.fromVolume; v <= input.toVolume; v++) {
+    const s = (v - 1) * input.chaptersPerVolume + 1;
+    const e = Math.min(input.targetTotalChapters, v * input.chaptersPerVolume);
+    volumePlanSpec.push(`- 第 ${v} 卷：第 ${s}–${e} 章`);
+  }
+
+  const userPrompt = [
+    `本书进入超长篇滚动篇章规划，请为接下来的 **第 ${input.fromVolume} 至第 ${input.toVolume} 卷** 规划新一轮大篇章卷纲：`,
+    ...volumePlanSpec,
+    `全书目标总章数：${input.targetTotalChapters} 章${input.serialMode === "ongoing" ? "（开放式连载，本阶段结束后仍可继续拓展新篇章）" : ""}`,
+    ...(input.userDirectionHint?.trim()
+      ? ["", `【作者指定的新篇章走向（最高优先级）】${input.userDirectionHint.trim()}`]
+      : []),
+    "",
+    formatNarrativeModeSystemDirective(input.narrativeMode),
+    "",
+    "【世界观摘要】",
+    input.worldBible.slice(0, 2200),
+    "",
+    `【原总纲主轴】核心卖点：${input.bookOutline.premise}｜主角弧线：${input.bookOutline.protagonistArc}｜终局锚点：${input.bookOutline.endingAnchor}`,
+    ...(worldLedgerText ? ["", "【当前活世界与势力版图账本】", worldLedgerText] : []),
+    ...(input.sagaSummaries.length > 0
+      ? [
+          "",
+          "【历史大篇章大事纪】",
+          ...input.sagaSummaries.map(
+            (s) =>
+              `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷）：${s.summary}｜永久格局变化：${s.permanentWorldChanges.join("；") || "无"}`,
+          ),
+        ]
+      : []),
+    "",
+    "【近期已完结卷总结】",
+    input.recentVolumeSummaries
+      .slice(-4)
+      .map((v) => `- 第${v.volumeNumber}卷《${v.title}》：${v.summary}`)
+      .join("\n") || "无",
+    "",
+    "【当前未回收的核心伏笔】",
+    input.openForeshadowingSummary || "无",
+    "",
+    "要求：",
+    "1. 新篇章必须实现**格局升级、换舞台或引入更高层级的势力/规则矛盾**，严禁重复前几卷打过的同类对手与套路。",
+    "2. 合理分配长线伏笔的推进与回收窗口，确保每卷都有独立鲜明的高潮清算。",
+    "严格输出以下 JSON 结构：",
+    SAGA_EXTENSION_HINT,
+  ].join("\n");
+
+  const result = await generateStructured({
+    gateway: input.gateway,
+    role: "architect",
+    messages: [
+      { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    schema: BookOutlineSagaExtensionSchema,
+    schemaHint: SAGA_EXTENSION_HINT,
+    label: `architect:saga-v${input.fromVolume}-${input.toVolume}`,
+  });
+
+  return {
+    extension: result.data,
+    reasoning: result.reasoningContent,
+  };
+}
+
 export async function generateNextVolumeOutline(input: {
   gateway: LLMGateway;
   worldBible: string;
   bookOutline: BookOutline;
   volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger | null;
   volumeNumber: number;
   startChapter: number;
   endChapter: number;
@@ -240,6 +356,15 @@ export async function generateNextVolumeOutline(input: {
   narrativeMode?: NarrativeMode;
 }): Promise<{ volumeOutline: VolumeOutline; reasoning?: string }> {
   const volMeta = input.bookOutline.volumes.find((v) => v.volumeNumber === input.volumeNumber);
+  const worldLedgerText = formatWorldLedgerForPrompt(input.worldLedger);
+  const sagaCoveredEnd = (input.sagaSummaries ?? []).reduce(
+    (max, s) => Math.max(max, s.volumeRange[1]),
+    0,
+  );
+  const recentVolSummaries = input.volumeSummaries.filter(
+    (v) => v.volumeNumber > sagaCoveredEnd || v.volumeNumber >= input.volumeNumber - 3,
+  );
+
   const userPrompt = [
     `请根据以下全书总纲与前卷演进，生成第 ${input.volumeNumber} 卷的详细分卷大纲（覆盖第 ${input.startChapter} 至第 ${input.endChapter} 章）：`,
     "",
@@ -252,14 +377,25 @@ export async function generateNextVolumeOutline(input: {
     volMeta
       ? `卷名：《${volMeta.title}》｜目标：${volMeta.goal}｜高潮：${volMeta.climax}｜转折：${volMeta.keyTurningPoint}`
       : `第 ${input.volumeNumber} 卷，承接前卷向结局锚点「${input.bookOutline.endingAnchor}」推进。`,
+    ...(worldLedgerText ? ["", "【当前活世界与势力版图（换地图/阶位演进基准）】", worldLedgerText] : []),
+    ...(input.sagaSummaries && input.sagaSummaries.length > 0
+      ? [
+          "",
+          "【历史篇章大事纪（压缩记忆）】",
+          ...input.sagaSummaries.map(
+            (s) =>
+              `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷）：${s.summary}`,
+          ),
+        ]
+      : []),
     "",
-    "【前卷总结】",
-    input.volumeSummaries.map((v) => `- 第${v.volumeNumber}卷《${v.title}》：${v.summary}`).join("\n") || "无",
+    "【近期前卷总结】",
+    recentVolSummaries.map((v) => `- 第${v.volumeNumber}卷《${v.title}》：${v.summary}`).join("\n") || "无",
     "",
     "【当前尚未回收的伏笔】",
     input.openForeshadowingSummary || "无",
     "",
-    `要求：为第 ${input.startChapter} 至第 ${input.endChapter} 章生成全部 chapterSketches，确保相邻章因果紧咬、冲突模式多样并包含清晰起伏与主角反制节点。`,
+    `要求：为第 ${input.startChapter} 至第 ${input.endChapter} 章生成全部 chapterSketches，确保相邻章因果紧咬、冲突模式多样、推动舞台/对手层级升级并包含清晰起伏与主角反制节点。`,
     "严格输出以下 JSON 结构：",
     NEXT_VOLUME_HINT,
   ].join("\n");

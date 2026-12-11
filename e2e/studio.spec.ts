@@ -140,12 +140,13 @@ test.describe("书架与全局设置中心", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "新建" }).click();
 
-    // Step 1: Enter rough idea & generate 3 category proposals
+    // Step 1: Enter rough idea, pick 1000-chapter epic preset, and generate 3 category proposals
     await expect(page.getByText("第 1 步：只需说出你想要的大概方向")).toBeVisible();
     await page
       .locator("#wizard-idea-input")
       .fill("西幻乱世大陆，神明不亲自下场但随机赐予各色人超凡能力，世界越乱越好");
-    await page.getByRole("button", { name: "中长篇 · 60 章" }).click();
+    await expect(page.getByRole("button", { name: /超长篇 · 500 章/ })).toBeVisible();
+    await page.getByRole("button", { name: /百万字连载 · 1000 章/ }).click();
     await page.getByRole("button", { name: "生成 3 个不同类别的大纲方案" }).click();
 
     // Step 2: Verify 3 distinct proposal cards, switch to card 2, tweak inline
@@ -164,10 +165,11 @@ test.describe("书架与全局设置中心", () => {
 
     await page.getByRole("button", { name: "下一步：确认配置与模型" }).click();
 
-    // Step 3: Verify proposal summary banner, synced title, recommended narrative mode & submit CTA
+    // Step 3: Verify proposal summary banner, synced title, 1000 chapters & ongoing serial mode
     await expect(page.getByText("第 3 步：确认书名、叙事节奏与模型配置")).toBeVisible();
     await expect(page.getByText("已锁定大纲方案 · 「快节奏佣兵狩猎逆袭」")).toBeVisible();
     await expect(page.locator('input[placeholder="例如：碎冠纪元"]')).toHaveValue("掷骰猎神");
+    await expect(page.getByText("预计总章 (3–2000)")).toBeVisible();
     await expect(page.getByRole("button", { name: "按选定大纲初始化蓝本" })).toBeVisible();
 
     // Verify jumping back to Step 2 preserves tweaks
@@ -175,6 +177,46 @@ test.describe("书架与全局设置中心", () => {
     await expect(page.getByText("微调已选大纲：「快节奏佣兵狩猎逆袭」")).toBeVisible();
 
     await page.getByRole("button", { name: "关闭新建弹窗" }).click();
+    expect(errors).toEqual([]);
+  });
+
+  test("超长篇扩展：控制台动态扩容至 1000 章 & 图谱账本编辑活世界与永驻硬事实", async ({ page }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await page.getByRole("button", { name: "自动创作" }).click();
+
+    // Open Extend panel and extend novel target chapters dynamically
+    await page.getByRole("button", { name: "追加新卷 / 扩容" }).click();
+    await expect(page.getByText("动态扩容 / 滚动篇章规划（最高支持 2000 章）")).toBeVisible();
+
+    const extendPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/extend") && res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: /\+3 卷/ }).click();
+    expect((await extendPromise).status()).toBe(200);
+    await expect(page.getByText(/篇幅已更新/)).toBeVisible();
+
+    // Open Memory Ledger -> Living World & Saga tab, edit stage & save
+    await page.getByRole("button", { name: "图谱与账本" }).click();
+    await page.getByRole("button", { name: /活世界与篇章/ }).click();
+    await expect(page.getByText(/活世界与势力版图账本/)).toBeVisible();
+    await page.getByPlaceholder("例如：北境裂谷 → 帝都议会").fill("雾港三号码头 → 省港总署");
+    const saveLedgerPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/world-ledger") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "保存世界账本" }).click();
+    expect((await saveLedgerPromise).status()).toBe(200);
+    await expect(page.getByText("已保存活世界与势力版图账本")).toBeVisible();
+
+    // Verify Pinned Canonical Fact creation
+    await page.getByRole("button", { name: /硬事实账本/ }).click();
+    await page.getByPlaceholder(/手动补充一条硬事实/).fill("三号码头冷库密钥每逢朔夜重置");
+    await page.getByLabel("永驻铁律").check();
+    await page.getByRole("button", { name: "记录硬事实" }).click();
+    await expect(page.getByText("永驻铁律（永不挤出上下文）")).toBeVisible();
+
     expect(errors).toEqual([]);
   });
 });

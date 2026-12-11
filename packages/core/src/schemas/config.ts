@@ -69,8 +69,11 @@ export const NovelConfigSchema = z.object({
   title: z.string().min(1),
   genre: z.string().min(1),
   premise: z.string().min(1),
-  targetTotalChapters: z.number().int().min(3).max(500).default(60),
-  chaptersPerVolume: z.number().int().min(3).max(50).default(20),
+  targetTotalChapters: z.number().int().min(3).max(2000).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(100).default(20),
+  serialMode: z.enum(["fixed", "ongoing"]).default("fixed"),
+  sagaHorizonVolumes: z.number().int().min(2).max(10).default(4),
+  snapshotRetentionChapters: z.number().int().min(5).max(200).default(25),
   auditIntervalChapters: z.number().int().min(3).max(15).default(5),
   volumeClosingWindow: z.number().int().min(1).max(3).default(1),
   openEnding: z.boolean().default(false),
@@ -111,6 +114,7 @@ export interface CreateDefaultConfigOptions {
   premise: string;
   targetTotalChapters?: number;
   chaptersPerVolume?: number;
+  serialMode?: "fixed" | "ongoing";
   pov?: "third_limited" | "first_person";
   narrativeMode?: NarrativeMode;
   baseURL?: string;
@@ -133,6 +137,9 @@ export function createDefaultNovelConfig(
     premise: opts.premise,
     targetTotalChapters: opts.targetTotalChapters ?? 60,
     chaptersPerVolume: opts.chaptersPerVolume ?? 20,
+    serialMode: opts.serialMode ?? "fixed",
+    sagaHorizonVolumes: 4,
+    snapshotRetentionChapters: 25,
     auditIntervalChapters: 5,
     volumeClosingWindow: 1,
     openEnding: false,

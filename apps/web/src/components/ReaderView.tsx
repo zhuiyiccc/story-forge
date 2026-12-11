@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -136,6 +137,8 @@ export function ReaderView({
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [showTocMobile, setShowTocMobile] = useState(false);
+  const [tocFilter, setTocFilter] = useState("");
+  const [collapsedVolumes, setCollapsedVolumes] = useState<Record<number, boolean>>({});
   const [showTocDesktop, setShowTocDesktop] = useState<boolean>(() => {
     try {
       return localStorage.getItem("sf_toc_open") !== "0";
@@ -740,53 +743,128 @@ export function ReaderView({
 
   const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
 
-  const renderTocList = () => (
-    <div className="space-y-1 p-2">
-      {chapters.map((ch) => {
-        const active = ch.chapterNumber === selectedChapter;
-        const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
-        return (
-          <button
-            key={ch.chapterNumber}
-            type="button"
-            onClick={() => {
-              navigateToChapter(ch.chapterNumber, ch.title);
-              setShowTocMobile(false);
-            }}
-            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-              active
-                ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
-                : alreadyRead
-                  ? `${palette.muted} hover:bg-stone-500/10`
-                  : `${palette.text} hover:bg-stone-500/10`
+  const volumeGroups = useMemo(() => {
+    const q = tocFilter.trim().toLowerCase();
+    const filtered = q
+      ? chapters.filter(
+          (ch) =>
+            String(ch.chapterNumber).includes(q) ||
+            ch.title.toLowerCase().includes(q) ||
+            `第${ch.chapterNumber}章`.includes(q),
+        )
+      : chapters;
+    const map = new Map<number, ChapterListItem[]>();
+    for (const ch of filtered) {
+      const v = ch.volumeNumber || 1;
+      const arr = map.get(v) ?? [];
+      arr.push(ch);
+      map.set(v, arr);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [chapters, tocFilter]);
+
+  const useVolumeGrouping = volumeGroups.length > 1 || chapters.length > 30;
+  const activeVolumeNumber =
+    chapters.find((c) => c.chapterNumber === selectedChapter)?.volumeNumber ?? 1;
+
+  const renderChapterTocButton = (ch: ChapterListItem) => {
+    const active = ch.chapterNumber === selectedChapter;
+    const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
+    return (
+      <button
+        key={ch.chapterNumber}
+        type="button"
+        onClick={() => {
+          navigateToChapter(ch.chapterNumber, ch.title);
+          setShowTocMobile(false);
+        }}
+        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
+          active
+            ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
+            : alreadyRead
+              ? `${palette.muted} hover:bg-stone-500/10`
+              : `${palette.text} hover:bg-stone-500/10`
+        }`}
+      >
+        <span className="flex min-w-0 items-center truncate pr-2">
+          {alreadyRead && (
+            <span
+              className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
+              title="已读"
+            />
+          )}
+          <span className="truncate">
+            <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
+            {ch.title}
+          </span>
+        </span>
+        {ch.finalScore !== null && (
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              ch.finalScore >= 88
+                ? "bg-emerald-500/15 text-emerald-700"
+                : "bg-stone-500/10 text-stone-500"
             }`}
           >
-            <span className="flex min-w-0 items-center truncate pr-2">
-              {alreadyRead && (
-                <span
-                  className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
-                  title="已读"
-                />
-              )}
-              <span className="truncate">
-                <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
-                {ch.title}
-              </span>
-            </span>
-            {ch.finalScore !== null && (
-              <span
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                  ch.finalScore >= 88
-                    ? "bg-emerald-500/15 text-emerald-700"
-                    : "bg-stone-500/10 text-stone-500"
-                }`}
-              >
-                {ch.finalScore}
-              </span>
-            )}
-          </button>
-        );
-      })}
+            {ch.finalScore}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const renderTocList = () => (
+    <div className="space-y-1 p-2">
+      {chapters.length > 15 && (
+        <div className="px-1 pb-1.5">
+          <input
+            value={tocFilter}
+            onChange={(e) => setTocFilter(e.target.value)}
+            placeholder="快速定位章号或章名…"
+            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
+          />
+        </div>
+      )}
+      {!useVolumeGrouping ? (
+        volumeGroups.flatMap(([, list]) => list.map(renderChapterTocButton))
+      ) : (
+        <div className="space-y-1.5">
+          {volumeGroups.map(([volNum, list]) => {
+            const defaultCollapsed =
+              tocFilter.trim() === "" &&
+              volumeGroups.length > 3 &&
+              volNum !== activeVolumeNumber;
+            const isCollapsed =
+              tocFilter.trim() === "" && (collapsedVolumes[volNum] ?? defaultCollapsed);
+            const firstCh = list[0]?.chapterNumber ?? 1;
+            const lastCh = list[list.length - 1]?.chapterNumber ?? firstCh;
+            return (
+              <div key={volNum} className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedVolumes((prev) => ({ ...prev, [volNum]: !isCollapsed }))
+                  }
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-stone-500/10 ${palette.muted}`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                    第 {volNum} 卷（{firstCh}–{lastCh} 章）
+                  </span>
+                  <span className="text-[10px] opacity-75">{list.length} 章</span>
+                </button>
+                {!isCollapsed && (
+                  <div className="space-y-0.5 pl-1">{list.map(renderChapterTocButton)}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 

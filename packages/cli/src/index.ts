@@ -82,8 +82,9 @@ program
   .requiredOption("--title <title>", "小说书名")
   .requiredOption("--genre <genre>", "小说题材（如 都市悬疑 / 低魔奇幻 / 近未来科幻）")
   .requiredOption("--premise <premise>", "核心创意与主线卖点")
-  .option("--chapters <number>", "预计总章数", "60")
-  .option("--vol-size <number>", "每卷章数", "20")
+  .option("--chapters <number>", "预计总章数（支持 3–2000）", "60")
+  .option("--vol-size <number>", "每卷章数（支持 3–100）", "20")
+  .option("--serial <mode>", "连载模式（fixed 固定终卷 | ongoing 开放长连载）", "fixed")
   .option("--pov <pov>", "叙事视角（third_limited | first_person）", "third_limited")
   .option("--mode <mode>", "叙事节奏与爽感模式（engaging_plot | high_payoff | literary_suspense）", "engaging_plot")
   .option("--model-fast <model>", "常规/正文/精修/抽取模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
@@ -112,6 +113,7 @@ program
       premise: opts.premise,
       targetTotalChapters: Number.parseInt(opts.chapters, 10),
       chaptersPerVolume: Number.parseInt(opts.volSize, 10),
+      serialMode: opts.serial === "ongoing" ? "ongoing" : "fixed",
       pov: opts.pov === "first_person" ? "first_person" : "third_limited",
       narrativeMode,
       baseURL: opts.baseUrl,
@@ -193,6 +195,46 @@ program
     console.log(
       pc.dim(
         `累计 Token：in=${usage.totalPromptTokens} (cache命中 ${hitRate}%) / out=${usage.totalCompletionTokens} | 估算累计费用 $${usage.estimatedCostUsd.toFixed(4)}`,
+      ),
+    );
+  });
+
+program
+  .command("extend")
+  .description("动态追加新卷、调整目标总章数或切换开放连载模式（支持扩至 500–2000 章）")
+  .argument("<projectDir>", "小说项目目录路径")
+  .option("--add-volumes <number>", "追加的卷数（如 4）")
+  .option("--chapters <number>", "直接设定新的目标总章数（最高 2000）")
+  .option("--serial <mode>", "切换连载模式（fixed | ongoing）")
+  .option("--hint <text>", "给下一大篇章的剧情走向指令（配合 --plan-now 使用）")
+  .option("--plan-now", "立即调用 Architect 规划下一大篇章卷纲", false)
+  .option("-v, --verbose", "打印 LLM 耗时与费用", false)
+  .action(async (projectDirArg: string, opts) => {
+    const projectDir = path.resolve(projectDirArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
+    const config = await repo.readConfig();
+    const renderer = createCliEventRenderer(Boolean(opts.verbose));
+    const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
+    const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
+    const res = await orchestrator.extendNovel({
+      addVolumes: opts.addVolumes ? Number.parseInt(opts.addVolumes, 10) : undefined,
+      newTargetTotalChapters: opts.chapters ? Number.parseInt(opts.chapters, 10) : undefined,
+      serialMode:
+        opts.serial === "ongoing" || opts.serial === "fixed" ? opts.serial : undefined,
+      directionHint: opts.hint ? String(opts.hint) : undefined,
+      planNextSagaNow: Boolean(opts.planNow),
+      onEvent: renderer,
+    });
+    console.log(
+      pc.bold(
+        pc.green(
+          `✔ 篇幅已更新：${res.previousTargetTotalChapters} → ${res.targetTotalChapters} 章（模式：${res.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}，当前已规划 ${res.plannedVolumes} 卷${res.addedPlannedVolumes > 0 ? `，本次新规划 +${res.addedPlannedVolumes} 卷` : ""}）`,
+        ),
       ),
     );
   });

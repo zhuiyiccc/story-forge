@@ -11,6 +11,10 @@ import {
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import {
+  selectActiveCharactersForContext,
+  selectRelevantForeshadowing,
+} from "../core/memory-selector.js";
 import { AUDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
 const ARC_AUDIT_HINT = `{
@@ -43,18 +47,38 @@ export interface AuditStoryArcInput {
 export async function auditStoryArc(
   input: AuditStoryArcInput,
 ): Promise<{ report: ArcAuditReport; reasoning?: string }> {
-  const openFs = input.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted");
   const upcomingSketches = input.volumeOutline.chapterSketches.filter(
     (sk) => sk.chapterNumber >= input.upcomingChapter && sk.chapterNumber < input.upcomingChapter + 5,
   );
+  const queryTexts = [
+    input.volumeOutline.mainConflict,
+    ...upcomingSketches.map((sk) => `${sk.workingTitle} ${sk.summary}`),
+    ...input.recentSummaries.slice(-4).map((s) => s.summary),
+  ];
+  const openFs = selectRelevantForeshadowing({
+    foreshadowing: input.foreshadowing,
+    currentVolume: input.volumeOutline.volumeNumber,
+    queryTexts,
+    maxItems: 25,
+  });
+
+  const selectedChars =
+    input.characters && input.characters.length > 0
+      ? selectActiveCharactersForContext({
+          characters: input.characters,
+          currentChapter: input.upcomingChapter,
+          queryTexts,
+          maxDetailed: 20,
+        }).detailed
+      : [];
 
   const charRoster =
-    input.characters && input.characters.length > 0
-      ? input.characters
-          .slice(0, 16)
+    selectedChars.length > 0
+      ? selectedChars
           .map((c) => {
             const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
-            return `- ${c.name}（${c.id}，性别:${g}，身份:${c.role}，状态:${c.status}）`;
+            const fac = c.faction ? `，势力:${c.faction}` : "";
+            return `- ${c.name}（${c.id}，性别:${g}，身份:${c.role}${fac}，状态:${c.status}）`;
           })
           .join("\n")
       : "";

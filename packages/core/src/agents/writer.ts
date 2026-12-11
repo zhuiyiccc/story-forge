@@ -7,10 +7,12 @@ import type {
   CriticReview,
   ForeshadowingItem,
   NarrativeMode,
+  SagaSummary,
   StyleLintReport,
   TimelineState,
   VolumeOutline,
   VolumeSummary,
+  WorldLedger,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import {
@@ -32,6 +34,8 @@ export interface DraftChapterInput {
   bookOutline: BookOutline;
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger | null;
   beats: ChapterBeats;
   timeline: TimelineState;
   characters: CharacterState[];
@@ -84,6 +88,8 @@ export async function draftChapter(
   const volumeMsg = buildVolumeContextMessage({
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
+    sagaSummaries: input.sagaSummaries,
+    worldLedger: input.worldLedger,
   });
 
   const dynamicCtx = formatDynamicChapterContext({
@@ -142,6 +148,8 @@ export async function reviseChapter(
   const volumeMsg = buildVolumeContextMessage({
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
+    sagaSummaries: input.sagaSummaries,
+    worldLedger: input.worldLedger,
   });
 
   const dynamicCtx = formatDynamicChapterContext({

@@ -13,9 +13,11 @@ import {
   ForeshadowingItemSchema,
   NovelConfigSchema,
   RunStateSchema,
+  SagaSummarySchema,
   TimelineStateSchema,
   VolumeOutlineSchema,
   VolumeSummarySchema,
+  WorldLedgerSchema,
   type ArcAuditReport,
   type BookOutline,
   type CanonicalFact,
@@ -27,11 +29,14 @@ import {
   type ForeshadowingItem,
   type NovelConfig,
   type RunState,
+  type SagaSummary,
   type TimelineState,
   type VolumeOutline,
   type VolumeSummary,
+  type WorldLedger,
 } from "../schemas/index.js";
 import { z } from "zod";
+import { createEmptyWorldLedger } from "../core/world-ledger.js";
 import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
 
 export interface MediaAssetEntry {
@@ -80,6 +85,8 @@ export interface SnapshotState {
   timeline: TimelineState;
   chapterSummaries: ChapterSummary[];
   volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger;
 }
 
 export interface NovelRepository {
@@ -130,6 +137,12 @@ export interface NovelRepository {
   readVolumeSummaries(): Promise<VolumeSummary[]>;
   writeVolumeSummaries(summaries: VolumeSummary[]): Promise<void>;
 
+  readSagaSummaries(): Promise<SagaSummary[]>;
+  writeSagaSummaries(sagas: SagaSummary[]): Promise<void>;
+
+  readWorldLedger(): Promise<WorldLedger>;
+  writeWorldLedger(ledger: WorldLedger): Promise<void>;
+
   readChapterText(chapterNumber: number): Promise<string | null>;
   writeChapterText(chapterNumber: number, title: string, body: string): Promise<void>;
   listChapterNumbers(): Promise<number[]>;
@@ -161,10 +174,22 @@ export interface NovelRepository {
   // Snapshots & Rollback
   saveSnapshot(chapterNumber: number): Promise<void>;
   readSnapshotState(chapterNumber: number): Promise<SnapshotState | null>;
+  listSnapshotChapters(): Promise<number[]>;
+  pruneOldSnapshots(
+    currentChapter: number,
+    retentionChapters: number,
+    chaptersPerVolume: number,
+  ): Promise<number>;
   rollbackToChapter(targetChapter: number): Promise<void>;
 
-  // History Search (SQLite FTS5 when available, pure TS fallback otherwise)
+  // History Search (SQLite FTS5 incremental upsert + multi-signal hybrid recall)
   rebuildSearchIndex(): Promise<void>;
+  upsertChapterSearchIndex(
+    chapterNumber: number,
+    title: string,
+    summaryText: string,
+    body: string,
+  ): Promise<void>;
   searchHistory(keywords: string[], excludeAfterChapter: number, limit?: number): Promise<HistorySearchHit[]>;
 
   // Export manuscript
@@ -445,6 +470,39 @@ export class FileSystemNovelRepository implements NovelRepository {
     );
   }
 
+  async readSagaSummaries(): Promise<SagaSummary[]> {
+    const filePath = this.p("summaries", "sagas.json");
+    if (!(await fileExists(filePath))) return [];
+    const raw = await fs.readFile(filePath, "utf8");
+    return z.array(SagaSummarySchema).parse(JSON.parse(raw));
+  }
+
+  async writeSagaSummaries(sagas: SagaSummary[]): Promise<void> {
+    const validated = z
+      .array(SagaSummarySchema)
+      .parse(sagas)
+      .sort((a, b) => a.sagaNumber - b.sagaNumber);
+    await atomicWrite(
+      this.p("summaries", "sagas.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readWorldLedger(): Promise<WorldLedger> {
+    const filePath = this.p("state", "world-ledger.json");
+    if (!(await fileExists(filePath))) return createEmptyWorldLedger();
+    const raw = await fs.readFile(filePath, "utf8");
+    return WorldLedgerSchema.parse(JSON.parse(raw));
+  }
+
+  async writeWorldLedger(ledger: WorldLedger): Promise<void> {
+    const validated = WorldLedgerSchema.parse(ledger);
+    await atomicWrite(
+      this.p("state", "world-ledger.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
   async readChapterText(chapterNumber: number): Promise<string | null> {
     const filePath = this.p("chapters", `ch-${pad3(chapterNumber)}.md`);
     if (!(await fileExists(filePath))) return null;
@@ -515,7 +573,11 @@ export class FileSystemNovelRepository implements NovelRepository {
     if (!(await fileExists(dir))) return [];
     const entries = (await fs.readdir(dir))
       .filter((f) => /^audit-ch-\d+\.json$/.test(f))
-      .sort();
+      .sort((a, b) => {
+        const na = Number.parseInt(a.match(/\d+/)?.[0] ?? "0", 10);
+        const nb = Number.parseInt(b.match(/\d+/)?.[0] ?? "0", 10);
+        return na - nb;
+      });
     const reports: ArcAuditReport[] = [];
     for (const file of entries) {
       const raw = await fs.readFile(path.join(dir, file), "utf8");
@@ -634,8 +696,10 @@ export class FileSystemNovelRepository implements NovelRepository {
       [this.p("state", "foreshadowing.json"), path.join(snapDir, "foreshadowing.json")],
       [this.p("state", "canonical-facts.json"), path.join(snapDir, "canonical-facts.json")],
       [this.p("state", "timeline.json"), path.join(snapDir, "timeline.json")],
+      [this.p("state", "world-ledger.json"), path.join(snapDir, "world-ledger.json")],
       [this.p("summaries", "chapters.jsonl"), path.join(snapDir, "chapters.jsonl")],
       [this.p("summaries", "volumes.json"), path.join(snapDir, "volumes.json")],
+      [this.p("summaries", "sagas.json"), path.join(snapDir, "sagas.json")],
     ];
     for (const [src, dest] of filesToCopy) {
       if (await fileExists(src)) {
@@ -643,6 +707,40 @@ export class FileSystemNovelRepository implements NovelRepository {
         await atomicWrite(dest, content);
       }
     }
+  }
+
+  async listSnapshotChapters(): Promise<number[]> {
+    const dir = this.p("state", "snapshots");
+    if (!(await fileExists(dir))) return [];
+    const entries = await fs.readdir(dir);
+    const nums: number[] = [];
+    for (const entry of entries) {
+      const m = entry.match(/^ch-(\d+)$/);
+      if (m?.[1]) nums.push(Number.parseInt(m[1], 10));
+    }
+    return nums.sort((a, b) => a - b);
+  }
+
+  async pruneOldSnapshots(
+    currentChapter: number,
+    retentionChapters: number,
+    chaptersPerVolume: number,
+  ): Promise<number> {
+    const keepWindow = Math.max(5, retentionChapters);
+    const volSize = Math.max(1, chaptersPerVolume);
+    const snaps = await this.listSnapshotChapters();
+    let pruned = 0;
+    for (const ch of snaps) {
+      if (ch === 0) continue; // always keep baseline
+      if (ch > currentChapter - keepWindow) continue; // keep recent per-chapter window
+      if (ch % volSize === 0) continue; // keep volume-boundary milestone snapshots
+      await fs.rm(this.p("state", "snapshots", `ch-${pad3(ch)}`), {
+        recursive: true,
+        force: true,
+      });
+      pruned += 1;
+    }
+    return pruned;
   }
 
   async readSnapshotState(chapterNumber: number): Promise<SnapshotState | null> {
@@ -666,6 +764,12 @@ export class FileSystemNovelRepository implements NovelRepository {
       TimelineStateSchema.parse({}),
     );
     const volumeSummaries = await readJson("volumes.json", z.array(VolumeSummarySchema), []);
+    const sagaSummaries = await readJson("sagas.json", z.array(SagaSummarySchema), []);
+    const worldLedger = await readJson(
+      "world-ledger.json",
+      WorldLedgerSchema,
+      createEmptyWorldLedger(),
+    );
 
     let chapterSummaries: ChapterSummary[] = [];
     const sumPath = path.join(snapDir, "chapters.jsonl");
@@ -685,6 +789,8 @@ export class FileSystemNovelRepository implements NovelRepository {
       timeline,
       chapterSummaries,
       volumeSummaries,
+      sagaSummaries,
+      worldLedger,
     };
   }
 
@@ -704,15 +810,22 @@ export class FileSystemNovelRepository implements NovelRepository {
       [path.join(snapDir, "foreshadowing.json"), this.p("state", "foreshadowing.json")],
       [path.join(snapDir, "canonical-facts.json"), this.p("state", "canonical-facts.json")],
       [path.join(snapDir, "timeline.json"), this.p("state", "timeline.json")],
+      [path.join(snapDir, "world-ledger.json"), this.p("state", "world-ledger.json")],
       [path.join(snapDir, "chapters.jsonl"), this.p("summaries", "chapters.jsonl")],
       [path.join(snapDir, "volumes.json"), this.p("summaries", "volumes.json")],
+      [path.join(snapDir, "sagas.json"), this.p("summaries", "sagas.json")],
     ];
     for (const [src, dest] of restoreMap) {
       if (await fileExists(src)) {
         const content = await fs.readFile(src, "utf8");
         await atomicWrite(dest, content);
-      } else if (src.endsWith("canonical-facts.json") && (await fileExists(dest))) {
+      } else if (
+        (src.endsWith("canonical-facts.json") || src.endsWith("sagas.json")) &&
+        (await fileExists(dest))
+      ) {
         await atomicWrite(dest, "[]\n");
+      } else if (src.endsWith("world-ledger.json") && (await fileExists(dest))) {
+        await atomicWrite(dest, JSON.stringify(createEmptyWorldLedger(), null, 2) + "\n");
       }
     }
 
@@ -794,24 +907,68 @@ export class FileSystemNovelRepository implements NovelRepository {
     }
   }
 
+  async upsertChapterSearchIndex(
+    chapterNumber: number,
+    title: string,
+    summaryText: string,
+    body: string,
+  ): Promise<void> {
+    const dbPath = this.p("state", "index.sqlite");
+    if (!(await fileExists(dbPath))) {
+      await this.rebuildSearchIndex();
+      return;
+    }
+    const db = await openNodeSqlite(dbPath);
+    if (!db) return;
+    try {
+      db.prepare("DELETE FROM chapter_fts WHERE CAST(chapter_number AS INTEGER) = ?").run(
+        chapterNumber,
+      );
+      db.prepare(
+        "INSERT INTO chapter_fts (chapter_number, title, summary, body) VALUES (?, ?, ?, ?)",
+      ).run(chapterNumber, title, summaryText, body);
+    } catch {
+      db.close();
+      await this.rebuildSearchIndex();
+      return;
+    }
+    db.close();
+  }
+
   async searchHistory(
     keywords: string[],
     excludeAfterChapter: number,
     limit = 3,
   ): Promise<HistorySearchHit[]> {
-    const cleanKeywords = keywords
+    const rawKeywords = keywords
       .map((k) => k.trim())
       .filter((k) => k.length >= 2)
-      .slice(0, 8);
-    if (cleanKeywords.length === 0) return [];
+      .slice(0, 16);
+    if (rawKeywords.length === 0) return [];
 
-    // Try SQLite FTS5 trigram search first
+    // Expand long multi-word / compound terms into clean sub-tokens for stronger CJK & Western name recall
+    const expandedSet = new Set<string>();
+    for (const kw of rawKeywords) {
+      expandedSet.add(kw);
+      for (const part of kw.split(/[·•・\-\s,，、；：]+/)) {
+        const trimmed = part.trim();
+        if (trimmed.length >= 2 && trimmed.length <= 12) {
+          expandedSet.add(trimmed);
+        }
+      }
+    }
+    const cleanKeywords = Array.from(expandedSet).slice(0, 18);
+
+    const candidateMap = new Map<number, HistorySearchHit>();
+
+    // Signal 1: SQLite FTS5 trigram BM25 search over indexed chapter text + summary
     const dbPath = this.p("state", "index.sqlite");
     if (await fileExists(dbPath)) {
       const db = await openNodeSqlite(dbPath);
       if (db) {
         try {
           const query = cleanKeywords
+            .slice(0, 12)
             .map((k) => `"${k.replace(/"/g, "")}"`)
             .join(" OR ");
           const rows = db
@@ -822,28 +979,64 @@ export class FileSystemNovelRepository implements NovelRepository {
                ORDER BY rank
                LIMIT ?`,
             )
-            .all(query, excludeAfterChapter, limit);
+            .all(query, excludeAfterChapter, limit * 3);
 
-          if (rows.length > 0) {
-            return rows.map((row) => ({
-              chapterNumber: Number(row.chapter_number),
+          for (const row of rows) {
+            const chNum = Number(row.chapter_number);
+            const bm25Score = Math.max(0.5, Math.abs(Number(row.rank ?? 0)));
+            candidateMap.set(chNum, {
+              chapterNumber: chNum,
               title: String(row.title ?? ""),
               excerpt: String(row.excerpt ?? ""),
-              score: Math.abs(Number(row.rank ?? 0)),
-            }));
+              score: bm25Score,
+            });
           }
         } catch {
-          // Fall through to pure TS fallback search
+          // Fall through to summary & pure TS hybrid recall
         } finally {
           db.close();
         }
       }
     }
 
-    // Pure TS deterministic fallback search over older summaries & chapters
+    // Signal 2: Multi-keyword co-occurrence over compact chapter summaries (fast even at 1000+ chapters!)
     const summaries = (await this.readChapterSummaries()).filter(
       (s) => s.chapterNumber <= excludeAfterChapter,
     );
+    for (const s of summaries) {
+      const summaryCorpus = `${s.title}\n${s.summary}\n${s.keyEvents.join(" ")}\n${s.unresolvedThreads.join(" ")}`;
+      let distinctHits = 0;
+      let summaryScore = 0;
+      for (const kw of cleanKeywords) {
+        if (summaryCorpus.includes(kw)) {
+          distinctHits += 1;
+          summaryScore += kw.length >= 3 ? 3 : 1.5;
+        }
+      }
+      if (distinctHits > 0) {
+        // Multi-entity co-occurrence bonus (e.g. character + relic/location appearing together in ch 28!)
+        const coOccurrenceBoost = distinctHits >= 2 ? distinctHits * 2.5 : 0;
+        const existing = candidateMap.get(s.chapterNumber);
+        if (existing) {
+          existing.score += summaryScore + coOccurrenceBoost;
+        } else {
+          candidateMap.set(s.chapterNumber, {
+            chapterNumber: s.chapterNumber,
+            title: s.title,
+            excerpt: `${s.summary.slice(0, 140)}${s.keyEvents.length > 0 ? `（关键：${s.keyEvents.slice(0, 2).join("；")}）` : ""}`,
+            score: summaryScore + coOccurrenceBoost,
+          });
+        }
+      }
+    }
+
+    if (candidateMap.size > 0) {
+      return Array.from(candidateMap.values())
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+    }
+
+    // Signal 3: Pure TS body fallback when SQLite FTS5 is unavailable and summaries didn't directly hit
     const hits: HistorySearchHit[] = [];
     for (const s of summaries) {
       const body = (await this.readChapterText(s.chapterNumber)) ?? "";

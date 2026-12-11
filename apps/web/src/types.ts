@@ -1,6 +1,7 @@
 export type ReadingTheme = "light" | "sepia" | "dark";
 export type FontSize = "sm" | "md" | "lg";
 export type NarrativeMode = "engaging_plot" | "high_payoff" | "literary_suspense";
+export type SerialMode = "fixed" | "ongoing";
 
 export interface StoryProposalItem {
   id: string;
@@ -47,6 +48,45 @@ export interface CanonicalFactItem {
   sourceChapter: number;
   status: "active" | "superseded";
   supersededNote?: string;
+  pinned?: boolean;
+  entities?: string[];
+}
+
+export interface WorldFactionItem {
+  id: string;
+  name: string;
+  stance: "ally" | "hostile" | "neutral" | "fallen";
+  territory: string;
+  powerLevel: string;
+  notes: string;
+  lastUpdatedVolume: number;
+}
+
+export interface WorldRegionItem {
+  id: string;
+  name: string;
+  controller: string;
+  status: string;
+  notes: string;
+}
+
+export interface WorldLedgerData {
+  currentStage: string;
+  protagonistTier: string;
+  powerLadderSummary: string;
+  factions: WorldFactionItem[];
+  regions: WorldRegionItem[];
+  updatedAtVolume: number;
+}
+
+export interface SagaSummaryItem {
+  sagaNumber: number;
+  title: string;
+  volumeRange: [number, number];
+  chapterRange: [number, number];
+  summary: string;
+  permanentWorldChanges: string[];
+  keyCharacterArcs: string[];
 }
 
 export interface ChapterBeatItem {
@@ -347,6 +387,8 @@ export interface NovelOverview {
     premise: string;
     targetTotalChapters: number;
     chaptersPerVolume: number;
+    serialMode?: SerialMode;
+    sagaHorizonVolumes?: number;
     volumeClosingWindow: number;
     openEnding: boolean;
     limits: { maxBudgetUsd: number; maxRewritesPerChapter: number };
@@ -586,6 +628,8 @@ export interface CharacterItem {
   aliases: string[];
   role: string;
   status: string;
+  activityState?: "active" | "dormant" | "retired";
+  faction?: string;
   location: string;
   personalityCore: string;
   speechStyle: string;
@@ -635,6 +679,9 @@ export interface MemoryPayload {
     summary: string;
     majorConsequences: string[];
   }>;
+  sagaSummaries?: SagaSummaryItem[];
+  worldLedger?: WorldLedgerData;
+  snapshotChapters?: number[];
 }
 
 export interface StreamBufferedEvent {

@@ -46,7 +46,11 @@ export const CanonicalFactSchema = z.object({
   sourceChapter: z.number().int().nonnegative(),
   status: z.enum(["active", "superseded"]).default("active"),
   supersededNote: z.string().optional(),
+  pinned: z.boolean().optional(),
+  entities: z.array(z.string()).optional(),
 });
+
+export const CharacterActivityStateSchema = z.enum(["active", "dormant", "retired"]);
 
 export const CharacterStateSchema = z.object({
   id: z.string().min(1),
@@ -55,6 +59,8 @@ export const CharacterStateSchema = z.object({
   aliases: z.array(z.string()).default([]),
   role: z.enum(["protagonist", "major", "supporting", "antagonist", "minor"]),
   status: CharacterStatusSchema.default("alive"),
+  activityState: CharacterActivityStateSchema.optional(),
+  faction: z.string().optional(),
   location: z.string().min(1),
   personalityCore: z.string().min(1),
   speechStyle: z.string().min(1),
@@ -110,12 +116,58 @@ export const ChapterSummarySchema = z.object({
   endingState: z.string().optional(),
 });
 
+export const WorldFactionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  stance: z.enum(["ally", "hostile", "neutral", "fallen"]).default("neutral"),
+  territory: z.string().default(""),
+  powerLevel: z.string().default(""),
+  notes: z.string().default(""),
+  lastUpdatedVolume: z.number().int().nonnegative().default(1),
+});
+
+export const WorldRegionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  controller: z.string().default(""),
+  status: z.string().default("active"),
+  notes: z.string().default(""),
+});
+
+export const WorldLedgerSchema = z.object({
+  currentStage: z.string().default(""),
+  protagonistTier: z.string().default(""),
+  powerLadderSummary: z.string().default(""),
+  factions: z.array(WorldFactionSchema).default([]),
+  regions: z.array(WorldRegionSchema).default([]),
+  updatedAtVolume: z.number().int().nonnegative().default(0),
+});
+
+export const VolumeWorldProgressionSchema = z.object({
+  currentStage: z.string().optional(),
+  protagonistTier: z.string().optional(),
+  powerLadderSummary: z.string().optional(),
+  factionsUpsert: z.array(WorldFactionSchema).optional(),
+  regionsUpsert: z.array(WorldRegionSchema).optional(),
+});
+
 export const VolumeSummarySchema = z.object({
   volumeNumber: z.number().int().positive(),
   title: z.string().min(1),
   chapterRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
   summary: z.string().min(1),
   majorConsequences: z.array(z.string()).default([]),
+  worldProgression: VolumeWorldProgressionSchema.optional(),
+});
+
+export const SagaSummarySchema = z.object({
+  sagaNumber: z.number().int().positive(),
+  title: z.string().min(1),
+  volumeRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+  chapterRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+  summary: z.string().min(1),
+  permanentWorldChanges: z.array(z.string()).default([]),
+  keyCharacterArcs: z.array(z.string()).default([]),
 });
 
 export const StateExtractionDiffSchema = z.object({
@@ -132,6 +184,8 @@ export const StateExtractionDiffSchema = z.object({
         id: z.string().min(1),
         gender: CharacterGenderSchema.optional(),
         status: CharacterStatusSchema.optional(),
+        activityState: CharacterActivityStateSchema.optional(),
+        faction: z.string().optional(),
         location: z.string().optional(),
         currentGoal: z.string().optional(),
         inventoryAdd: z.array(z.string()).default([]),
@@ -170,6 +224,8 @@ export const StateExtractionDiffSchema = z.object({
       z.object({
         category: CanonicalFactCategorySchema.default("number"),
         fact: z.string().min(1),
+        pinned: z.boolean().optional(),
+        entities: z.array(z.string()).optional(),
       }),
     )
     .max(4)
@@ -196,6 +252,7 @@ export const InitialProjectBundleSchema = z.object({
   firstVolumeOutline: VolumeOutlineSchema,
   initialCharacters: z.array(CharacterStateSchema).min(2),
   initialTimeline: TimelineStateSchema.omit({ recentEvents: true }),
+  initialWorldLedger: WorldLedgerSchema.optional(),
   whitelistEntities: z.array(z.string()).default([]),
 });
 
@@ -205,10 +262,16 @@ export type CanonicalFactCategory = z.infer<typeof CanonicalFactCategorySchema>;
 export type CanonicalFact = z.infer<typeof CanonicalFactSchema>;
 export type CharacterGender = z.infer<typeof CharacterGenderSchema>;
 export type CharacterStatus = z.infer<typeof CharacterStatusSchema>;
+export type CharacterActivityState = z.infer<typeof CharacterActivityStateSchema>;
 export type CharacterState = z.infer<typeof CharacterStateSchema>;
 export type ForeshadowingItem = z.infer<typeof ForeshadowingItemSchema>;
 export type TimelineState = z.infer<typeof TimelineStateSchema>;
 export type ChapterSummary = z.infer<typeof ChapterSummarySchema>;
+export type WorldFaction = z.infer<typeof WorldFactionSchema>;
+export type WorldRegion = z.infer<typeof WorldRegionSchema>;
+export type WorldLedger = z.infer<typeof WorldLedgerSchema>;
+export type VolumeWorldProgression = z.infer<typeof VolumeWorldProgressionSchema>;
 export type VolumeSummary = z.infer<typeof VolumeSummarySchema>;
+export type SagaSummary = z.infer<typeof SagaSummarySchema>;
 export type StateExtractionDiff = z.infer<typeof StateExtractionDiffSchema>;
 export type InitialProjectBundle = z.infer<typeof InitialProjectBundleSchema>;

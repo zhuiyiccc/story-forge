@@ -40,6 +40,7 @@ import type {
   NovelListItem,
   ProviderPreset,
   ReadingProgress,
+  SerialMode,
   StoryProposalItem,
 } from "../types";
 import { ImportDraftModal } from "./ImportDraftModal";
@@ -69,13 +70,23 @@ const GENRE_PRESETS = [
   "无限流惊悚",
 ];
 
-const SCALE_PRESETS = [
+const SCALE_PRESETS: Array<{
+  id: string;
+  label: string;
+  sub: string;
+  targetTotalChapters: number;
+  chaptersPerVolume: number;
+  serialMode: SerialMode;
+  suggestedBudget: number;
+}> = [
   {
     id: "short",
     label: "短中篇 · 30 章",
     sub: "2 卷 × 15 章",
     targetTotalChapters: 30,
     chaptersPerVolume: 15,
+    serialMode: "fixed",
+    suggestedBudget: 5,
   },
   {
     id: "medium",
@@ -83,6 +94,8 @@ const SCALE_PRESETS = [
     sub: "4 卷 × 15 章",
     targetTotalChapters: 60,
     chaptersPerVolume: 15,
+    serialMode: "fixed",
+    suggestedBudget: 8,
   },
   {
     id: "long",
@@ -90,8 +103,28 @@ const SCALE_PRESETS = [
     sub: "5 卷 × 20 章",
     targetTotalChapters: 100,
     chaptersPerVolume: 20,
+    serialMode: "fixed",
+    suggestedBudget: 12,
   },
-] as const;
+  {
+    id: "epic",
+    label: "超长篇 · 500 章",
+    sub: "25 卷 × 20 章 · 滚动篇章",
+    targetTotalChapters: 500,
+    chaptersPerVolume: 20,
+    serialMode: "ongoing",
+    suggestedBudget: 25,
+  },
+  {
+    id: "million",
+    label: "百万字连载 · 1000 章",
+    sub: "40 卷 × 25 章 · 开放长连载",
+    targetTotalChapters: 1000,
+    chaptersPerVolume: 25,
+    serialMode: "ongoing",
+    suggestedBudget: 50,
+  },
+];
 
 const NARRATIVE_MODE_BADGES: Record<NarrativeMode, string> = {
   engaging_plot: "强剧情高追读",
@@ -172,8 +205,9 @@ export function BookshelfView({
   const [slug, setSlug] = useState("");
   const [genre, setGenre] = useState("西幻群像");
   const [premise, setPremise] = useState("");
-  const [targetTotalChapters, setTargetTotalChapters] = useState(30);
+  const [targetTotalChapters, setTargetTotalChapters] = useState(60);
   const [chaptersPerVolume, setChaptersPerVolume] = useState(15);
+  const [serialMode, setSerialMode] = useState<SerialMode>("fixed");
   const [volumeClosingWindow, setVolumeClosingWindow] = useState(1);
   const [openEnding, setOpenEnding] = useState(false);
   const [pov, setPov] = useState<"third_limited" | "first_person">("third_limited");
@@ -324,6 +358,7 @@ export function BookshelfView({
         premise: trimmedPremise,
         targetTotalChapters,
         chaptersPerVolume,
+        serialMode,
         volumeClosingWindow,
         openEnding,
         pov,
@@ -340,7 +375,7 @@ export function BookshelfView({
               const cleanedVolumes = editedProposal.volumeArcs
                 .map((l) => l.trim())
                 .filter(Boolean)
-                .slice(0, 6);
+                .slice(0, 10);
               const fallbackVolumes = originalProposal?.volumeArcs ?? ["第一卷：立身破局"];
               return {
                 ...editedProposal,
@@ -1022,9 +1057,9 @@ export function BookshelfView({
 
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-stone-800">
-                      3. 预计篇幅规模
+                      3. 预计篇幅规模（支持 500–1000+ 章滚动篇章连载，后续也可随时追加新卷）
                     </label>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
                       {SCALE_PRESETS.map((preset) => {
                         const active =
                           targetTotalChapters === preset.targetTotalChapters &&
@@ -1036,8 +1071,10 @@ export function BookshelfView({
                             onClick={() => {
                               setTargetTotalChapters(preset.targetTotalChapters);
                               setChaptersPerVolume(preset.chaptersPerVolume);
+                              setSerialMode(preset.serialMode);
+                              setMaxBudgetUsd(preset.suggestedBudget);
                             }}
-                            className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
+                            className={`rounded-xl border px-3 py-2 text-left transition ${
                               active
                                 ? "border-amber-500 bg-amber-50/80 ring-1 ring-amber-400"
                                 : "border-stone-200 bg-white hover:border-stone-300"
@@ -1046,7 +1083,9 @@ export function BookshelfView({
                             <div className="text-xs font-semibold text-stone-900">
                               {preset.label}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-stone-500">{preset.sub}</div>
+                            <div className="mt-0.5 text-[10px] leading-snug text-stone-500">
+                              {preset.sub}
+                            </div>
                           </button>
                         );
                       })}
@@ -1461,22 +1500,26 @@ export function BookshelfView({
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-stone-700">预计总章</label>
+                      <label className="mb-1 block text-xs font-medium text-stone-700">
+                        预计总章 (3–2000)
+                      </label>
                       <input
                         type="number"
                         min={5}
-                        max={300}
+                        max={2000}
                         value={targetTotalChapters}
                         onChange={(e) => setTargetTotalChapters(Number(e.target.value))}
                         className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium text-stone-700">每卷章数</label>
+                      <label className="mb-1 block text-xs font-medium text-stone-700">
+                        每卷章数 (5–100)
+                      </label>
                       <input
                         type="number"
                         min={5}
-                        max={50}
+                        max={100}
                         value={chaptersPerVolume}
                         onChange={(e) => setChaptersPerVolume(Number(e.target.value))}
                         className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
@@ -1524,6 +1567,26 @@ export function BookshelfView({
                           onChange={() => setPov("first_person")}
                         />
                         第一人称
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-xs font-medium text-stone-600">连载模式：</span>
+                      <label className="inline-flex items-center gap-1 text-xs">
+                        <input
+                          type="radio"
+                          checked={serialMode === "fixed"}
+                          onChange={() => setSerialMode("fixed")}
+                        />
+                        固定终卷收官
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-xs">
+                        <input
+                          type="radio"
+                          checked={serialMode === "ongoing"}
+                          onChange={() => setSerialMode("ongoing")}
+                        />
+                        开放长连载（不提前强制结局，可随时加卷）
                       </label>
                     </div>
 

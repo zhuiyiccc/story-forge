@@ -6,16 +6,16 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4 质量优化路线图：文风、节奏、长程记忆与导演共创）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.7.1 质量、超长篇架构与安全加固演进记录）
 
 ---
 
-## 核心能力（v0.7）
+## 核心能力（v0.7.1）
 
 - **百万字级超长篇连载架构（支持 500–2000 章）**：
-  - **四层滚动篇章规划（篇章 Saga → 卷 Volume → 章 Chapter → 拍 Beat）**：体量超过 5 卷时自动按大篇章滚动规划，每 4 卷自动压缩归档为高密度**篇章大事纪（`SagaSummary`）**；支持「固定终卷 / 开放长连载」两种模式与控制台/CLI 随时**追加新卷动态扩容**。
+  - **四层滚动篇章规划（篇章 Saga → 卷 Volume → 章 Chapter → 拍 Beat）**：体量超过 5 卷时自动按大篇章滚动规划，每 4 卷自动压缩归档为高密度**篇章大事纪（`SagaSummary`）**；支持「固定终卷 / 开放长连载」两种模式与控制台/CLI 随时**追加新卷动态扩容**（扩容后自动解除历史终局收官锁）。
   - **O(1) 长程记忆不失忆体系**：硬事实支持**永驻铁律（`pinned`）** + 关键词相关性召回（早期设定永不被挤出上下文）；角色支持**活跃 / 暂离休眠 / 已退场**生命周期与回归自动唤醒；新增随卷演进的**活世界与势力版图账本（`WorldLedger`）**支撑换地图与战力升级。
-  - **千章级存储与阅读性能**：提交章节升级为 **O(1) 增量 FTS5 索引 + 多实体共现混合检索**；快照采用分层保留策略（近 25 章逐章 + 每卷里程碑 + 初始快照）；阅读器支持**按卷折叠目录 + 章号/章名快筛**，质量仪表盘支持按卷/最近 50 章窗口切换。
+  - **千章级存储、跨卷快照与二字中文混合检索**：提交与手改章节均采用 **O(1) 增量 SQLite FTS5 `trigram` + 二字中文词组混合召回 + 多实体共现检索**（双字人名/地名/道具精准命中）；分层快照完整覆盖 `book-outline`、分卷大纲、篇章大事纪与世界账本（支持跨卷无损回滚与 `COMMIT` 阶段崩溃幂等续跑）；阅读器支持**按卷折叠目录 + 章号/章名快筛**，质量仪表盘支持按卷/最近 50 章窗口切换与超长篇自动分桶。
 
 - **三步式新建向导 & 多类别大纲头脑风暴**：只需先输入大概创意方向与篇幅规模，系统即先构思 **3 个不同类别/切入点的大纲方案**（含推荐叙事模式、核心钩子、世界冲突、代价揭示节奏与前三章预览），支持换一批或直接内联微调任意字段后再由 `Architect` 按定稿方案生成本书专属世界观、文风指南与卷纲；通用系统 Prompt 全面瘦身去题材污染，让不同类型作品真正长出各自的骨架。
 - **叙事清晰度、强追读节奏与硬衔接质检**：
@@ -24,7 +24,7 @@
   - `Critic` 新增 6 维评分（引入 `clarityScore` 叙事清晰度与 `engagementScore` 矛盾追读感）并接收上一章末尾 1200 字校验章间硬衔接；`clarityScore` / `engagementScore` 低于阈值或出现章间断层时自动打回重写，轻度节奏问题则路由至 `LineEditor` 手术式精修。
   - 深层规则与超凡代价默认采用「侧面逐步揭晓」原则，避免开局大段说明书灌脑；西幻中点复合人名（如 `塞德里克·灰盾`）自动拆词入白名单，杜绝误报高频重复。
 
-- **7-Agent 原子流水线与前缀缓存**：`Architect → Outliner → Writer → StyleLinter（0 Token）→ Critic → LineEditor → Archivist + ArcAuditor`，所有阶段具备断点快照与预算熔断；针对 `deepseek-reasoner` 思考模型校准输出上限（默认 `24576`），配合稳定前缀缓存大幅压缩长篇续写成本。
+- **7-Agent 原子流水线、两段式停止与前缀缓存**：`Architect → Outliner → Writer → StyleLinter（0 Token）→ Critic → LineEditor → Archivist + ArcAuditor`，所有阶段具备断点快照与预算熔断；支持**两段式安全停止**（首次点击在章节原子提交边界安全暂停，再次点击通过 `AbortSignal` 立即中断运行中的模型请求）；自动剥离推理模型内联 `<think>...</think>` 思考块并兼容 OpenAI `o1/o3/o4` 参数与非标准网关降级，配合稳定前缀缓存大幅压缩长篇续写成本。
 - **双向文风质检与去 AI 腔**：
   - 本地 0 Token `StyleLinter` 实时检测 Tier-1/2 AI 套话、近 5 章滚动高频词、单章复读、解释墙、电报体、说教对白、**冷面微动作预算**（`microTicBudgetPerChapter`）与 **10 章章末意象防复读**（`endingEchoWindowChapters`）；核心世界观专有名词与道具自动入白名单防误杀。
   - `Critic` 检出的角色声线跑偏（`oocIssues`）与局部逻辑硬伤直接路由至 `LineEditor` 做手术式定点修补，并内置防截断、防缩水、防退化安全守门。
@@ -39,8 +39,10 @@
   - **分层导演指令**：支持 `global`（全书偏好）/ `volume`（分卷方向）/ `chapter`（单章指令，写完自动标记 `consumed`）。
   - **二段式细纲闸门（Outline-Gate）**：先仅生成下一章 L3 细纲并暂停，人工审阅/改写 Beat 后再一键起草正文。
   - **定向返工与幂等账本重同步**：支持对已提交章节下达批注执行 `polish`（定点精修）或 `rewrite`（带意见重写）；人工手改正文后可用 `resync` 基于 `ch-(N-1)` 快照幂等重建账本，不重复累加天数、道具或伏笔。
-- **可视化模型与 API 中心 & 全端自动更新**：内置 10 家常用厂商预设（DeepSeek / OpenAI / Gemini / 通义千问 / Kimi / 智谱 GLM / 火山方舟豆包 / 硅基流动 / OpenRouter / 本地 Ollama）+ **任意自定义 OpenAI 兼容中转站**；界面内直接填写 Key（热写入本地 `.env`、无需重启）、一键测试连通性、按角色独立混跑；内置桌面端（Electron）与手机端（PWA）自动检测更新。
-- **手机扫码直连 PWA & 书架全生命周期管理**：书架顶栏一键弹出**局域网二维码**（多网卡可切换），手机扫一扫直接以 PWA 追更阅读与听书；支持**智能导入文件夹**（无损导入单本墨工坊项目、整套 `novels/` 多书目录、或按章序合并散装 `.txt/.md` 文件夹）与单文件拆章导入，支持**随时免重启切换本地书库目录**（可直连 CLI 仓库 `novels/` 或同步盘共享书库），以及小说改名、删除与全目录一键 `.zip` 打包备份。
+- **可视化模型与 API 中心 & 全端自动更新**：内置 10 家常用厂商预设（DeepSeek / OpenAI / Gemini / 通义千问 / Kimi / 智谱 GLM / 火山方舟豆包 / 硅基流动 / OpenRouter / 本地 Ollama）+ **任意自定义 OpenAI 兼容中转站**；界面内直接填写 Key（热写入本地 `.env`、无需重启、内置防未信任域名密钥外带保护）、一键测试连通性、按角色独立混跑；内置桌面端（Electron，含 SHA-512 摘要校验）与手机端（PWA）自动检测更新。
+- **本机默认安全隔离、局域网扫码/PIN 配对 & 书架全生命周期管理**：
+  - **本机默认隔离 + 一键局域网配对追更**：服务端与桌面端默认仅监听 `127.0.0.1`（防止公共/共享 Wi-Fi 下未授权暴露），内置 `Host` / `Origin` / `Sec-Fetch-Site` 防 DNS Rebinding 与跨站请求保护；需要手机或平板追更时，点击书架顶栏**「手机扫码」**即可免重启热切换开启局域网共享，通过扫描一次性配对二维码（`?pair=<token>`）或输入 **6 位动态配对码**签发 `HttpOnly; SameSite=Strict` 鉴权会话，且 API 密钥、书库目录与网络开关严格锁定仅电脑本机可改。
+  - **受保护书库与智能导入备份**：支持**智能导入文件夹**（无损导入单本墨工坊项目、整套 `novels/` 多书目录、或按章序合并散装 `.txt/.md` 文件夹）与单文件拆章导入，支持**免重启切换本地书库目录**（桌面端经原生系统文件夹弹窗授权，自动拦截系统敏感路径与非墨工坊目录误覆盖），以及小说改名、删除与全目录一键 `.zip` 打包备份。
 - **AI 封面与章节插画工作室（EPUB 3 自动嵌入）**：内置「封面与插画生图」配置（兼容硅基流动 FLUX/Kolors、OpenAI `gpt-image-1`/`dall-e-3`、智谱 CogView-4 或任意 OpenAI 兼容 `/images/generations` 接口），也支持直接上传本地 PNG/JPG/WebP；封面展示于书架、插画展示于阅读器，并自动打包嵌入导出的 **EPUB 3** 电子书。
 - **可视化人物关系图谱 & 全书质量仪表盘**：「图谱与账本」内置**全书质量仪表盘**（综合/Linter/Critic/人味得分折线图、各章字数与情绪波浪柱图、人物活跃度排行）与**可拖拽 SVG 人物关系图谱**（按角色定位分区配色、点击高亮关联关系并联动人物档案卡）。
 - **沉浸阅读器增强（AI 神经语音听书 · 可收起目录 · 跨端进度记忆 · `⌘K` 全书搜索 · 精修 Diff）**：
@@ -71,13 +73,13 @@ cp .env.example .env
 # 编译全部工作区（核心引擎 + 服务端 + Web/PWA 前端 + 桌面主进程）
 npm run build
 
-# 一键启动统一服务（默认监听 0.0.0.0:3456）
+# 一键启动统一服务（默认仅本机安全监听 127.0.0.1:3456）
 npm start
 ```
 
-启动后终端会同时打印：
-- 本机访问地址：`http://localhost:3456`
-- 同一 Wi-Fi 下手机/平板访问地址：`http://<你的局域网IP>:3456`（浏览器点「添加到主屏幕」即可以 PWA 形态追更阅读、审阅细纲、下达导演指令与远程启停生成，任务跑在电脑后台，手机锁屏不断线）。
+启动后默认进入**仅本机安全模式**：
+- 本机访问地址：`http://127.0.0.1:3456`
+- **开启手机 / 平板局域网 PWA 追更**：在电脑端工作台右上角点击 **「手机扫码」→「开启局域网手机追更」**（无需重启服务即自动热切换监听局域网网卡，也可通过 `HOST=0.0.0.0 npm start` 启动），同一 Wi-Fi 下用手机相机扫描弹窗二维码（或打开局域网地址输入弹窗显示的 **6 位配对码**）即可完成安全配对；浏览器点「添加到主屏幕」即可以 PWA 形态追更阅读、AI 听书、审阅细纲、下达导演指令与远程启停生成，任务跑在电脑后台，手机锁屏不断线。
 
 工作台内置四大视图：
 - **创作控制台**：启停连载、实时 SSE 流水线日志、**动态追加新卷/扩容（最高 2000 章）**、**叙事节奏模式热切换**、初始化完成后的下一步创作引导、**二段式细纲审阅/编辑（Outline-Gate，支持直接修改开局承接/核心冲突/中段转折/爽点兑现）** 与 **分层导演指令面板**。
@@ -116,9 +118,9 @@ npm run desktop:linux # 打包 Linux (AppImage)
 - **桌面端自动更新（Electron）**：
   - 启动后自动静默检查 GitHub Releases（每 4 小时周期检查），也可在桌面菜单「检查更新…」或书架右上角版本号按钮手动触发。
   - **Windows 安装版（NSIS）与 Linux（AppImage）**：基于 `electron-updater` + `latest.yml` 发现新版后自动后台下载，支持勾选「下完自动重启更新」或一键「立即重启更新」。
-  - **macOS（`ad-hoc` 签名）**：支持**原地自替换自动更新**——检测到新版本后自动在后台下载对应架构 `.zip` 更新包、使用 `ditto` 解压校验并清除隔离属性（`xattr -cr`），点击「立即重启更新」（或勾选「下完自动重启更新」）即可自动退出、原子替换 `/Applications/Story Forge.app`（含失败自动回滚）并重新启动新版，无需手动挂载 DMG 或再次执行终端命令。
+  - **macOS（`ad-hoc` 签名）**：支持**原地自替换自动更新**——检测到新版本后自动在后台下载对应架构 `.zip` 更新包，强制比对 `latest-mac.yml` 的 **SHA-512 完整性摘要**、使用 `ditto` 解压并执行符号链接防越界与 `.app` Bundle ID / `codesign` 校验后清除隔离属性（`xattr -cr`），点击「立即重启更新」（或勾选「下完自动重启更新」）即可自动退出、原子替换 `/Applications/Story Forge.app`（含失败自动回滚）并重新启动新版，无需手动挂载 DMG 或再次执行终端命令。
 - **手机端 / 平板自动更新（PWA）**：
-  - 前端构建自动生成版本指纹 `version.json` 与版本化 `sw.js`，服务端对 `sw.js` / `index.html` / `version.json` 返回 `no-store`、对 `/assets/*` 返回 `immutable`。
+  - 前端构建自动生成版本指纹 `version.json` 与预缓存了核心 `/assets/*.js`、`/assets/*.css` 的版本化 `sw.js`，服务端对 `sw.js` / `index.html` / `version.json` 返回 `no-store`、对 `/assets/*` 返回 `immutable`。
   - 手机主屏幕 PWA 每次切回前台、Wi-Fi 重连或点击书架右上角版本按钮时自动比对新版本；电脑端升级后，手机顶部即弹出「立即刷新更新」横幅，一键清理旧缓存并热刷新至最新版（无需重新添加到主屏幕）。
 
 ---
@@ -208,12 +210,13 @@ npm run cli -- export ./novels/fog-harbor --format txt
 
 ```text
 packages/
-  core/     # 7-Agent 流水线、StyleLinter、状态合并、硬事实/导演指令与 SQLite FTS5 存储
-  cli/      # story-forge 命令行工具（init/run/director/revise/resync/facts/lint/rollback/export）
+  core/     # 7-Agent 流水线、StyleLinter、状态合并、硬事实/导演指令与 SQLite FTS5 混合检索存储
+  cli/      # story-forge 命令行工具（proposals/init/run/extend/director/revise/resync/facts/lint/rollback/export）
 apps/
-  server/   # 本地 Hono HTTP + SSE 服务宿主与后台任务管理
-  web/      # React + Vite 跨端 Web/PWA 工作台
-  desktop/  # Electron 跨平台桌面客户端壳层
+  server/   # 本地 Hono HTTP + SSE 服务宿主、局域网扫码/PIN 鉴权、AI 语音/生图网关与任务管理
+  web/      # React + Vite 跨端响应式 Web / PWA 工作台
+  desktop/  # Electron 跨平台桌面客户端壳层（含自动更新与 SHA-512/Bundle 校验）
+scripts/    # 发版多处版本号与 Git Tag 一致性门禁、E2E 前端产物自动刷新脚本
 e2e/        # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
 docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4 优化路线图
 AGENTS.md   # 本仓库 AI 编程助手项目级上下文规范（研发/PR/CI/发版流程）
@@ -225,10 +228,11 @@ novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录�
 ## 开发与测试
 
 ```bash
-npm run build      # 编译全部工作区（core / cli / server / web / desktop bundle）
-npm run typecheck  # TypeScript 严格类型检查
-npm test           # 运行 Vitest 单元与全链路 Mock 集成测试
-npm run test:e2e   # 运行 Playwright 端到端 UI 自动化测试（零外部 API 依赖）
+npm run verify:versions # 校验 desktop / server / update-check / lockfile 版本号一致性
+npm run build           # 编译全部工作区（core / cli / server / web / desktop bundle）
+npm run typecheck       # TypeScript 严格类型检查
+npm test                # 运行 Vitest 单元与全链路 Mock 集成测试
+npm run test:e2e        # 运行 Playwright 端到端 UI 自动化测试（零外部 API 依赖）
 ```
 
 ---

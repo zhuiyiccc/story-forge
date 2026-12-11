@@ -8,14 +8,15 @@
 
 ```text
 packages/
-  core/      # 核心生成引擎（多角色 Agent、双向文风 Linter、状态账本、EPUB 3 导出）
-  cli/       # 命令行工具（init / run / status / lint / rollback / export）
+  core/      # 核心生成引擎（多角色 Agent、双向文风 Linter、状态账本、SQLite FTS5 混合检索、EPUB 3 导出）
+  cli/       # 命令行工具（proposals / init / run / extend / director / revise / resync / facts / status / lint / rollback / export）
 apps/
-  server/    # 本地 HTTP + SSE 服务（Hono）
+  server/    # 本地 HTTP + SSE 服务（Hono，含局域网扫码/PIN 配对鉴权、AI 语音/生图网关与任务管理）
   web/       # 跨端响应式 Web / PWA 前端（React + Vite + Tailwind v4）
-  desktop/   # Electron 桌面客户端（内置 Server + Web）
+  desktop/   # Electron 桌面客户端（内置 Server + Web + SHA-512 校验自动更新）
+scripts/     # 发版多处版本号与 Git Tag 一致性校验、E2E 前端产物刷新脚本
 e2e/         # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
-docs/        # 架构、反重复文风策略与 Schema 设计文档
+docs/        # 架构、反重复文风策略、Schema 规范与质量演进文档
 AGENTS.md    # 本仓库 AI 编程助手（Antigravity / Cursor / Codex 等）项目级规范上下文
 ```
 
@@ -74,6 +75,7 @@ npm run desktop:dev   # 启动 Electron 桌面端窗口
 3. **保持改动聚焦**：一个 PR 尽量只解决一个明确的问题或新增一个独立能力；如涉及核心逻辑、文风 Linter 或服务端接口，请同步补充/更新 Vitest 测试；如涉及前端核心交互，请同步补充 Playwright E2E 测试。
 4. **提交前本地自检**：
    ```bash
+   npm run verify:versions
    npm run build
    npm test
    npm run test:e2e
@@ -88,11 +90,11 @@ npm run desktop:dev   # 启动 Electron 桌面端窗口
 
 - **合入方式**：`CI / build-and-test` 全绿后，默认采用 **Squash and merge** 合入 `main` 并删除特性分支。
 - **标准发版流程（`v0.x.y`）**：
-  1. 在发版分支 PR 中同步更新以下 4 处版本号（以及必要时的 `README.md`）：
+  1. 在发版分支 PR 中同步更新以下 4 处版本号（以及必要时的 `README.md` 与 `docs/`），并运行 `npm run verify:versions` 校验一致：
      - `apps/desktop/package.json`
      - `apps/server/package.json`
      - `apps/server/src/update-check.ts`（`APP_VERSION`）
-     - `package-lock.json`
+     - `package-lock.json`（`apps/desktop` 与 `apps/server` 对应条目）
   2. 发起 PR 等待 `CI / build-and-test` 全绿后合入 `main`。
   3. 切回本地 `main` 拉取最新提交，在 `main` 上打标签并推送，由 `.github/workflows/release-desktop.yml` 自动构建并发布 Windows / macOS 桌面端安装包：
      ```bash

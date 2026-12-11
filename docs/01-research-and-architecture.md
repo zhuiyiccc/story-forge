@@ -1,6 +1,6 @@
-# 01. 调研结论与系统总体架构
+# 01. 调研结论与系统总体架构（演进至 v0.7.1）
 
-> 定位：面向**中文中长篇小说**（约 10万–50万字 / 30–150 章）的**本地优先、核壳分离跨端创作系统**，基于 **TypeScript + DeepSeek API** 构建，按 `CLI → 本地 Server + Web/PWA → Electron 桌面端` 渐进演进，追求低成本、可断点续跑、防吃书、低重复、有人味。
+> 定位：面向**中文中长篇与百万字级超长篇小说**（支持 **3–2000 章** 四层滚动篇章规划）的**本地优先、核壳分离跨端创作系统**，基于 **TypeScript + 多模型路由（DeepSeek / OpenAI / 通义千问 / 硅基流动 / 本地 Ollama 等）** 构建，完整覆盖 `CLI → 本地 Server + Web/PWA（局域网扫码/PIN 配对鉴权）→ Electron 桌面客户端`，追求低成本、可断点续跑、防吃书、低重复、有人味。
 
 ---
 
@@ -14,10 +14,10 @@
 3. **双向解决“重复啰嗦”与“机械干瘪”**：将反重复、去注水、保人味提升为一级双向文风子系统（详见 [02-anti-repetition-and-style.md](./02-anti-repetition-and-style.md)），既砍掉车轱辘话与 AI 套话，又防止过度省字数变成电报体和“AI 汇报式对话”。
 4. **低成本且可扩展**：深度适配 DeepSeek 自动前缀缓存与模型分层，同时在 Provider 层解耦，随时可切换或混用其他 OpenAI 兼容模型。
 
-### 初期非目标（Phase 1 不做）
-- Phase 1 先不写 Web/Electron UI 与多用户鉴权（但已在 Monorepo 与事件/存储抽象上为 Phase 2/3 预留标准边界）。
-- 不引入重型图数据库（Neo4j）或重型向量库服务；中长篇记忆先靠**结构化状态账本 + 分层摘要 + 内置 SQLite FTS5（含纯 TS 降级检索）** 解决。
-- 不做 10+ 个自由群聊式 Multi-Agent；保留确定性编排，把关键场景角色沙盒推演留作后期可选插件。
+### 架构红线与轻量化取舍
+- **本地默认安全隔离 + 按需局域网配对**：服务端与桌面端默认仅监听 `127.0.0.1`，杜绝公共/共享 Wi-Fi 下未授权暴露；开启「局域网手机追更」后通过一次性二维码令牌（`?pair=<token>`）或 6 位动态配对码签发 `HttpOnly; SameSite=Strict` 会话 Cookie，并严格拦截跨站请求与非本机系统配置修改。
+- **不引入外部重型数据库服务**：百万字级长程记忆依靠**结构化状态账本（含永驻硬事实 `pinned` 与活世界账本 `WorldLedger`）+ 四层压缩摘要（`SagaSummary → VolumeSummary → ChapterSummary`）+ 内置 `node:sqlite` FTS5（`trigram` + 二字中文词组混合召回 + 纯 TS 降级检索）** 解决，零外部部署负担。
+- **不做无序自由群聊式 Multi-Agent**：坚持确定性有向状态机编排，保证每一步均可落盘审计、幂等恢复与成本可控。
 
 ---
 
@@ -53,7 +53,8 @@
    所有角色通过 `novel.config.yaml` 独立绑定模型，默认按职责分两档：
    - **规划 / 复盘 / 深度审校**（`architect` / `auditor` / `critic`）：优先使用高推理能力档位（或开启思考模式），负责全局逻辑、伏笔布局与挑刺。
    - **细纲 / 正文 / 定点精修 / 状态抽取**（`outliner` / `writer` / `lineEditor` / `archivist`）：优先使用高性价比快速/常规档位，兼顾中文叙事流畅度与大吞吐成本。
-   - **重要兼容注意**：DeepSeek 思考模式下 `temperature` / `frequency_penalty` / `presence_penalty` 参数不生效；且本架构采用**每节点独立无状态调用**，不把上一轮的 `reasoning_content` 盲目回传历史对话，彻底规避跨轮 `400` 报错风险。思考过程可单独落盘到 `logs/` 供排错。
+   - **多模型推理兼容**：自动剥离 DeepSeek R1 / QwQ / 硅基流动等模型输出中的内联 `<think>...</think>` 思考块（转存至 `logs/reasoning/`），对官方 OpenAI `o1/o3/o4` 自动切换 `max_completion_tokens`，并在部分第三方网关不支持 `response_format: { type: "json_object" }` 时自动无感降级重试。
+   - **两段式 `AbortSignal` 停止**：首次请求停止在当前章节原子提交边界安全暂停；再次点击（或桌面端退出确认）通过 `AbortSignal` 立即中断运行中的长耗时推理请求并保留已完成阶段检查点。
 
 3. **JSON Output + Zod 自修复管道**
    所有结构化节点（细纲、审校、状态抽取）统一开启 `response_format: { type: "json_object" }` 并在 Prompt 中附简明字段示例。返回后立即走 `zod.safeParse()`：
@@ -112,24 +113,26 @@ flowchart TD
     Commit --> Done["章节完成 (进入 N+1)"]
 ```
 
-### 4.3 记忆架构：三层记忆 + 显式伏笔账本
+### 4.3 记忆架构：四层滚动记忆 + 硬事实 / 活世界 / 伏笔账本
 
-1. **L1 静态真相源（`bible/`）**：世界规则、力量/社会体系、核心风格规范与禁用表达库。变动极少，稳吃前缀缓存。
+1. **L1 静态真相源（`bible/`）**：世界规则、力量/社会体系、核心风格规范与全书总纲（`book-outline.json`，超 5 卷时随篇章自动滚动扩展）。变动极少，稳吃前缀缓存。
 2. **L2 结构化动态账本（`state/`）**：
-   - `characters.json`：角色当前地点、状态、持有关键物品、**说话声线与台词样本（`speechStyle / voiceSamples`：防千人一面与 AI 汇报腔）**、**认知边界（`knownFacts`：防角色提前知道未经历的事）**、关系网。
-   - `foreshadowing.json`：伏笔 ID、埋设章节、描述、状态（`open / hinted / resolved / abandoned`）、目标回收卷/章窗口。
-   - `timeline.json`：故事内时间流逝（第几天、时段、季节）与大事件锚点。
-   - `summaries/chapters.jsonl` 中同步沉淀每章的开篇方式、结尾方式、核心桥段标签，配合近 5 章正文的高频表达扫描，共同**阻止跨章套路与口癖复读**。
-3. **L3 分层摘要 + 按需检索（`summaries/` + SQLite FTS5）**：
-   - 常驻注入：当前卷总结 + 最近 5 章结构化摘要 + 上一章末尾 ~800 字原文（保文气衔接）。
-   - 按需召回：写某章前，用本章细纲涉及的角色名、地点、关联伏笔关键词，通过本地 SQLite FTS5 检索更早章节摘要或关键段落，仅召回 Top-K 片段，不撑爆上下文。
+   - `characters.json`：角色性别、阵营、生命周期状态（`active / dormant / retired`）、当前地点、不可压缩核心事实（`coreFacts`）、活跃持有物（上限 18 件，溢出自动归档至 `archivedItems`）、**说话声线与台词样本（`speechStyle / voiceSamples`）**、**认知边界（`knownFacts`）** 与关系网。
+   - `canonical-facts.json`：全书不可变硬事实账本（数字、时间戳、身份、道具归属、世界硬规则），支持 `pinned` 永驻铁律（永不挤出上下文）与关键词相关性召回。
+   - `world-ledger.json`：随卷演进的活世界与势力版图账本（当前舞台阶段、主角阶位、力量阶梯与各方势力态势），支撑 500–2000 章换地图与升级。
+   - `foreshadowing.json`：伏笔 ID、埋设章节、描述、状态（`open / hinted / resolved / abandoned`）、目标回收卷窗口。
+   - `director-notes.json`：分层导演指令（`global / volume / chapter`）。
+   - `timeline.json`：故事内时间流逝（含跨午夜自动进位保护）与大事件锚点。
+3. **L3 四层摘要 + O(1) 增量混合检索（`summaries/` + SQLite FTS5）**：
+   - 常驻注入：历史大篇章压缩大事纪（`sagas.json`，每 4 卷自动归档）+ 近期卷级总结（`volumes.json`）+ 最近 5–6 章结构化摘要（含 `endingState` 章末现场锚点）+ 上一章末尾原文（同时注入 `Writer` 与 `Critic` 校验章间硬衔接）。
+   - 混合召回：采用 **O(1) 单章增量 SQLite FTS5 `trigram`（`>=3` 字）+ 参数化 `LIKE` 精确匹配（2 字中文人名/道具）+ 摘要多实体共现加权**，同时向 `Outliner`、`Writer` 与 `Critic` 开放 Top-K 早期关键片段召回。
 
-### 4.4 崩溃恢复与原子性保障
+### 4.4 崩溃恢复、跨卷快照与原子性保障
 
-- 每章内部细分为原子阶段：`AUDIT → OUTLINE → DRAFT → LINT → CRITIC → POLISH → EXTRACT → COMMIT`。
-- 每阶段产物先写入 `.tmp/ch-XXX/` 暂存目录，并更新 `state/run-state.json` 的断点游标。
-- **原子提交原则**：只有 `EXTRACT` 通过 Zod 校验且未出现致命冲突，才一次性把 `chapters/ch-XXX.md`、更新后的 `state/*.json`（同时在 `state/snapshots/ch-XXX/` 留历史快照，支持一键回滚到任意章节重写！）和 `summaries/chapters.jsonl` 正式提交。
-- API 遇到 `429 / 5xx / timeout` 自动指数退避重试；中断后执行 `novel run --resume` 精确从失败阶段继续，绝不重复烧 Token。
+- 每章内部细分为原子阶段：`AUDIT → OUTLINE → DRAFT → LINT → CRITIC → POLISH → EXTRACT → COMMIT`（支持 `outlineOnly` 二段式细纲闸门暂停）。
+- 每阶段产物先写入 `.tmp/ch-XXX/` 暂存目录（进入 `COMMIT` 前持久化 `pre-commit.json` 基线状态，确保即使在 `COMMIT` 中途断电重启也能 100% 幂等恢复，绝不重复累加天数或翻倍伏笔）。
+- **分层全量快照与跨卷回滚**：`state/snapshots/ch-XXX/` 保留最近 25 章逐章快照 + 每卷卷末里程碑快照 + 第 0 章初始快照，完整备份 `book-outline`、卷纲、角色、伏笔、硬事实、世界账本、时间线及全部摘要，支持跨卷安全回滚并自动清理未来孤儿卷纲。
+- API 遇到瞬态 `429 / 5xx / timeout` 自动指数退避重试（识别 `insufficient_quota` 余额耗尽错误立即快速失败）；中断后执行 `--resume` 精确从断点阶段继续。
 
 ---
 
@@ -178,48 +181,52 @@ my_gen_story/
 └── tsconfig.base.json
 ```
 
-### 5.2 单本小说项目目录（CLI 生成的数据仓库）
+### 5.2 单本小说项目目录（数据仓库结构）
 
 ```text
 novels/<book-slug>/
-├── novel.config.yaml              # 模型路由、预算上限、目标字数、反重复阈值
+├── novel.config.yaml              # 多模型路由、连载模式、预算上限、叙事节奏与反重复阈值
 ├── bible/
 │   ├── world.md                   # 世界观与硬规则
 │   ├── style-guide.md             # 叙事人称、文风样本、禁用表达
-│   └── book-outline.json          # L1 全书总纲与结局锚点
+│   └── book-outline.json          # L1 全书总纲与结局锚点（支持滚动篇章扩展）
 ├── outlines/
 │   ├── vol-01.json                # L2 分卷大纲
-│   └── chapters/ch-001.json       # L3 单章结构化细纲
+│   └── chapters/ch-001.json       # L3 单章结构化细纲（含承上衔接/核心对抗/中段转折/爽点）
 ├── state/
-│   ├── characters.json            # 角色动态档案
+│   ├── characters.json            # 角色动态档案（含声线、生命周期、coreFacts 与归档物品）
+│   ├── canonical-facts.json       # 不可变硬事实账本（支持 pinned 永驻铁律）
+│   ├── world-ledger.json          # 活世界与势力版图账本
 │   ├── foreshadowing.json         # 伏笔账本
-│   ├── timeline.json              # 时间线
+│   ├── director-notes.json        # 分层导演指令（global / volume / chapter）
+│   ├── timeline.json              # 故事时间线
+│   ├── reading-progress.json      # 跨端阅读与听书段落进度记忆
 │   ├── run-state.json             # 断点状态与 Token/费用统计
-│   ├── index.sqlite               # 自动重建的 FTS5 检索索引（可加入 .gitignore）
-│   └── snapshots/ch-001/          # 每章提交前的状态备份（支持 rollback）
+│   ├── index.sqlite               # 增量维护的 FTS5 混合检索索引
+│   └── snapshots/ch-001/          # 分层全量快照（支持跨卷安全回滚）
 ├── summaries/
-│   ├── chapters.jsonl             # 每章摘要与开篇/收尾/桥段标签
-│   └── volumes.json               # 卷级滚动汇总
+│   ├── chapters.jsonl             # 每章摘要、情绪拍位与章末现场锚点
+│   ├── volumes.json               # 卷级汇总
+│   └── sagas.json                 # 大篇章压缩大事纪（每 4 卷归档）
+├── assets/
+│   ├── media-manifest.json        # 封面与章节插画元数据清单
+│   └── cover.png / ch-001.png     # AI 生成或本地上传的封面与插画（自动嵌入 EPUB 3）
 ├── chapters/
 │   ├── ch-001.md
 │   └── ch-002.md
 └── logs/
-    ├── reviews/ch-001.json        # Linter + Critic + LineEditor 详细报告与精修对比
-    ├── reasoning/                 # 可选保存的思考模型 reasoning_content
-    └── warnings.log               # 降级放行的章节告警
+    ├── reviews/ch-001.json        # Linter + Critic + LineEditor 质检报告
+    ├── diffs/ch-001.json          # 精修 / 返工 / 手改前后正文对比快照
+    ├── audits/audit-ch-005.json   # Arc Auditor 周期防漂移校准报告
+    ├── reasoning/                 # 思考模型 reasoning_content 与剥离的 <think> 日志
+    └── warnings.log               # 降级放行与自动纠偏告警
 ```
 
 ---
 
-## 6. 分阶段落地路线（C 路线：全端渐进演进）
+## 6. 演进历程与当前状态（全部阶段已落地 · v0.7.1）
 
-- **Phase 1 — Monorepo 核心引擎 + CLI 闭环（目标：稳跑前 5~10 章）**
-  - 完成 `packages/core` + `packages/cli` 骨架、`LLMGateway`（DeepSeek + 缓存统计 + 预算熔断）、Zod 结构化自修复、`EngineEvent` 事件流与 `NovelRepository`。
-  - 实现 `init`（创意 → Bible + 卷纲 + 初始声线人物卡）与 `run`（L3 细纲 → Writer → Style Linter → Critic → LineEditor → Archivist → 原子提交）、`status`、`rollback`、`export`、`lint`。
-  - 重点通过前 5 章实测打磨：**Style Linter 双向阈值、旁白动态禁用词表、角色声线分化与 LineEditor 定点精修尺度**。
-- **Phase 2 — 跨端创作与追更工作台（目标：稳跑 30~100 章 + PC/手机/平板通用）**
-  - 完善长程稳态能力（大规模伏笔追收、长程 FTS5 召回与卷间切换实测）。
-  - 新增 `apps/server`（轻量 HTTP + SSE 服务，跑在电脑/NAS/云主机）与 `apps/web`（响应式 React PWA 工作台：阅读章节、查看每章质检与精修对比、编辑大纲/设定、远程启动/暂停生成）。
-- **Phase 3 — 桌面端安装包 & 品质进阶**
-  - 新增 `apps/desktop`（Electron 一键打包 macOS / Windows / Linux 双击运行的桌面应用，复用 `web + core`）。
-  - 进阶写作能力：多 Provider 混跑、关键高潮章局部角色推演、一键导出 EPUB/TXT。
+- **Phase 1（已完成）— Monorepo 核心引擎 + CLI 闭环**：7-Agent 确定性状态机、双向 `StyleLinter`、角色声线分化、`LineEditor` 手术式精修与原子快照回滚。
+- **Phase 2（已完成）— 跨端 Web / PWA 工作台与导演共创**：Hono HTTP + SSE 服务、React + Tailwind v4 响应式工作台、二段式细纲闸门、分层导演指令、硬事实账本、关系图谱与质量仪表盘。
+- **Phase 3（已完成）— Electron 桌面客户端、多模型中心与视听增强**：10+ 模型厂商热配置、AI 封面/插画与 EPUB 3 内嵌、AI 神经语音听书、智能文件夹导入与跨平台自动更新（macOS 原地自替换 / Windows NSIS）。
+- **Phase 4（已完成 · v0.7–v0.7.1）— 500–2000 章超长篇架构与全链路安全加固**：四层滚动篇章规划与活世界账本、三步多类别大纲头脑风暴、二字中文 FTS5 混合召回、本机默认隔离 + 局域网扫码/PIN 配对鉴权、宿主机目录保护、SSRF 防护、安装包 SHA-512 校验与 CI 发版版本一致性门禁。

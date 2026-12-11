@@ -91,13 +91,14 @@
 纯 TypeScript 编写的 `src/quality/style-linter.ts` 在毫秒内运行，并严格**拆分「引号外旁白」与「引号内对白」**两套扫描通道，**双向拦截“过肥（重复啰嗦）”与“过瘦（干瘪机械）”**：
 
 #### A. 查“过肥”（重复与啰嗦通道）
-1. **专有名词自动白名单**：从 `characters.json` / `world.md` / 配置自动提取人名、地名、组织、术语，所有查重先剔除白名单。
-2. **静态套话分级扫描（主扫旁白）**：
-   - **Tier 1（上限 0）**：强 AI 味套话与章尾升华模板（`空气仿佛凝固`、`嘴角勾起一抹`、`不易察觉的弧度`、`瞳孔骤缩`、`寒意直冲天灵盖`、`命运的齿轮`、`风暴正在酝酿`、`这只是开始` 等）。
+1. **专有名词自动白名单（预编译正则边界切分）**：从 `characters.json`（含中点复合西幻名拆词，如 `塞德里克·灰盾`）、`book-outline.json`、`foreshadowing.json`、`canonical-facts.json`、角色持有物与配置自动提取人名、地名、组织、核心公文/道具术语，预编译白名单正则后再切分 N-gram，并对引号内嵌套引号对白与 H1–H6 标题行做精确剥离。
+2. **静态套话与冷面微动作分级扫描（主扫旁白）**：
+   - **Tier 1（严禁级）**：强 AI 味套话与章尾升华模板（`空气仿佛凝固`、`嘴角勾起一抹`、`不易察觉的弧度`、`瞳孔骤缩`、`寒意直冲天灵盖`、`命运的齿轮`、`风暴正在酝酿`、`这只是开始` 等）。`tier1HardBanLimit: 0` 时默认以 `warn` 路由至 `LineEditor` 定点剔除；配置 `tier1HardBanLimit > 0` 且单章超阈值时直接升级为 `hard` 触发重写。
    - **Tier 2（单章总预算 ≤ 3，单条 ≤ 1）**：易泛滥动作套话（`不由自主`、`微微一愣`、`深吸一口气`、`缓缓开口`、`冷笑一声`、`眉头微皱`、`眼中闪过`）。
-   - **动态滚动词表命中**：命中近 5 章旁白高频词按 Tier 1 标红。
+   - **冷面微动作癖预算（`microTicBudgetPerChapter`，默认 ≤ 6，单条 ≤ 2）**：拦截「停了一下 / 顿了一拍 / 看了一眼 / 没吭声 / 沉默了几秒」等高频敷衍微动作。
+   - **动态滚动词表命中**：命中近 5 章旁白高频词单列去重告警并限制累计扣分上限（路由至 `LineEditor` 手术替换而非整章报废）。
 3. **章内 N-gram 复读检测（主扫旁白）**：4–10 字非专有短语单章出现 `>= 3` 次（或高频句首 `他突然 / 就在这时 / 下一秒` `>= 3` 次）标红。
-4. **跨章回声检测（近 5 章正文）**：长度 `>= 12` 字的句子按字符 4-gram Jaccard 相似度 `>= 0.65` 标记为 `cross_chapter_echo`；单独检查首尾雷同。
+4. **跨章句级回声与 10 章章末意象防复读**：长度 `>= 12` 字的旁白句子按字符 4-gram Jaccard 相似度 `>= 0.65` 标记为 `cross_chapter_echo`；同时对比近 10 章末尾 180 字意象/动作指纹，拦截 `ending_motif_repeat`。
 5. **解释墙与论文连接词检测（仅扫旁白）**：统计 `这意味着 / 换句话说 / 归根结底 / 更重要的是 / 不仅如此 / 他心里很清楚` 每千字频次（阈值 `> 2.5`），以及连续 `>= 260` 字无对话且高密度解释词的 `exposition_wall`。
 
 #### B. 查“过瘦 / 机器味”（防电报体通道）
@@ -128,9 +129,8 @@
    - 严禁删除角色对话里的自然停顿、语气词、反问、情绪潜台词；
    - 严禁把具象感官描写（光影/声音/触感/小动作）浓缩成抽象概括句；
    - 严禁新增剧情、新设定、新角色或删掉 `ChapterBeats` 中的关键事实。
-4. **Post-Polish 安全守门**
-   - 精修后字数变动必须在安全窗口内（默认不得缩水超过 `25%`，也不得膨胀超过 `+12%`），防止过度砍伐成提纲或违规扩写；
-   - 复跑 `StyleLinter` 验证无新引入套话/截断/电报体，若分数反降则自动回退至更优版本并记日志。
+4. **Post-Polish 双轮安全守门**
+   - 一轮精修与可选的二轮快速 Linter 清理均必须通过 `evaluateLineEditorGuard` 校验：字数变动必须在安全窗口内（默认不得缩水超过 `25%`，也不得膨胀超过 `+12%`），且无截断或明显分数跳水，否则自动保留更优版本并记日志。
 
 ---
 
@@ -139,9 +139,10 @@
 ```yaml
 style:
   pov: "third_limited"              # third_limited | first_person
+  narrativeMode: "engaging_plot"    # engaging_plot | high_payoff | literary_suspense
   targetWords:
-    min: 2200
-    ideal: 2800
+    min: 2000
+    ideal: 2600
     max: 3400
   antiRepetition:
     lineEditorMode: "surgical"      # surgical(按病灶定点修) | always | off
@@ -153,12 +154,14 @@ style:
     crossChapterJaccardLimit: 0.65
     maxTellingPer1kChars: 2.5       # 旁白解释/议论连接词每千字上限
     maxExpositionWallChars: 260
-    tier1HardBanLimit: 0
+    tier1HardBanLimit: 0            # 0=由 LineEditor 手术剔除；>0 超上限直接触发 HARD_FAIL 重写
     tier2BudgetPerChapter: 3
+    microTicBudgetPerChapter: 6     # 单章冷面微动作癖预算上限
+    endingEchoWindowChapters: 10    # 跨章章末收尾意象查重窗口
     extraBannedPhrases: []
     customWhitelistEntities: []
   antiDryness:
-    minWordsPerBeat: 450            # 单节拍最低展开字数，防提纲化
+    minWordsPerBeat: 380            # 单节拍最低展开字数，防提纲化
     maxConsecutiveShortSentences: 8 # 连续极短句(<=10字)上限，防电报体
     maxSingleLectureDialogueChars: 200 # 单轮说教/汇报式台词上限
 ```

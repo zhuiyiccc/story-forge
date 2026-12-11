@@ -8,19 +8,21 @@ description: Story Forge (墨工坊) 项目专属研发、测试、PR 合入与�
 
 ## 1. 仓库结构与常用校验命令
 
-- `packages/core`：多角色小说生成引擎、双向文风 Linter、状态账本、EPUB 3 导出
+- `packages/core`：多角色小说生成引擎、双向文风 Linter、状态账本、SQLite FTS5 混合检索、EPUB 3 导出
 - `packages/cli`：命令行工具
-- `apps/server`：本地 HTTP + SSE 服务（Hono）
+- `apps/server`：本地 HTTP + SSE 服务（Hono，默认绑定 `127.0.0.1` + 局域网扫码/PIN 配对鉴权）
 - `apps/web`：跨端响应式 Web / PWA 前端（React + Vite + Tailwind v4）
-- `apps/desktop`：Electron 桌面客户端（内置 Server + Web）
+- `apps/desktop`：Electron 桌面客户端（内置 Server + Web + SHA-512 自动更新校验）
+- `scripts/`：发版版本号与 Git Tag 一致性门禁（`verify-versions.mjs`）、E2E 前端构建新鲜度守卫（`ensure-web-dist.mjs`）
 - `e2e/`：Playwright 端到端 UI 自动化测试（隔离临时书库 + 离线模拟 TTS/Update）
 
 提交前必须在本地完成校验：
 
 ```bash
-npm run build      # 全仓 tsc -b、Web 打包（apps/web/dist）与 Desktop 主进程打包
-npm test           # Vitest 单元测试与服务端集成测试
-npm run test:e2e   # Playwright 端到端 UI 测试（涉及前端/服务端/阅读器改动时必跑）
+npm run verify:versions # 校验 desktop / server / update-check / lockfile 版本号一致
+npm run build           # 全仓 tsc -b、Web 打包（apps/web/dist）与 Desktop 主进程打包
+npm test                # Vitest 单元测试与服务端集成测试
+npm run test:e2e        # Playwright 端到端 UI 测试（涉及前端/服务端/阅读器改动时必跑）
 ```
 
 ## 2. 严格的 Git 分支与 PR 合入流程（强制生效）
@@ -52,7 +54,8 @@ npm run test:e2e   # Playwright 端到端 UI 测试（涉及前端/服务端/阅
    - `apps/server/package.json`
    - `apps/server/src/update-check.ts`（`APP_VERSION`）
    - `package-lock.json`（`apps/desktop` 与 `apps/server` 对应条目）
-   - 如有重要用户可见能力变化，同步更新 `README.md`。
+   - 运行 `node scripts/verify-versions.mjs v0.x.y` 确认 4 处版本号与目标 Tag 完全一致。
+   - 如有重要用户可见能力变化，同步更新 `README.md` 与 `docs/`。
 2. **先通过 PR 合入 `main`**：等 `CI / build-and-test` 全绿后将发版 PR 合入 `main`。
 3. **在最新 `main` 上打 tag 并推送触发构建**：
    ```bash

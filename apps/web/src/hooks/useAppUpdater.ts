@@ -52,6 +52,12 @@ export function useAppUpdater(): AppUpdaterController {
 
   const swRegRef = useRef<ServiceWorkerRegistration | null>(null);
   const reloadingRef = useRef(false);
+  const applyingPwaUpdateRef = useRef(false);
+  const hadControllerRef = useRef(
+    typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      Boolean(navigator.serviceWorker.controller),
+  );
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showTransientFeedback = useCallback((msg: string) => {
@@ -153,6 +159,11 @@ export function useAppUpdater(): AppUpdaterController {
     if (isDesktop) return;
 
     const handleControllerChange = () => {
+      // First-time SW install claiming an initially uncontrolled tab must NOT force-reload the page
+      if (!hadControllerRef.current && !applyingPwaUpdateRef.current) {
+        hadControllerRef.current = true;
+        return;
+      }
       if (reloadingRef.current) return;
       reloadingRef.current = true;
       window.location.reload();
@@ -275,6 +286,7 @@ export function useAppUpdater(): AppUpdaterController {
 
   const applyPwaUpdate = useCallback(async () => {
     setPwaUpdating(true);
+    applyingPwaUpdateRef.current = true;
     try {
       const reg = swRegRef.current;
       if (reg?.waiting) {

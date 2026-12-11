@@ -64,7 +64,7 @@ export const BookOutlineSchema = z.object({
 export const BookOutlineSagaExtensionSchema = z.object({
   updatedProtagonistArc: z.string().optional(),
   updatedEndingAnchor: z.string().optional(),
-  newVolumes: z.array(BookOutlineVolumeSchema).min(1).max(8),
+  newVolumes: z.array(BookOutlineVolumeSchema).min(1).max(10),
 });
 
 export const VolumeOutlineSchema = z.object({

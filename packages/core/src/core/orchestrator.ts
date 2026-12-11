@@ -6,9 +6,11 @@ import {
   type ArcAuditReport,
   type ChapterBeats,
   type ChapterReviewLog,
+  type CharacterState,
   type CriticReview,
   type EngineEvent,
   type EngineEventListener,
+  type ForeshadowingItem,
   type NovelConfig,
   type RunStage,
   type RunState,
@@ -201,6 +203,90 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
   return { allow: true };
 }
 
+function applyAuditForeshadowingClosures(
+  items: ForeshadowingItem[],
+  audit: ArcAuditReport | undefined,
+  chapterNumber: number,
+): ForeshadowingItem[] {
+  if (!audit || audit.foreshadowingIdsToClose.length === 0) {
+    return items.map((i) => ({ ...i, clues: [...i.clues] }));
+  }
+  const closeMap = new Map(audit.foreshadowingIdsToClose.map((c) => [c.id, c]));
+  return items.map((orig) => {
+    const item = { ...orig, clues: [...orig.clues] };
+    const closeCmd = closeMap.get(item.id);
+    if (closeCmd && (item.status === "open" || item.status === "hinted")) {
+      item.status = closeCmd.status;
+      if (closeCmd.status === "resolved") {
+        item.resolvedChapter = chapterNumber - 1;
+      }
+      item.resolutionNote = `[ArcAudit ch.${chapterNumber}] ${closeCmd.reason}`;
+    }
+    return item;
+  });
+}
+
+function buildResolvedSearchKeywords(input: {
+  rawTerms?: Array<string | undefined>;
+  featuredCharRefs?: string[];
+  foreshadowingRefs?: string[];
+  characters: CharacterState[];
+  foreshadowing: ForeshadowingItem[];
+}): string[] {
+  const out = new Set<string>();
+  const addPhraseOrTokens = (text?: string) => {
+    if (!text) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    for (const part of trimmed.split(/[，。！？；：、“”‘’（）()【】[\]\n\r\t]+/)) {
+      const clean = part.trim();
+      if (!clean) continue;
+      const len = Array.from(clean).length;
+      if (len >= 2 && len <= 12) {
+        out.add(clean);
+      } else if (len > 12) {
+        out.add(Array.from(clean).slice(0, 10).join(""));
+      }
+    }
+  };
+
+  for (const ref of input.featuredCharRefs ?? []) {
+    const cleanRef = ref.trim();
+    if (!cleanRef) continue;
+    const matched = input.characters.find(
+      (c) => c.id === cleanRef || c.name === cleanRef || c.aliases.includes(cleanRef),
+    );
+    if (matched) {
+      out.add(matched.name);
+      for (const alias of matched.aliases) {
+        if (Array.from(alias.trim()).length >= 2) out.add(alias.trim());
+      }
+    } else if (!/^(?:char|npc|role)_[a-z0-9_-]+$/i.test(cleanRef)) {
+      addPhraseOrTokens(cleanRef);
+    }
+  }
+
+  for (const fsRef of input.foreshadowingRefs ?? []) {
+    const cleanRef = fsRef.trim();
+    if (!cleanRef) continue;
+    const matchedFs = input.foreshadowing.find((f) => f.id === cleanRef);
+    if (matchedFs) {
+      for (const clue of matchedFs.clues) {
+        addPhraseOrTokens(clue);
+      }
+      addPhraseOrTokens(matchedFs.summary);
+    } else if (!/^fs_[a-z0-9_-]+$/i.test(cleanRef)) {
+      addPhraseOrTokens(cleanRef);
+    }
+  }
+
+  for (const term of input.rawTerms ?? []) {
+    addPhraseOrTokens(term);
+  }
+
+  return Array.from(out).slice(0, 18);
+}
+
 export class StoryOrchestrator {
   private listener?: EngineEventListener;
 
@@ -318,20 +404,16 @@ export class StoryOrchestrator {
     volumeNumber: number,
   ): Promise<VolumeOutline> {
     const existing = await this.repo.readVolumeOutline(volumeNumber);
-    if (existing) return existing;
-
-    let bookOutline = await this.repo.readBookOutline();
-    const worldBible = await this.repo.readWorldBible();
     const volumeSummaries = await this.repo.readVolumeSummaries();
     const sagaSummaries = await this.repo.readSagaSummaries();
     let worldLedger = await this.repo.readWorldLedger();
-    const chapterSummaries = await this.repo.readChapterSummaries();
-    const foreshadowing = await this.repo.readForeshadowing();
+    const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
 
-    // 1. Summarize previous volume if completed and not yet summarized, evolving the living World Ledger
+    // 1. Always summarize previous volume if completed and not yet summarized, EVEN IF `existing` vol-XX.json already exists!
     if (volumeNumber > 1 && !volumeSummaries.some((v) => v.volumeNumber === volumeNumber - 1)) {
       const prevOutline = await this.repo.readVolumeOutline(volumeNumber - 1);
       if (prevOutline) {
+        const chapterSummaries = await this.repo.readChapterSummaries();
         const { summary, reasoning } = await summarizeCompletedVolume({
           gateway: this.gateway,
           volumeOutline: prevOutline,
@@ -355,7 +437,6 @@ export class StoryOrchestrator {
     }
 
     // 2. Hierarchical Saga Compression: every `sagaHorizonVolumes` completed volumes, compress older block
-    const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
     const lastCompressedVol = sagaSummaries.reduce(
       (max, s) => Math.max(max, s.volumeRange[1]),
       0,
@@ -383,6 +464,12 @@ export class StoryOrchestrator {
         volumeRange: sagaSummary.volumeRange,
       });
     }
+
+    if (existing) return existing;
+
+    let bookOutline = await this.repo.readBookOutline();
+    const worldBible = await this.repo.readWorldBible();
+    const foreshadowing = await this.repo.readForeshadowing();
 
     const openFsText = selectRelevantForeshadowing({
       foreshadowing,
@@ -467,6 +554,22 @@ export class StoryOrchestrator {
     return volumeOutline;
   }
 
+  private async syncRunStateUsageOnly(): Promise<void> {
+    const latest = await this.repo.readRunState();
+    const usage = this.gateway.getUsage();
+    if (
+      usage.totalPromptTokens !== latest.usage.totalPromptTokens ||
+      usage.totalCompletionTokens !== latest.usage.totalCompletionTokens ||
+      usage.estimatedCostUsd !== latest.usage.estimatedCostUsd
+    ) {
+      await this.repo.writeRunState({
+        ...latest,
+        usage,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  }
+
   /**
    * Dynamically extends an existing novel's target chapters / serialMode and optionally rolls out
    * the next Saga in bookOutline.volumes immediately (supports scaling 100 -> 500 -> 1000+ chapters).
@@ -508,76 +611,137 @@ export class StoryOrchestrator {
       (max, v) => Math.max(max, v.volumeNumber),
       0,
     );
+
+    // If the last planned volume was previously capped at an unaligned `prevTarget`, expand its `chapterRange[1]`
+    // up to its natural volume boundary so `resolveVolumeClosingContext` unlocks from premature `volume_closing`.
+    if (updatedConfig.targetTotalChapters > prevTarget && maxPlannedVol > 0) {
+      let outlineRangeAdjusted = false;
+      const normalizedVolumes = bookOutline.volumes.map((v) => {
+        if (v.volumeNumber !== maxPlannedVol) return v;
+        const naturalVolEnd = Math.min(
+          updatedConfig.targetTotalChapters,
+          v.volumeNumber * updatedConfig.chaptersPerVolume,
+        );
+        if (v.chapterRange[1] < naturalVolEnd) {
+          outlineRangeAdjusted = true;
+          return {
+            ...v,
+            chapterRange: [v.chapterRange[0], naturalVolEnd] as [number, number],
+          };
+        }
+        return v;
+      });
+      if (outlineRangeAdjusted) {
+        bookOutline = { ...bookOutline, volumes: normalizedVolumes };
+        await this.repo.writeBookOutline(bookOutline);
+      }
+    }
+
     const totalNeededVols = Math.ceil(
       updatedConfig.targetTotalChapters / updatedConfig.chaptersPerVolume,
     );
     let addedPlannedVolumes = 0;
 
-    if (options.planNextSagaNow && totalNeededVols > maxPlannedVol) {
-      const sagaHorizon = Math.max(2, updatedConfig.sagaHorizonVolumes ?? 4);
-      const fromVolume = maxPlannedVol + 1;
-      const toVolume = Math.min(totalNeededVols, fromVolume + sagaHorizon - 1);
-      const [worldBible, volumeSummaries, sagaSummaries, worldLedger, foreshadowing] =
-        await Promise.all([
-          this.repo.readWorldBible(),
-          this.repo.readVolumeSummaries(),
-          this.repo.readSagaSummaries(),
-          this.repo.readWorldLedger(),
-          this.repo.readForeshadowing(),
-        ]);
-      const openFsText = selectRelevantForeshadowing({
-        foreshadowing,
-        currentVolume: fromVolume,
-        maxItems: 25,
-      })
-        .map((f) => `- ${f.id}（第${f.plantedChapter}章）：${f.summary}`)
-        .join("\n");
+    try {
+      if (options.planNextSagaNow && totalNeededVols > maxPlannedVol) {
+        const sagaHorizon = Math.max(2, updatedConfig.sagaHorizonVolumes ?? 4);
+        const fromVolume = maxPlannedVol + 1;
+        const toVolume = Math.min(totalNeededVols, fromVolume + sagaHorizon - 1);
+        const [worldBible, volumeSummaries, sagaSummaries, initialWorldLedger, foreshadowing] =
+          await Promise.all([
+            this.repo.readWorldBible(),
+            this.repo.readVolumeSummaries(),
+            this.repo.readSagaSummaries(),
+            this.repo.readWorldLedger(),
+            this.repo.readForeshadowing(),
+          ]);
+        let worldLedger = initialWorldLedger;
 
-      const { extension, reasoning } = await extendBookOutlineSaga({
-        gateway: this.gateway,
-        worldBible,
-        bookOutline,
-        sagaSummaries,
-        recentVolumeSummaries: volumeSummaries,
-        worldLedger,
-        openForeshadowingSummary: openFsText,
-        fromVolume,
-        toVolume,
-        chaptersPerVolume: updatedConfig.chaptersPerVolume,
-        targetTotalChapters: updatedConfig.targetTotalChapters,
-        serialMode: updatedConfig.serialMode,
-        userDirectionHint: options.directionHint,
-        narrativeMode: updatedConfig.style.narrativeMode,
-      });
-      if (reasoning) {
-        await this.repo.writeReasoningLog(`architect-saga-v${fromVolume}-${toVolume}`, reasoning);
-      }
-      const existingVolMap = new Map(bookOutline.volumes.map((v) => [v.volumeNumber, v]));
-      for (const nv of extension.newVolumes) {
-        existingVolMap.set(nv.volumeNumber, nv);
-      }
-      bookOutline = {
-        ...bookOutline,
-        protagonistArc: extension.updatedProtagonistArc?.trim() || bookOutline.protagonistArc,
-        endingAnchor: extension.updatedEndingAnchor?.trim() || bookOutline.endingAnchor,
-        volumes: Array.from(existingVolMap.values()).sort(
-          (a, b) => a.volumeNumber - b.volumeNumber,
-        ),
-      };
-      await this.repo.writeBookOutline(bookOutline);
-      addedPlannedVolumes = bookOutline.volumes.length - maxPlannedVol;
+        // If the final previously planned volume is already completed, summarize it first so the new Saga inherits its payoff & WorldLedger
+        const lastPlannedVolMeta = bookOutline.volumes.find((v) => v.volumeNumber === maxPlannedVol);
+        const lastPlannedEndCh =
+          lastPlannedVolMeta?.chapterRange[1] ?? maxPlannedVol * updatedConfig.chaptersPerVolume;
+        if (
+          maxPlannedVol >= 1 &&
+          runState.completedChapters >= lastPlannedEndCh &&
+          !volumeSummaries.some((v) => v.volumeNumber === maxPlannedVol)
+        ) {
+          const prevOutline = await this.repo.readVolumeOutline(maxPlannedVol);
+          if (prevOutline) {
+            const chapterSummaries = await this.repo.readChapterSummaries();
+            const { summary, reasoning: sumReasoning } = await summarizeCompletedVolume({
+              gateway: this.gateway,
+              volumeOutline: prevOutline,
+              chapterSummaries,
+              currentWorldLedger: worldLedger,
+            });
+            if (sumReasoning) {
+              await this.repo.writeReasoningLog(`vol-summary-${maxPlannedVol}`, sumReasoning);
+            }
+            volumeSummaries.push(summary);
+            await this.repo.writeVolumeSummaries(volumeSummaries);
+            if (summary.worldProgression) {
+              worldLedger = mergeWorldLedgerUpdate(
+                worldLedger,
+                summary.worldProgression,
+                maxPlannedVol,
+              );
+              await this.repo.writeWorldLedger(worldLedger);
+            }
+          }
+        }
 
-      await this.repo.writeRunState({
-        ...runState,
-        usage: this.gateway.getUsage(),
-        updatedAt: new Date().toISOString(),
-      });
-      this.emit({
-        type: "saga_extended",
-        fromVolume,
-        toVolume,
-        newTotalChapters: updatedConfig.targetTotalChapters,
-      });
+        const openFsText = selectRelevantForeshadowing({
+          foreshadowing,
+          currentVolume: fromVolume,
+          maxItems: 25,
+        })
+          .map((f) => `- ${f.id}（第${f.plantedChapter}章）：${f.summary}`)
+          .join("\n");
+
+        const { extension, reasoning } = await extendBookOutlineSaga({
+          gateway: this.gateway,
+          worldBible,
+          bookOutline,
+          sagaSummaries,
+          recentVolumeSummaries: volumeSummaries,
+          worldLedger,
+          openForeshadowingSummary: openFsText,
+          fromVolume,
+          toVolume,
+          chaptersPerVolume: updatedConfig.chaptersPerVolume,
+          targetTotalChapters: updatedConfig.targetTotalChapters,
+          serialMode: updatedConfig.serialMode,
+          userDirectionHint: options.directionHint,
+          narrativeMode: updatedConfig.style.narrativeMode,
+        });
+        if (reasoning) {
+          await this.repo.writeReasoningLog(`architect-saga-v${fromVolume}-${toVolume}`, reasoning);
+        }
+        const existingVolMap = new Map(bookOutline.volumes.map((v) => [v.volumeNumber, v]));
+        for (const nv of extension.newVolumes) {
+          existingVolMap.set(nv.volumeNumber, nv);
+        }
+        bookOutline = {
+          ...bookOutline,
+          protagonistArc: extension.updatedProtagonistArc?.trim() || bookOutline.protagonistArc,
+          endingAnchor: extension.updatedEndingAnchor?.trim() || bookOutline.endingAnchor,
+          volumes: Array.from(existingVolMap.values()).sort(
+            (a, b) => a.volumeNumber - b.volumeNumber,
+          ),
+        };
+        await this.repo.writeBookOutline(bookOutline);
+        addedPlannedVolumes = bookOutline.volumes.length - maxPlannedVol;
+
+        this.emit({
+          type: "saga_extended",
+          fromVolume,
+          toVolume,
+          newTotalChapters: updatedConfig.targetTotalChapters,
+        });
+      }
+    } finally {
+      await this.syncRunStateUsageOnly();
     }
 
     return {
@@ -608,39 +772,45 @@ export class StoryOrchestrator {
     let pausedAfterOutline = false;
     let plannedChapter: number | undefined;
 
-    for (let i = 0; i < toRun; i++) {
-      if (options.signal?.aborted) {
-        stoppedEarly = true;
-        this.emit({
-          type: "warning",
-          message: "收到停止指令，已在章节边界安全暂停（下次可断点续跑）。",
-        });
-        break;
-      }
-      runState = await this.repo.readRunState();
-      const chapterNumber = runState.completedChapters + 1;
-      const isResumingThisChapter =
-        Boolean(options.resume) && runState.currentChapter === chapterNumber;
-      const resumeStage: RunStage | undefined = isResumingThisChapter
-        ? runState.currentStage
-        : undefined;
+    try {
+      for (let i = 0; i < toRun; i++) {
+        if (options.signal?.aborted) {
+          stoppedEarly = true;
+          this.emit({
+            type: "warning",
+            message: "收到停止指令，已在章节边界安全暂停（下次可断点续跑）。",
+          });
+          break;
+        }
+        runState = await this.repo.readRunState();
+        const chapterNumber = runState.completedChapters + 1;
+        const isResumingThisChapter =
+          Boolean(options.resume) && runState.currentChapter === chapterNumber;
+        const resumeStage: RunStage | undefined = isResumingThisChapter
+          ? runState.currentStage
+          : undefined;
+        const resumeRewriteAttempt = isResumingThisChapter ? runState.rewriteAttempt : 0;
 
-      const outcome = await this.runSingleChapter(
-        config,
-        chapterNumber,
-        runState.completedChapters,
-        resumeStage,
-        {
-          outlineOnly: Boolean(options.outlineOnly),
-          adHocDirectorNote: i === 0 ? options.directorNote : undefined,
-        },
-      );
-      if (outcome.pausedAfterOutline) {
-        pausedAfterOutline = true;
-        plannedChapter = chapterNumber;
-        break;
+        const outcome = await this.runSingleChapter(
+          config,
+          chapterNumber,
+          runState.completedChapters,
+          resumeStage,
+          {
+            outlineOnly: Boolean(options.outlineOnly),
+            adHocDirectorNote: i === 0 ? options.directorNote : undefined,
+            resumeRewriteAttempt,
+          },
+        );
+        if (outcome.pausedAfterOutline) {
+          pausedAfterOutline = true;
+          plannedChapter = chapterNumber;
+          break;
+        }
+        completedThisRun += 1;
       }
-      completedThisRun += 1;
+    } finally {
+      await this.syncRunStateUsageOnly();
     }
 
     const finalState = await this.repo.readRunState();
@@ -678,13 +848,31 @@ export class StoryOrchestrator {
     chapterNumber: number,
     completedChapters: number,
     resumeStage?: RunStage,
-    execOpts?: { outlineOnly?: boolean; adHocDirectorNote?: string },
+    execOpts?: {
+      outlineOnly?: boolean;
+      adHocDirectorNote?: string;
+      resumeRewriteAttempt?: number;
+    },
   ): Promise<{ pausedAfterOutline?: boolean }> {
     this.emit({
       type: "chapter_started",
       chapterNumber,
       resumedFrom: resumeStage,
     });
+
+    if (!resumeStage) {
+      await this.repo.clearTempDir(chapterNumber);
+    }
+
+    let effectiveAdHocNote = execOpts?.adHocDirectorNote?.trim() || undefined;
+    if (effectiveAdHocNote) {
+      await this.repo.writeTempFile(chapterNumber, "ad-hoc-note.txt", effectiveAdHocNote);
+    } else if (resumeStage) {
+      const savedNote = await this.repo.readTempFile(chapterNumber, "ad-hoc-note.txt");
+      if (savedNote?.trim()) {
+        effectiveAdHocNote = savedNote.trim();
+      }
+    }
 
     const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
     let volumeOutline = await this.ensureVolumeOutline(config, volumeNumber);
@@ -702,7 +890,7 @@ export class StoryOrchestrator {
       directorNotes,
       chapterNumber,
       volumeNumber,
-      execOpts?.adHocDirectorNote,
+      effectiveAdHocNote,
     );
     const timeline = await this.repo.readTimeline();
     const allSummaries = await this.repo.readChapterSummaries();
@@ -836,12 +1024,14 @@ export class StoryOrchestrator {
         queryTexts: sketchForSearch ? [sketchForSearch.workingTitle, sketchForSearch.summary] : [],
         maxDetailed: 8,
       });
-      const outlineKeywords = [
-        ...(sketchForSearch
-          ? [sketchForSearch.workingTitle, sketchForSearch.conflictPattern, sketchForSearch.summary.slice(0, 60)]
-          : []),
-        ...activeSearchChars.map((c) => c.name),
-      ];
+      const outlineKeywords = buildResolvedSearchKeywords({
+        rawTerms: sketchForSearch
+          ? [sketchForSearch.workingTitle, sketchForSearch.conflictPattern, sketchForSearch.summary]
+          : [],
+        featuredCharRefs: activeSearchChars.map((c) => c.name),
+        characters,
+        foreshadowing,
+      });
       const outlineHistoryHits =
         chapterNumber > 6
           ? await this.repo.searchHistory(outlineKeywords, chapterNumber - 6, 4)
@@ -917,12 +1107,17 @@ export class StoryOrchestrator {
       maxItems: 18,
     });
 
-    const searchKeywords = [
-      ...beats.featuredCharacters,
-      ...beats.foreshadowingToAdvanceOrResolve,
-      ...beats.beats.map((b) => b.sceneLocation),
-      ...(beats.coreConflict ? [beats.coreConflict.slice(0, 40)] : []),
-    ];
+    const searchKeywords = buildResolvedSearchKeywords({
+      featuredCharRefs: beats.featuredCharacters,
+      foreshadowingRefs: beats.foreshadowingToAdvanceOrResolve,
+      rawTerms: [
+        beats.title,
+        beats.coreConflict,
+        ...beats.beats.map((b) => b.sceneLocation),
+      ],
+      characters,
+      foreshadowing,
+    });
     const historyHits =
       chapterNumber > 6
         ? await this.repo.searchHistory(searchKeywords, chapterNumber - 6, 4)
@@ -957,7 +1152,36 @@ export class StoryOrchestrator {
         | { body: string; lint: StyleLintReport; critic?: CriticReview; score: number }
         | undefined;
 
-      for (let attempt = 0; attempt <= maxRewrites; attempt++) {
+      const requestedResumeAttempt = Math.max(
+        0,
+        Math.min(maxRewrites, execOpts?.resumeRewriteAttempt ?? 0),
+      );
+      let startAttempt = 0;
+      if (requestedResumeAttempt > 0 && cachedDraft) {
+        draftBody = cachedDraft;
+        lintReport = lintChapter({
+          body: draftBody,
+          styleConfig: config.style,
+          beatCount: beats.beats.length,
+          whitelistEntities: whitelist,
+          rollingBanlist,
+          recentChapters: recentChapterObjs,
+          recentChapterEndings,
+        });
+        if (cachedCritic) {
+          criticReview = CriticReviewSchema.parse(JSON.parse(cachedCritic));
+        }
+        const initialScore = computeCompositeScore(lintReport, criticReview);
+        bestCandidate = {
+          body: draftBody,
+          lint: lintReport,
+          critic: criticReview,
+          score: initialScore,
+        };
+        startAttempt = requestedResumeAttempt;
+      }
+
+      for (let attempt = startAttempt; attempt <= maxRewrites; attempt++) {
         attemptsUsed = attempt + 1;
         await this.persistStage(chapterNumber, "DRAFT", completedChapters, attempt);
         this.emit({ type: "stage_started", chapterNumber, stage: "DRAFT", attempt: attemptsUsed });
@@ -1398,9 +1622,21 @@ export class StoryOrchestrator {
       });
     }
 
-    // 8. COMMIT atomically
+    // 8. COMMIT atomically (idempotent against mid-commit crashes by loading baseline from snapshot N-1)
     await this.persistStage(chapterNumber, "COMMIT", completedChapters);
     this.emit({ type: "stage_started", chapterNumber, stage: "COMMIT" });
+
+    const commitBaseSnapshot = await this.repo.readSnapshotState(chapterNumber - 1);
+    const baseCharacters = commitBaseSnapshot?.characters ?? characters;
+    const baseForeshadowing = commitBaseSnapshot
+      ? applyAuditForeshadowingClosures(
+          commitBaseSnapshot.foreshadowing,
+          shouldAudit ? latestAudit : undefined,
+          chapterNumber,
+        )
+      : foreshadowing;
+    const baseCanonicalFacts = commitBaseSnapshot?.canonicalFacts ?? canonicalFacts;
+    const baseTimeline = commitBaseSnapshot?.timeline ?? timeline;
 
     const finalWordCount = countChineseWords(finalBody);
     const merged = mergeChapterStateDiff({
@@ -1409,10 +1645,10 @@ export class StoryOrchestrator {
       wordCount: finalWordCount,
       beats,
       diff: stateDiff,
-      characters,
-      foreshadowing,
-      canonicalFacts,
-      timeline,
+      characters: baseCharacters,
+      foreshadowing: baseForeshadowing,
+      canonicalFacts: baseCanonicalFacts,
+      timeline: baseTimeline,
       forbidNewForeshadowing:
         closingContext.mode === "book_finale" && !closingContext.openEnding,
       dormancyWindowChapters: Math.max(30, config.chaptersPerVolume * 2),
@@ -1558,38 +1794,91 @@ export class StoryOrchestrator {
 
     this.emit({ type: "stage_started", chapterNumber, stage: "EXTRACT" });
 
-    if (isLatestChapter && prevSnapshot) {
+    try {
+      if (isLatestChapter && prevSnapshot) {
+        const extracted = await extractChapterStateDiff({
+          gateway: this.gateway,
+          beats,
+          finalBody: body,
+          characters: prevSnapshot.characters,
+          foreshadowing: prevSnapshot.foreshadowing,
+          canonicalFacts: prevSnapshot.canonicalFacts,
+          timeline: prevSnapshot.timeline,
+          closingContext,
+        });
+        const wordCount = countChineseWords(body);
+        const merged = mergeChapterStateDiff({
+          chapterNumber,
+          volumeNumber,
+          wordCount,
+          beats,
+          diff: extracted.diff,
+          characters: prevSnapshot.characters,
+          foreshadowing: prevSnapshot.foreshadowing,
+          canonicalFacts: prevSnapshot.canonicalFacts,
+          timeline: prevSnapshot.timeline,
+          forbidNewForeshadowing:
+            closingContext.mode === "book_finale" && !closingContext.openEnding,
+          dormancyWindowChapters: Math.max(30, config.chaptersPerVolume * 2),
+        });
+
+        await this.repo.writeCharacters(merged.characters);
+        await this.repo.writeForeshadowing(merged.foreshadowing);
+        await this.repo.writeCanonicalFacts(merged.canonicalFacts);
+        await this.repo.writeTimeline(merged.timeline);
+        await this.repo.appendChapterSummary(merged.chapterSummary);
+        await this.repo.saveSnapshot(chapterNumber);
+        await this.repo.writeRunState({
+          ...runState,
+          usage: this.gateway.getUsage(),
+          updatedAt: new Date().toISOString(),
+        });
+        await this.repo.upsertChapterSearchIndex(
+          chapterNumber,
+          merged.chapterSummary.title,
+          `${merged.chapterSummary.summary}\n${merged.chapterSummary.keyEvents.join("；")}`,
+          body,
+        );
+
+        const detail = `已基于第 ${chapterNumber - 1} 章快照完整重建状态账本（${merged.characters.length} 角色 / ${merged.foreshadowing.length} 伏笔 / ${merged.canonicalFacts.length} 硬事实）`;
+        this.emit({ type: "chapter_resynced", chapterNumber, detail });
+        return { chapterNumber, mode: "full_state", warnings: merged.warnings };
+      }
+
+      // Historical chapter (< completedChapters): refresh chapter summary & FTS index safely
+      const characters = await this.repo.readCharacters();
+      const foreshadowing = await this.repo.readForeshadowing();
+      const canonicalFacts = await this.repo.readCanonicalFacts();
+      const timeline = await this.repo.readTimeline();
       const extracted = await extractChapterStateDiff({
         gateway: this.gateway,
         beats,
         finalBody: body,
-        characters: prevSnapshot.characters,
-        foreshadowing: prevSnapshot.foreshadowing,
-        canonicalFacts: prevSnapshot.canonicalFacts,
-        timeline: prevSnapshot.timeline,
+        characters,
+        foreshadowing,
+        canonicalFacts,
+        timeline,
         closingContext,
       });
       const wordCount = countChineseWords(body);
-      const merged = mergeChapterStateDiff({
+      await this.repo.appendChapterSummary({
         chapterNumber,
         volumeNumber,
+        title: existingSummary?.title ?? beats.title,
         wordCount,
-        beats,
-        diff: extracted.diff,
-        characters: prevSnapshot.characters,
-        foreshadowing: prevSnapshot.foreshadowing,
-        canonicalFacts: prevSnapshot.canonicalFacts,
-        timeline: prevSnapshot.timeline,
-        forbidNewForeshadowing:
-          closingContext.mode === "book_finale" && !closingContext.openEnding,
+        openingType: beats.openingType,
+        endingType: beats.endingType,
+        emotionalBeat: beats.emotionalBeat,
+        conflictPattern: beats.conflictPattern,
+        summary: extracted.diff.chapterSummary.summary,
+        keyEvents: extracted.diff.chapterSummary.keyEvents,
+        unresolvedThreads: extracted.diff.chapterSummary.unresolvedThreads,
+        closingScenePattern: extracted.diff.chapterSummary.closingScenePattern,
+        endingState: extracted.diff.chapterSummary.endingState,
       });
-
-      await this.repo.writeCharacters(merged.characters);
-      await this.repo.writeForeshadowing(merged.foreshadowing);
-      await this.repo.writeCanonicalFacts(merged.canonicalFacts);
-      await this.repo.writeTimeline(merged.timeline);
-      await this.repo.appendChapterSummary(merged.chapterSummary);
-      await this.repo.saveSnapshot(chapterNumber);
+      if (isLatestChapter) {
+        await this.repo.saveSnapshot(chapterNumber);
+      }
       await this.repo.writeRunState({
         ...runState,
         usage: this.gateway.getUsage(),
@@ -1597,62 +1886,19 @@ export class StoryOrchestrator {
       });
       await this.repo.upsertChapterSearchIndex(
         chapterNumber,
-        merged.chapterSummary.title,
-        `${merged.chapterSummary.summary}\n${merged.chapterSummary.keyEvents.join("；")}`,
+        existingSummary?.title ?? beats.title,
+        `${extracted.diff.chapterSummary.summary}\n${extracted.diff.chapterSummary.keyEvents.join("；")}`,
         body,
       );
 
-      const detail = `已基于第 ${chapterNumber - 1} 章快照完整重建状态账本（${merged.characters.length} 角色 / ${merged.foreshadowing.length} 伏笔 / ${merged.canonicalFacts.length} 硬事实）`;
-      this.emit({ type: "chapter_resynced", chapterNumber, detail });
-      return { chapterNumber, mode: "full_state", warnings: merged.warnings };
+      const warn = isLatestChapter
+        ? `第 ${chapterNumber - 1} 章前置快照已按长篇分层保留策略归档清理，已安全刷新第 ${chapterNumber} 章摘要、当前卷点快照与全文索引。`
+        : `第 ${chapterNumber} 章非最新已提交章（当前已写至第 ${runState.completedChapters} 章），已安全刷新本章摘要与全文索引；若修改影响了后续章节设定，请手动微调记忆账本或回滚重跑。`;
+      this.emit({ type: "chapter_resynced", chapterNumber, detail: warn });
+      return { chapterNumber, mode: "summary_only", warnings: [warn] };
+    } finally {
+      await this.syncRunStateUsageOnly();
     }
-
-    // Historical chapter (< completedChapters): refresh chapter summary & FTS index safely
-    const characters = await this.repo.readCharacters();
-    const foreshadowing = await this.repo.readForeshadowing();
-    const canonicalFacts = await this.repo.readCanonicalFacts();
-    const timeline = await this.repo.readTimeline();
-    const extracted = await extractChapterStateDiff({
-      gateway: this.gateway,
-      beats,
-      finalBody: body,
-      characters,
-      foreshadowing,
-      canonicalFacts,
-      timeline,
-      closingContext,
-    });
-    const wordCount = countChineseWords(body);
-    await this.repo.appendChapterSummary({
-      chapterNumber,
-      volumeNumber,
-      title: existingSummary?.title ?? beats.title,
-      wordCount,
-      openingType: beats.openingType,
-      endingType: beats.endingType,
-      emotionalBeat: beats.emotionalBeat,
-      conflictPattern: beats.conflictPattern,
-      summary: extracted.diff.chapterSummary.summary,
-      keyEvents: extracted.diff.chapterSummary.keyEvents,
-      unresolvedThreads: extracted.diff.chapterSummary.unresolvedThreads,
-      closingScenePattern: extracted.diff.chapterSummary.closingScenePattern,
-      endingState: extracted.diff.chapterSummary.endingState,
-    });
-    await this.repo.writeRunState({
-      ...runState,
-      usage: this.gateway.getUsage(),
-      updatedAt: new Date().toISOString(),
-    });
-    await this.repo.upsertChapterSearchIndex(
-      chapterNumber,
-      existingSummary?.title ?? beats.title,
-      `${extracted.diff.chapterSummary.summary}\n${extracted.diff.chapterSummary.keyEvents.join("；")}`,
-      body,
-    );
-
-    const warn = `第 ${chapterNumber} 章非最新已提交章（当前已写至第 ${runState.completedChapters} 章），已安全刷新本章摘要与全文索引；若修改影响了后续章节设定，请手动微调记忆账本或回滚重跑。`;
-    this.emit({ type: "chapter_resynced", chapterNumber, detail: warn });
-    return { chapterNumber, mode: "summary_only", warnings: [warn] };
   }
 
   /**
@@ -1768,112 +2014,119 @@ export class StoryOrchestrator {
       recentChapterEndings,
     });
 
+    const existingWordCount = countChineseWords(existingBody);
     let updatedBody = existingBody;
     let updatedCritic: CriticReview | undefined = existingReview?.criticReview;
 
-    if (mode === "polish") {
-      this.emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
-      const baseCritic: CriticReview = existingReview?.criticReview ?? {
-        pass: true,
-        overallScore: 85,
-        naturalnessScore: 85,
-        continuityErrors: [],
-        oocIssues: [],
-        bloatIssues: [],
-        naturalnessIssues: [],
-        engagementIssues: [],
-        beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
-        revisionInstructions: "",
-      };
-      const polished = await polishChapter({
-        gateway: this.gateway,
-        beats,
-        characters,
-        draftBody: existingBody,
-        lintReport: preLint,
-        criticReview: baseCritic,
-        rollingBanlist,
-        narrativeMode: config.style.narrativeMode,
-        directorInstruction: instruction,
-      });
-      updatedBody = polished.body;
-    } else {
-      this.emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
-      const relevantFs = foreshadowing.filter(
-        (f) =>
-          (f.status === "open" || f.status === "hinted") &&
-          (f.targetResolveVolume === undefined || f.targetResolveVolume <= volumeNumber),
-      );
-      const historyHits =
-        chapterNumber > 6
-          ? await this.repo.searchHistory(
-              [...beats.featuredCharacters, ...beats.beats.map((b) => b.sceneLocation)],
-              chapterNumber - 6,
-              3,
-            )
-          : [];
-      const revised = await reviseChapter({
-        gateway: this.gateway,
-        worldBible,
-        styleGuide,
-        bookOutline,
-        volumeOutline,
-        volumeSummaries,
-        sagaSummaries,
-        worldLedger,
-        beats,
-        timeline,
-        characters,
-        relevantForeshadowing: relevantFs,
-        canonicalFacts,
-        recentSummaries: allSummaries.slice(-6),
-        previousChapterTail,
-        historyHits,
-        rollingBanlist,
-        previousDraft: existingBody,
-        lintReport: preLint,
-        criticReview: existingReview?.criticReview,
-        narrativeMode: config.style.narrativeMode,
-        closingContext,
-        customRevisionFeedback: instruction,
-      });
-      updatedBody = revised.body;
+    try {
+      if (mode === "polish") {
+        this.emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
+        const baseCritic: CriticReview = existingReview?.criticReview ?? {
+          pass: true,
+          overallScore: 85,
+          naturalnessScore: 85,
+          continuityErrors: [],
+          oocIssues: [],
+          bloatIssues: [],
+          naturalnessIssues: [],
+          engagementIssues: [],
+          beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
+          revisionInstructions: "",
+        };
+        const polished = await polishChapter({
+          gateway: this.gateway,
+          beats,
+          characters,
+          draftBody: existingBody,
+          lintReport: preLint,
+          criticReview: baseCritic,
+          rollingBanlist,
+          narrativeMode: config.style.narrativeMode,
+          directorInstruction: instruction,
+        });
+        updatedBody = polished.body;
+      } else {
+        this.emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
+        const relevantFs = foreshadowing.filter(
+          (f) =>
+            (f.status === "open" || f.status === "hinted") &&
+            (f.targetResolveVolume === undefined || f.targetResolveVolume <= volumeNumber),
+        );
+        const reviseKeywords = buildResolvedSearchKeywords({
+          featuredCharRefs: beats.featuredCharacters,
+          rawTerms: beats.beats.map((b) => b.sceneLocation),
+          characters,
+          foreshadowing,
+        });
+        const historyHits =
+          chapterNumber > 6
+            ? await this.repo.searchHistory(reviseKeywords, chapterNumber - 6, 3)
+            : [];
+        const revised = await reviseChapter({
+          gateway: this.gateway,
+          worldBible,
+          styleGuide,
+          bookOutline,
+          volumeOutline,
+          volumeSummaries,
+          sagaSummaries,
+          worldLedger,
+          beats,
+          timeline,
+          characters,
+          relevantForeshadowing: relevantFs,
+          canonicalFacts,
+          recentSummaries: allSummaries.slice(-6),
+          previousChapterTail,
+          historyHits,
+          rollingBanlist,
+          previousDraft: existingBody,
+          lintReport: preLint,
+          criticReview: existingReview?.criticReview,
+          narrativeMode: config.style.narrativeMode,
+          closingContext,
+          customRevisionFeedback: instruction,
+        });
+        updatedBody = revised.body;
 
-      const draftLint = lintChapter({
-        body: updatedBody,
-        styleConfig: config.style,
-        beatCount: beats.beats.length,
-        whitelistEntities: whitelist,
-        rollingBanlist,
-        recentChapters: recentChapterObjs,
-        recentChapterEndings,
-      });
-      this.emit({ type: "stage_started", chapterNumber, stage: "CRITIC" });
-      const reviewed = await reviewChapter({
-        gateway: this.gateway,
-        worldBible,
-        styleGuide,
-        bookOutline,
-        volumeOutline,
-        volumeSummaries,
-        sagaSummaries,
-        worldLedger,
-        beats,
-        timeline,
-        characters,
-        relevantForeshadowing: relevantFs,
-        canonicalFacts,
-        recentSummaries: allSummaries.slice(-6),
-        previousChapterTail,
-        historyHits,
-        draftBody: updatedBody,
-        lintReport: draftLint,
-        narrativeMode: config.style.narrativeMode,
-        closingContext,
-        directorDirectivesText: instruction,
-      });
-      updatedCritic = reviewed.review;
-      this.emit({ type: "critic_completed", chapterNumber, review: updatedCritic });
+        const draftLint = lintChapter({
+          body: updatedBody,
+          styleConfig: config.style,
+          beatCount: beats.beats.length,
+          whitelistEntities: whitelist,
+          rollingBanlist,
+          recentChapters: recentChapterObjs,
+          recentChapterEndings,
+        });
+        this.emit({ type: "stage_started", chapterNumber, stage: "CRITIC" });
+        const reviewed = await reviewChapter({
+          gateway: this.gateway,
+          worldBible,
+          styleGuide,
+          bookOutline,
+          volumeOutline,
+          volumeSummaries,
+          sagaSummaries,
+          worldLedger,
+          beats,
+          timeline,
+          characters,
+          relevantForeshadowing: relevantFs,
+          canonicalFacts,
+          recentSummaries: allSummaries.slice(-6),
+          previousChapterTail,
+          historyHits,
+          draftBody: updatedBody,
+          lintReport: draftLint,
+          narrativeMode: config.style.narrativeMode,
+          closingContext,
+          directorDirectivesText: instruction,
+        });
+        updatedCritic = reviewed.review;
+        this.emit({ type: "critic_completed", chapterNumber, review: updatedCritic });
+      }
+    } finally {
+      await this.syncRunStateUsageOnly();
     }
 
     const postLint = lintChapter({
@@ -1886,6 +2139,22 @@ export class StoryOrchestrator {
       recentChapterEndings,
     });
     const finalWordCount = countChineseWords(updatedBody);
+    const minAcceptableWords =
+      existingWordCount >= 300 ? Math.max(50, Math.floor(existingWordCount * 0.35)) : 20;
+    if (finalWordCount < minAcceptableWords) {
+      throw new Error(
+        `第 ${chapterNumber} 章返工结果字数异常缩水（原稿 ${existingWordCount} 字 → 返工稿 ${finalWordCount} 字），已中止覆盖以保护已提交正文。`,
+      );
+    }
+    const newlyTruncated =
+      postLint.issues.some((i) => i.code === "truncated_ending") &&
+      !preLint.issues.some((i) => i.code === "truncated_ending");
+    if (mode === "polish" && newlyTruncated) {
+      throw new Error(
+        `第 ${chapterNumber} 章定点精修疑似发生末尾截断，已中止覆盖以保护原稿。`,
+      );
+    }
+
     const finalScore = computeCompositeScore(postLint, updatedCritic);
 
     await this.repo.writeChapterText(chapterNumber, beats.title, updatedBody);

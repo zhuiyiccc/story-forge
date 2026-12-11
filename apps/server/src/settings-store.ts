@@ -47,6 +47,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://api.openai.com/v1",
     apiKeyEnv: "OPENAI_API_KEY",
     suggestedModels: ["gpt-4.1", "gpt-4.1-mini", "o3-mini"],
+    pricingPer1M: { inputCacheHit: 0.5, inputCacheMiss: 2.0, output: 8.0 },
     docUrl: "https://platform.openai.com/api-keys",
   },
   {
@@ -55,6 +56,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
     apiKeyEnv: "GEMINI_API_KEY",
     suggestedModels: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    pricingPer1M: { inputCacheHit: 0.31, inputCacheMiss: 1.25, output: 10.0 },
     docUrl: "https://aistudio.google.com/apikey",
   },
   {
@@ -63,6 +65,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     apiKeyEnv: "DASHSCOPE_API_KEY",
     suggestedModels: ["qwen-plus", "qwen-max", "qwen3-235b-a22b"],
+    pricingPer1M: { inputCacheHit: 0.08, inputCacheMiss: 0.4, output: 1.2 },
     docUrl: "https://bailian.console.aliyun.com/",
   },
   {
@@ -71,6 +74,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://api.moonshot.cn/v1",
     apiKeyEnv: "MOONSHOT_API_KEY",
     suggestedModels: ["kimi-k2-0711-preview", "moonshot-v1-32k"],
+    pricingPer1M: { inputCacheHit: 0.14, inputCacheMiss: 0.56, output: 2.24 },
     docUrl: "https://platform.moonshot.cn/console/api-keys",
   },
   {
@@ -79,6 +83,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://open.bigmodel.cn/api/paas/v4",
     apiKeyEnv: "ZHIPU_API_KEY",
     suggestedModels: ["glm-4-plus", "glm-4-air"],
+    pricingPer1M: { inputCacheHit: 0.1, inputCacheMiss: 0.5, output: 0.5 },
     docUrl: "https://open.bigmodel.cn/usercenter/apikeys",
   },
   {
@@ -87,6 +92,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://ark.cn-beijing.volces.com/api/v3",
     apiKeyEnv: "ARK_API_KEY",
     suggestedModels: ["doubao-1-5-pro-32k-250115", "deepseek-r1-250120"],
+    pricingPer1M: { inputCacheHit: 0.06, inputCacheMiss: 0.28, output: 1.12 },
     docUrl: "https://console.volcengine.com/ark",
   },
   {
@@ -95,6 +101,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://api.siliconflow.cn/v1",
     apiKeyEnv: "SILICONFLOW_API_KEY",
     suggestedModels: ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen3-32B"],
+    pricingPer1M: { inputCacheHit: 0.27, inputCacheMiss: 0.27, output: 1.1 },
     docUrl: "https://cloud.siliconflow.cn/account/ak",
   },
   {
@@ -103,6 +110,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     baseURL: "https://openrouter.ai/api/v1",
     apiKeyEnv: "OPENROUTER_API_KEY",
     suggestedModels: ["anthropic/claude-sonnet-4", "google/gemini-2.5-pro", "openai/gpt-4.1"],
+    pricingPer1M: { inputCacheHit: 0.3, inputCacheMiss: 3.0, output: 15.0 },
     docUrl: "https://openrouter.ai/keys",
   },
   {

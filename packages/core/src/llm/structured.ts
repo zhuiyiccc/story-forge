@@ -1,6 +1,11 @@
 import type { ZodType } from "zod";
 import type { AgentRole } from "../schemas/index.js";
-import type { ChatMessage, LLMCallResult, LLMGateway } from "./gateway.js";
+import {
+  stripInlineThinkBlocks,
+  type ChatMessage,
+  type LLMCallResult,
+  type LLMGateway,
+} from "./gateway.js";
 
 export interface StructuredGenerateOptions<T> {
   gateway: LLMGateway;
@@ -22,10 +27,13 @@ export interface StructuredGenerateResult<T> {
 }
 
 export function extractJsonText(raw: string): string {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const trimmed = stripInlineThinkBlocks(raw).content;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenced?.[1]) {
-    return fenced[1].trim();
+    const inner = fenced[1].trim();
+    if (inner.startsWith("{") || inner.startsWith("[")) {
+      return inner;
+    }
   }
   const firstBrace = trimmed.indexOf("{");
   const lastBrace = trimmed.lastIndexOf("}");

@@ -1144,10 +1144,13 @@ describe("Story Forge HTTP/SSE Server API", () => {
     });
     expect(createRes.status).toBe(202);
 
-    // Wait briefly for async init job to complete
-    for (let i = 0; i < 30; i++) {
+    // Wait for async init job to finish completely (including baseline snapshot-0) before calling /extend
+    for (let i = 0; i < 80; i++) {
       const ov = await app.request("/api/novels/shattered-crown");
-      if (ov.status === 200) break;
+      if (ov.status === 200) {
+        const ovData = (await ov.json()) as { job?: { status?: string } | null };
+        if (!ovData.job || ovData.job.status !== "running") break;
+      }
       await new Promise((r) => setTimeout(r, 25));
     }
     expect(architectInitPrompt).toContain("铁血争霸流");

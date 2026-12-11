@@ -221,8 +221,13 @@ async function atomicWrite(targetPath: string, content: string): Promise<void> {
     dir,
     `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`,
   );
-  await fs.writeFile(tmpPath, content, "utf8");
-  await fs.rename(tmpPath, targetPath);
+  try {
+    await fs.writeFile(tmpPath, content, "utf8");
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 interface SqliteDatabaseLike {
@@ -240,7 +245,13 @@ async function openNodeSqlite(dbPath: string): Promise<SqliteDatabaseLike | null
       DatabaseSync?: new (location: string) => SqliteDatabaseLike;
     };
     if (!mod.DatabaseSync) return null;
-    return new mod.DatabaseSync(dbPath);
+    const db = new mod.DatabaseSync(dbPath);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
+    } catch {
+      // ignore pragma warnings on exotic filesystems
+    }
+    return db;
   } catch {
     return null;
   }
@@ -691,7 +702,15 @@ export class FileSystemNovelRepository implements NovelRepository {
   async saveSnapshot(chapterNumber: number): Promise<void> {
     const snapDir = this.p("state", "snapshots", `ch-${pad3(chapterNumber)}`);
     await fs.mkdir(snapDir, { recursive: true });
+    const cfg = await this.readConfig().catch(() => null);
+    const chaptersPerVolume = Math.max(1, cfg?.chaptersPerVolume ?? 15);
+    const activeVol =
+      chapterNumber <= 0 ? 1 : Math.ceil(chapterNumber / chaptersPerVolume);
+    const activeVolFile = `vol-${pad2(activeVol)}.json`;
+
     const filesToCopy: Array<[string, string]> = [
+      [this.p("bible", "book-outline.json"), path.join(snapDir, "book-outline.json")],
+      [this.p("outlines", activeVolFile), path.join(snapDir, activeVolFile)],
       [this.p("state", "characters.json"), path.join(snapDir, "characters.json")],
       [this.p("state", "foreshadowing.json"), path.join(snapDir, "foreshadowing.json")],
       [this.p("state", "canonical-facts.json"), path.join(snapDir, "canonical-facts.json")],
@@ -800,12 +819,18 @@ export class FileSystemNovelRepository implements NovelRepository {
     }
     const snapDir = this.p("state", "snapshots", `ch-${pad3(targetChapter)}`);
     if (!(await fileExists(snapDir))) {
+      const available = await this.listSnapshotChapters();
+      const nearestHint =
+        available.length > 0
+          ? ` Available snapshot chapters: [${available.slice(-12).join(", ")}].`
+          : "";
       throw new Error(
-        `Snapshot for chapter ${targetChapter} not found at ${snapDir}. Cannot rollback safely.`,
+        `Snapshot for chapter ${targetChapter} not found at ${snapDir}. Cannot rollback safely.${nearestHint}`,
       );
     }
 
     const restoreMap: Array<[string, string]> = [
+      [path.join(snapDir, "book-outline.json"), this.p("bible", "book-outline.json")],
       [path.join(snapDir, "characters.json"), this.p("state", "characters.json")],
       [path.join(snapDir, "foreshadowing.json"), this.p("state", "foreshadowing.json")],
       [path.join(snapDir, "canonical-facts.json"), this.p("state", "canonical-facts.json")],
@@ -829,24 +854,135 @@ export class FileSystemNovelRepository implements NovelRepository {
       }
     }
 
-    // Defensively ensure summaries/chapters.jsonl never retains entries past targetChapter
+    // Restore snapshotted active volume outline(s) if present in snapDir
+    const snapEntries = await fs.readdir(snapDir);
+    for (const entry of snapEntries) {
+      if (/^vol-\d+\.json$/.test(entry)) {
+        const content = await fs.readFile(path.join(snapDir, entry), "utf8");
+        await atomicWrite(this.p("outlines", entry), content);
+      }
+    }
+
+    // Defensively ensure summaries/chapters.jsonl and summaries/volumes.json never retain entries past targetChapter
+    const cfg = await this.readConfig().catch(() => null);
+    const chaptersPerVolume = Math.max(1, cfg?.chaptersPerVolume ?? 15);
+    const maxKeepVolume =
+      targetChapter <= 0 ? 1 : Math.ceil(targetChapter / chaptersPerVolume);
+    const maxCompletedVolume =
+      targetChapter <= 0 ? 0 : Math.floor(targetChapter / chaptersPerVolume);
+
     const restoredSummaries = await this.readChapterSummaries();
     await this.writeChapterSummaries(
       restoredSummaries.filter((s) => s.chapterNumber <= targetChapter),
     );
+    const restoredVolSummaries = await this.readVolumeSummaries();
+    if (restoredVolSummaries.some((v) => v.volumeNumber > maxCompletedVolume)) {
+      await this.writeVolumeSummaries(
+        restoredVolSummaries.filter((v) => v.volumeNumber <= maxCompletedVolume),
+      );
+    }
 
-    // Delete chapters, chapter beats, snapshots, and reviews strictly after targetChapter
-    const chapterNums = await this.listChapterNumbers();
-    for (const num of chapterNums) {
-      if (num > targetChapter) {
-        await fs.rm(this.p("chapters", `ch-${pad3(num)}.md`), { force: true });
-        await fs.rm(this.p("outlines", "chapters", `ch-${pad3(num)}.json`), { force: true });
-        await fs.rm(this.p("logs", "reviews", `ch-${pad3(num)}.json`), { force: true });
-        await fs.rm(this.p("state", "snapshots", `ch-${pad3(num)}`), {
-          recursive: true,
-          force: true,
-        });
+    // Helper to scan a directory and delete files/folders whose numeric index exceeds threshold
+    const removeEntriesAfter = async (
+      dirPath: string,
+      pattern: RegExp,
+      threshold: number,
+      recursive = false,
+    ): Promise<void> => {
+      if (!(await fileExists(dirPath))) return;
+      const entries = await fs.readdir(dirPath);
+      for (const name of entries) {
+        const m = name.match(pattern);
+        if (!m?.[1]) continue;
+        const num = Number.parseInt(m[1], 10);
+        if (Number.isInteger(num) && num > threshold) {
+          await fs.rm(path.join(dirPath, name), { recursive, force: true });
+        }
       }
+    };
+
+    await Promise.all([
+      removeEntriesAfter(this.p("chapters"), /^ch-(\d+)\.md$/, targetChapter),
+      removeEntriesAfter(this.p("outlines", "chapters"), /^ch-(\d+)\.json$/, targetChapter),
+      removeEntriesAfter(this.p("outlines"), /^vol-(\d+)\.json$/, maxKeepVolume),
+      removeEntriesAfter(this.p("logs", "reviews"), /^ch-(\d+)\.json$/, targetChapter),
+      removeEntriesAfter(this.p("logs", "diffs"), /^ch-(\d+)\.json$/, targetChapter),
+      removeEntriesAfter(this.p("logs", "audits"), /^audit-ch-(\d+)\.json$/, targetChapter),
+      removeEntriesAfter(this.p("state", "snapshots"), /^ch-(\d+)$/, targetChapter, true),
+    ]);
+
+    // Prune chapter illustrations > targetChapter from media-manifest.json
+    const mediaPath = this.p("assets", "media-manifest.json");
+    if (await fileExists(mediaPath)) {
+      const manifest = await this.readMediaManifest();
+      let mediaChanged = false;
+      const coverFile = manifest.cover?.file;
+      for (const [key, entry] of Object.entries(manifest.chapterImages)) {
+        const chNum = Number.parseInt(key, 10);
+        if (Number.isInteger(chNum) && chNum > targetChapter) {
+          delete manifest.chapterImages[key];
+          mediaChanged = true;
+          if (entry.file && entry.file !== coverFile) {
+            await this.deleteAssetFile(entry.file).catch(() => {});
+          }
+        }
+      }
+      if (mediaChanged) {
+        await this.writeMediaManifest(manifest);
+      }
+    }
+
+    // Clamp or clear reading-progress.json so it never points at rolled-back chapters
+    const progressPath = this.p("state", "reading-progress.json");
+    if (await fileExists(progressPath)) {
+      if (targetChapter === 0) {
+        await fs.rm(progressPath, { force: true });
+      } else {
+        try {
+          const rawProg = JSON.parse(await fs.readFile(progressPath, "utf8")) as {
+            chapterNumber?: number;
+            chapterTitle?: string;
+            scrollPercent?: number;
+            paragraphIndex?: number;
+            audioParagraphIndex?: number;
+            maxChapterRead?: number;
+            updatedAt?: string;
+          };
+          if (
+            (rawProg.chapterNumber ?? 0) > targetChapter ||
+            (rawProg.maxChapterRead ?? 0) > targetChapter
+          ) {
+            const clampedChapter = Math.min(rawProg.chapterNumber ?? targetChapter, targetChapter);
+            const clampedProg = {
+              chapterNumber: clampedChapter,
+              scrollPercent:
+                (rawProg.chapterNumber ?? 0) > targetChapter ? 0 : (rawProg.scrollPercent ?? 0),
+              paragraphIndex:
+                (rawProg.chapterNumber ?? 0) > targetChapter ? 0 : (rawProg.paragraphIndex ?? 0),
+              maxChapterRead: Math.min(rawProg.maxChapterRead ?? targetChapter, targetChapter),
+              updatedAt: new Date().toISOString(),
+            };
+            await atomicWrite(progressPath, `${JSON.stringify(clampedProg, null, 2)}\n`);
+          }
+        } catch {
+          await fs.rm(progressPath, { force: true });
+        }
+      }
+    }
+
+    // Reactivate director notes that were consumed in chapters > targetChapter
+    const notes = await this.readDirectorNotes();
+    let notesChanged = false;
+    const updatedNotes = notes.map((n) => {
+      if (n.status === "consumed" && (n.consumedAtChapter ?? 0) > targetChapter) {
+        notesChanged = true;
+        const { consumedAtChapter: _dropped, ...rest } = n;
+        return { ...rest, status: "active" as const };
+      }
+      return n;
+    });
+    if (notesChanged) {
+      await this.writeDirectorNotes(updatedNotes);
     }
 
     // Clean any in-progress temp dirs
@@ -868,10 +1004,30 @@ export class FileSystemNovelRepository implements NovelRepository {
 
   async rebuildSearchIndex(): Promise<void> {
     const dbPath = this.p("state", "index.sqlite");
+    const [summaries, chapterNums] = await Promise.all([
+      this.readChapterSummaries(),
+      this.listChapterNumbers(),
+    ]);
+    const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
+    const rowsToInsert: Array<[number, string, string, string]> = [];
+    for (const num of chapterNums) {
+      const body = (await this.readChapterText(num)) ?? "";
+      const sum = summaryMap.get(num);
+      rowsToInsert.push([
+        num,
+        sum?.title ?? `第${num}章`,
+        sum ? `${sum.summary}\n${sum.keyEvents.join("；")}` : "",
+        body,
+      ]);
+    }
+
     const db = await openNodeSqlite(dbPath);
     if (!db) return;
 
+    let inTx = false;
     try {
+      db.exec("BEGIN IMMEDIATE;");
+      inTx = true;
       db.exec(`
         DROP TABLE IF EXISTS chapter_fts;
         CREATE VIRTUAL TABLE chapter_fts USING fts5(
@@ -883,24 +1039,23 @@ export class FileSystemNovelRepository implements NovelRepository {
         );
       `);
 
-      const summaries = await this.readChapterSummaries();
-      const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
-      const chapterNums = await this.listChapterNumbers();
       const insertStmt = db.prepare(
         "INSERT INTO chapter_fts (chapter_number, title, summary, body) VALUES (?, ?, ?, ?)",
       );
 
-      for (const num of chapterNums) {
-        const body = (await this.readChapterText(num)) ?? "";
-        const sum = summaryMap.get(num);
-        insertStmt.run(
-          num,
-          sum?.title ?? `第${num}章`,
-          sum ? `${sum.summary}\n${sum.keyEvents.join("；")}` : "",
-          body,
-        );
+      for (const row of rowsToInsert) {
+        insertStmt.run(row[0], row[1], row[2], row[3]);
       }
+      db.exec("COMMIT;");
+      inTx = false;
     } catch {
+      if (inTx) {
+        try {
+          db.exec("ROLLBACK;");
+        } catch {
+          // ignore rollback error
+        }
+      }
       // Fallback gracefully if trigram tokenizer or sqlite FTS5 is unavailable in current build
     } finally {
       db.close();
@@ -940,59 +1095,142 @@ export class FileSystemNovelRepository implements NovelRepository {
     excludeAfterChapter: number,
     limit = 3,
   ): Promise<HistorySearchHit[]> {
+    const minLen = keywords.length === 1 ? 1 : 2;
     const rawKeywords = keywords
       .map((k) => k.trim())
-      .filter((k) => k.length >= 2)
+      .filter((k) => Array.from(k).length >= minLen)
       .slice(0, 16);
     if (rawKeywords.length === 0) return [];
 
     // Expand long multi-word / compound terms into clean sub-tokens for stronger CJK & Western name recall
     const expandedSet = new Set<string>();
     for (const kw of rawKeywords) {
-      expandedSet.add(kw);
-      for (const part of kw.split(/[·•・\-\s,，、；：]+/)) {
+      if (Array.from(kw).length <= 24) {
+        expandedSet.add(kw);
+      }
+      for (const part of kw.split(/[·•・\-\s,，。！？、；：“”‘’（）()【】[\]]+/)) {
         const trimmed = part.trim();
-        if (trimmed.length >= 2 && trimmed.length <= 12) {
+        const cpLen = Array.from(trimmed).length;
+        if (cpLen >= 2 && cpLen <= 12) {
           expandedSet.add(trimmed);
         }
       }
     }
     const cleanKeywords = Array.from(expandedSet).slice(0, 18);
+    if (cleanKeywords.length === 0) return [];
+
+    const trigramKeywords = cleanKeywords
+      .filter((k) => Array.from(k).length >= 3)
+      .slice(0, 12);
+    const shortKeywords = cleanKeywords
+      .filter((k) => Array.from(k).length < 3)
+      .slice(0, 8);
 
     const candidateMap = new Map<number, HistorySearchHit>();
+    let sqliteQueriedOk = false;
 
-    // Signal 1: SQLite FTS5 trigram BM25 search over indexed chapter text + summary
+    // Signal 1: SQLite FTS5 hybrid recall (trigram MATCH for >=3 chars + parameterized LIKE for 1-2 char CJK names/terms)
     const dbPath = this.p("state", "index.sqlite");
     if (await fileExists(dbPath)) {
       const db = await openNodeSqlite(dbPath);
       if (db) {
         try {
-          const query = cleanKeywords
-            .slice(0, 12)
-            .map((k) => `"${k.replace(/"/g, "")}"`)
-            .join(" OR ");
-          const rows = db
-            .prepare(
-              `SELECT chapter_number, title, snippet(chapter_fts, 3, '【', '】', '…', 24) as excerpt, bm25(chapter_fts) as rank
-               FROM chapter_fts
-               WHERE chapter_fts MATCH ? AND CAST(chapter_number AS INTEGER) <= ?
-               ORDER BY rank
-               LIMIT ?`,
-            )
-            .all(query, excludeAfterChapter, limit * 3);
+          if (trigramKeywords.length > 0) {
+            const query = trigramKeywords
+              .map((k) => `"${k.replace(/"/g, "")}"`)
+              .join(" OR ");
+            const rows = db
+              .prepare(
+                `SELECT chapter_number, title, snippet(chapter_fts, 3, '【', '】', '…', 24) as excerpt, bm25(chapter_fts) as rank
+                 FROM chapter_fts
+                 WHERE chapter_fts MATCH ? AND CAST(chapter_number AS INTEGER) <= ?
+                 ORDER BY rank
+                 LIMIT ?`,
+              )
+              .all(query, excludeAfterChapter, limit * 3);
 
-          for (const row of rows) {
-            const chNum = Number(row.chapter_number);
-            const bm25Score = Math.max(0.5, Math.abs(Number(row.rank ?? 0)));
-            candidateMap.set(chNum, {
-              chapterNumber: chNum,
-              title: String(row.title ?? ""),
-              excerpt: String(row.excerpt ?? ""),
-              score: bm25Score,
-            });
+            for (const row of rows) {
+              const chNum = Number(row.chapter_number);
+              const bm25Score = Math.max(0.5, Math.abs(Number(row.rank ?? 0)));
+              candidateMap.set(chNum, {
+                chapterNumber: chNum,
+                title: String(row.title ?? ""),
+                excerpt: String(row.excerpt ?? ""),
+                score: bm25Score,
+              });
+            }
           }
+
+          if (shortKeywords.length > 0) {
+            const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+            const clauses: string[] = [];
+            const params: unknown[] = [excludeAfterChapter];
+            for (const kw of shortKeywords) {
+              const pat = `%${escapeLike(kw)}%`;
+              clauses.push(
+                "(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')",
+              );
+              params.push(pat, pat, pat);
+            }
+            const shortRows = db
+              .prepare(
+                `SELECT chapter_number, title, summary, body
+                 FROM chapter_fts
+                 WHERE CAST(chapter_number AS INTEGER) <= ? AND (${clauses.join(" OR ")})`,
+              )
+              .all(...params);
+
+            for (const row of shortRows) {
+              const chNum = Number(row.chapter_number);
+              const title = String(row.title ?? "");
+              const summary = String(row.summary ?? "");
+              const body = String(row.body ?? "");
+              const combined = `${body}\n${summary}\n${title}`;
+
+              let hitScore = 0;
+              let firstIdx = -1;
+              let matchedKw = shortKeywords[0]!;
+              for (const kw of shortKeywords) {
+                let pos = 0;
+                let occ = 0;
+                while (occ < 8) {
+                  const idx = combined.indexOf(kw, pos);
+                  if (idx === -1) break;
+                  if (firstIdx === -1) {
+                    firstIdx = idx;
+                    matchedKw = kw;
+                  }
+                  occ += 1;
+                  pos = idx + kw.length;
+                }
+                if (occ > 0) {
+                  hitScore += 2 + Math.min(3, occ * 0.5);
+                }
+              }
+              if (hitScore > 0) {
+                const existing = candidateMap.get(chNum);
+                if (existing) {
+                  existing.score += hitScore;
+                } else {
+                  const start = Math.max(0, firstIdx - 36);
+                  const rawSlice = combined
+                    .slice(start, start + 140)
+                    .replace(/\s+/g, " ")
+                    .trim();
+                  const highlighted = rawSlice.replace(matchedKw, `【${matchedKw}】`);
+                  candidateMap.set(chNum, {
+                    chapterNumber: chNum,
+                    title,
+                    excerpt: `${start > 0 ? "…" : ""}${highlighted}…`,
+                    score: hitScore,
+                  });
+                }
+              }
+            }
+          }
+          sqliteQueriedOk = true;
         } catch {
-          // Fall through to summary & pure TS hybrid recall
+          sqliteQueriedOk = false;
         } finally {
           db.close();
         }
@@ -1010,11 +1248,10 @@ export class FileSystemNovelRepository implements NovelRepository {
       for (const kw of cleanKeywords) {
         if (summaryCorpus.includes(kw)) {
           distinctHits += 1;
-          summaryScore += kw.length >= 3 ? 3 : 1.5;
+          summaryScore += Array.from(kw).length >= 3 ? 3 : 1.5;
         }
       }
       if (distinctHits > 0) {
-        // Multi-entity co-occurrence bonus (e.g. character + relic/location appearing together in ch 28!)
         const coOccurrenceBoost = distinctHits >= 2 ? distinctHits * 2.5 : 0;
         const existing = candidateMap.get(s.chapterNumber);
         if (existing) {
@@ -1030,7 +1267,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       }
     }
 
-    if (candidateMap.size > 0) {
+    if (candidateMap.size > 0 || sqliteQueriedOk) {
       return Array.from(candidateMap.values())
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);

@@ -398,15 +398,25 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
                 <input
                   type="text"
                   value={folderPath}
-                  onChange={(e) => setFolderPath(e.target.value)}
+                  readOnly={canPickNativeFolder}
+                  onClick={canPickNativeFolder ? () => void handleNativePickFolder() : undefined}
+                  onChange={(e) => {
+                    if (!canPickNativeFolder) setFolderPath(e.target.value);
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && !canPickNativeFolder) {
                       e.preventDefault();
                       void runScanFolder(folderPath);
                     }
                   }}
-                  placeholder="/Users/yourname/my_project/my_gen_story/novels"
-                  className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                  placeholder={
+                    canPickNativeFolder
+                      ? "点击右侧「选择文件夹…」通过系统文件对话框授权扫描"
+                      : "/Users/yourname/my_project/my_gen_story/novels"
+                  }
+                  className={`min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none ${
+                    canPickNativeFolder ? "cursor-pointer bg-stone-50" : "bg-white"
+                  }`}
                 />
                 <button
                   type="button"

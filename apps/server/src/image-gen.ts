@@ -1,6 +1,15 @@
 import { z } from "zod";
 
-const IMAGE_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{1,63}$/;
+const IMAGE_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+
+function isHttpOrHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 function isLocalImageBaseURL(baseURL: string): boolean {
   try {
@@ -66,7 +75,11 @@ export const BUILTIN_IMAGE_PRESETS: ImageProviderPreset[] = [
 
 export const ImageSettingsSchema = z.object({
   presetId: z.string().min(1).default("siliconflow-img"),
-  baseURL: z.string().url().default("https://api.siliconflow.cn/v1"),
+  baseURL: z
+    .string()
+    .url()
+    .refine(isHttpOrHttpsUrl, "Base URL 仅支持 http:// 或 https:// 协议")
+    .default("https://api.siliconflow.cn/v1"),
   apiKeyEnv: z.string().regex(IMAGE_ENV_VAR_REGEX).default("SILICONFLOW_API_KEY"),
   model: z.string().min(1).default("Kwai-Kolors/Kolors"),
   coverSize: z.string().min(3).default("768x1024"),

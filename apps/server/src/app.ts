@@ -1,8 +1,8 @@
+import crypto from "node:crypto";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hono } from "hono";
-import { cors } from "hono/cors";
+import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import YAML from "yaml";
@@ -35,12 +35,18 @@ import {
   splitManuscriptIntoChapters,
 } from "./draft-importer.js";
 import {
+  ALLOWED_PROJECT_ROOT_ENTRIES,
+  assertSafeNovelTargetDir,
+  checkForbiddenHostDirectory,
   expandUserPath,
   importLocalFolder,
   importUploadedFolderFiles,
   scanLocalFolder,
 } from "./folder-importer.js";
 export {
+  ALLOWED_PROJECT_ROOT_ENTRIES,
+  assertSafeNovelTargetDir,
+  checkForbiddenHostDirectory,
   expandUserPath,
   importLocalFolder,
   importUploadedFolderFiles,
@@ -69,6 +75,7 @@ import {
   BUILTIN_TTS_PRESETS,
   SpeechAudioCache,
   TtsSettingsSchema,
+  isLocalTtsBaseURL,
   normalizeTextForSpeech,
   synthesizeSpeechAsset,
 } from "./tts-gen.js";
@@ -82,18 +89,23 @@ export {
   type TtsVoiceOption,
 } from "./tts-gen.js";
 export { splitManuscriptIntoChapters } from "./draft-importer.js";
-import { JobManager } from "./job-manager.js";
+import { JobManager, type BufferedEvent } from "./job-manager.js";
 import {
   DefaultModelProfileSchema,
   ENV_VAR_NAME_REGEX,
   GlobalSettingsStore,
+  HttpUrlSchema,
   PROVIDER_ID_REGEX,
+  isAllowedApiKeyEnv,
+  isHttpOrHttpsUrl,
   isUsableApiKey,
   type ProviderPreset,
 } from "./settings-store.js";
 export {
   BUILTIN_PROVIDER_PRESETS,
   GlobalSettingsStore,
+  isAllowedApiKeyEnv,
+  isHttpOrHttpsUrl,
   maskApiKey,
   upsertEnvFileVar,
   type DefaultModelProfile,
@@ -130,6 +142,14 @@ export interface ServerAppOptions {
   imageFetcher?: typeof fetch;
   ttsFetcher?: typeof fetch;
   onLibraryDirChanged?: (newDir: string) => void;
+  /** Initial LAN access toggle (defaults to false unless HOST=0.0.0.0 or STORY_FORGE_ALLOW_LAN=1) */
+  lanEnabled?: boolean;
+  /** Optional listener rebind hook when user toggles LAN mobile sharing live */
+  onLanModeChange?: (enabled: boolean) => Promise<void> | void;
+  /** When true (e.g. Electron Desktop), switching library or local folder scan/import requires OS picker authorization */
+  requireApprovedHostPaths?: boolean;
+  /** Shared set of host folder paths explicitly approved via native OS folder dialog */
+  approvedHostPaths?: Set<string>;
 }
 
 const SLUG_REGEX = /^[a-z0-9-]+$/;
@@ -182,8 +202,8 @@ const GenerateProposalsBodySchema = z.object({
 
 const SaveProviderSettingsBodySchema = z.object({
   label: z.string().min(1).max(60),
-  baseURL: z.string().url(),
-  apiKeyEnv: z.string().regex(ENV_VAR_NAME_REGEX),
+  baseURL: HttpUrlSchema,
+  apiKeyEnv: z.string().regex(ENV_VAR_NAME_REGEX, "环境变量名必须以 _API_KEY 结尾"),
   suggestedModels: z.array(z.string().min(1)).default([]),
   pricingPer1M: z
     .object({
@@ -199,9 +219,9 @@ const SaveProviderSettingsBodySchema = z.object({
 
 const TestProviderBodySchema = z.object({
   providerId: z.string().optional(),
-  baseURL: z.string().url().optional(),
+  baseURL: HttpUrlSchema.optional(),
   apiKey: z.string().max(500).optional(),
-  apiKeyEnv: z.string().optional(),
+  apiKeyEnv: z.string().max(64).optional(),
   model: z.string().min(1),
 });
 
@@ -221,7 +241,7 @@ const SynthesizeSpeechBodySchema = z.object({
   speed: z.number().min(0.5).max(2.0).optional(),
   // Optional unsaved overrides for in-modal voice preview testing
   protocol: z.enum(["openai", "dashscope"]).optional(),
-  baseURL: z.string().url().optional(),
+  baseURL: HttpUrlSchema.optional(),
   apiKeyEnv: z.string().max(64).optional(),
   apiKey: z.string().max(500).optional(),
   model: z.string().min(1).max(200).optional(),
@@ -378,11 +398,87 @@ const UpdateModelsBodySchema = z.object({
   }),
 });
 
+class InvalidSlugError extends Error {
+  constructor(slug: string) {
+    super(`Invalid novel slug: "${slug}"`);
+    this.name = "InvalidSlugError";
+  }
+}
+
 function validateSlug(slug: string): string {
   if (!SLUG_REGEX.test(slug)) {
-    throw new Error(`Invalid novel slug: "${slug}"`);
+    throw new InvalidSlugError(slug);
   }
   return slug;
+}
+
+const SAFE_SERVED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const LAN_SESSION_COOKIE = "sf_lan_session";
+const LAN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function isLoopbackHostName(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+function isLoopbackRemoteAddress(addr?: string): boolean {
+  if (!addr) return true; // in-process Hono `app.request()` calls have no TCP socket
+  const clean = addr.trim().toLowerCase();
+  return clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1";
+}
+
+function parseHostHeader(rawHost?: string): { hostname: string; port?: string } | null {
+  if (!rawHost) return null;
+  const trimmed = rawHost.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx === -1) return null;
+    const hostname = trimmed.slice(0, closeIdx + 1).toLowerCase();
+    const rest = trimmed.slice(closeIdx + 1);
+    if (!rest) return { hostname };
+    if (rest.startsWith(":")) return { hostname, port: rest.slice(1) };
+    return null;
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx === -1) return { hostname: trimmed.toLowerCase() };
+  return {
+    hostname: trimmed.slice(0, colonIdx).toLowerCase(),
+    port: trimmed.slice(colonIdx + 1),
+  };
+}
+
+function getLanIpv4Addresses(): string[] {
+  const nets = os.networkInterfaces();
+  const lanIps: string[] = [];
+  for (const list of Object.values(nets)) {
+    for (const net of list ?? []) {
+      if (net.family === "IPv4" && !net.internal) {
+        lanIps.push(net.address);
+      }
+    }
+  }
+  return lanIps;
+}
+
+function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const k = part.slice(0, eqIdx).trim();
+    const v = part.slice(eqIdx + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function timingSafeStringMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -430,12 +526,95 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
   const savedNovelsDir = settingsStore.getSavedNovelsRootDirSync();
   let activeNovelsRootDir =
-    savedNovelsDir && existsSync(savedNovelsDir)
+    savedNovelsDir && existsSync(savedNovelsDir) && !checkForbiddenHostDirectory(savedNovelsDir)
       ? path.resolve(savedNovelsDir)
       : defaultNovelsRootDir;
   if (activeNovelsRootDir !== defaultNovelsRootDir) {
     options.onLibraryDirChanged?.(activeNovelsRootDir);
   }
+
+  const approvedHostPaths = options.approvedHostPaths ?? new Set<string>();
+  approvedHostPaths.add(defaultNovelsRootDir);
+  approvedHostPaths.add(activeNovelsRootDir);
+
+  let isLanSharingEnabled =
+    options.lanEnabled ??
+    (env.HOST === "0.0.0.0" || env.STORY_FORGE_ALLOW_LAN === "1");
+  let lanPairingToken = crypto.randomBytes(24).toString("base64url");
+  let lanPairingCode = String(crypto.randomInt(100000, 1000000));
+  const lanSessions = new Map<string, number>();
+  let failedPairCount = 0;
+  let pairLockoutUntil = 0;
+
+  const rotateLanPairingCredentials = () => {
+    lanPairingToken = crypto.randomBytes(24).toString("base64url");
+    lanPairingCode = String(crypto.randomInt(100000, 1000000));
+    lanSessions.clear();
+  };
+
+  const issueLanSessionCookie = (): string => {
+    const now = Date.now();
+    for (const [k, exp] of lanSessions.entries()) {
+      if (exp <= now) lanSessions.delete(k);
+    }
+    while (lanSessions.size >= 32) {
+      const oldest = lanSessions.keys().next().value;
+      if (!oldest) break;
+      lanSessions.delete(oldest);
+    }
+    const sid = crypto.randomBytes(32).toString("base64url");
+    lanSessions.set(sid, now + LAN_SESSION_TTL_MS);
+    const maxAgeSec = Math.floor(LAN_SESSION_TTL_MS / 1000);
+    return `${LAN_SESSION_COOKIE}=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}`;
+  };
+
+  const hasValidLanSession = (c: Context): boolean => {
+    const cookies = parseCookieHeader(c.req.header("cookie"));
+    const sid = cookies[LAN_SESSION_COOKIE];
+    if (!sid) return false;
+    const exp = lanSessions.get(sid);
+    if (!exp) return false;
+    if (exp <= Date.now()) {
+      lanSessions.delete(sid);
+      return false;
+    }
+    return true;
+  };
+
+  const isLoopbackClient = (c: Context): boolean => {
+    const remoteAddr = (
+      c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+    )?.incoming?.socket?.remoteAddress;
+    const parsedHost = parseHostHeader(c.req.header("host"));
+    return (
+      isLoopbackRemoteAddress(remoteAddr) &&
+      (!parsedHost || isLoopbackHostName(parsedHost.hostname))
+    );
+  };
+
+  const assertHostPathAllowed = (rawPath: string): { ok: true; resolved: string } | { ok: false; status: 400 | 403; error: string } => {
+    const resolved = path.resolve(expandUserPath(rawPath));
+    const forbidden = checkForbiddenHostDirectory(resolved);
+    if (forbidden) {
+      return { ok: false, status: 403, error: forbidden };
+    }
+    if (options.requireApprovedHostPaths && !approvedHostPaths.has(resolved)) {
+      return {
+        ok: false,
+        status: 403,
+        error: "桌面端安全保护：请点击「浏览选择 / 选择文件夹」通过系统弹窗授权该本地目录。",
+      };
+    }
+    return { ok: true, resolved };
+  };
+
+  app.onError((err, c) => {
+    if (err instanceof InvalidSlugError) {
+      return c.json({ error: err.message }, 400);
+    }
+    console.error("[Story Forge Server] Unhandled route error:", err);
+    return c.json({ error: err instanceof Error ? err.message : "Internal Server Error" }, 500);
+  });
 
   const countNovelsInDir = async (dir: string): Promise<number> => {
     try {
@@ -466,7 +645,183 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
   };
 
-  app.use("/api/*", cors());
+  // Security Boundary Middleware:
+  // 1) Defeats DNS Rebinding by enforcing Host header allowlist (loopback + active LAN IPs).
+  // 2) Defeats Cross-Origin / CSRF browser attacks by rejecting external `Origin` and `Sec-Fetch-Site: cross-site` (no wildcard CORS!).
+  // 3) Enforces explicit LAN toggle + QR/PIN pairing session cookie for non-loopback devices, while locking host-admin endpoints to loopback.
+  const isHostAdminApi = (method: string, pathname: string): boolean => {
+    if (pathname.startsWith("/api/network/")) return true;
+    if (pathname === "/api/novels/import/folder" || pathname === "/api/novels/import/folder/scan") {
+      return true;
+    }
+    if (pathname === "/api/settings/library" && method !== "GET") return true;
+    if (pathname === "/api/settings/providers/test") return true;
+    if (
+      (pathname.startsWith("/api/settings/providers") ||
+        pathname === "/api/settings/defaults" ||
+        pathname === "/api/settings/image" ||
+        pathname === "/api/settings/tts") &&
+      method !== "GET"
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  app.use("*", async (c, next) => {
+    const rawHost = c.req.header("host");
+    const parsedHost = parseHostHeader(rawHost);
+    if (rawHost !== undefined) {
+      const allowedHost =
+        parsedHost !== null &&
+        (isLoopbackHostName(parsedHost.hostname) ||
+          getLanIpv4Addresses().includes(parsedHost.hostname));
+      if (!allowedHost) {
+        return c.json({ error: "非法 Host 请求头（已拦截潜在 DNS Rebinding 攻击）" }, 403);
+      }
+    }
+
+    const loopback = isLoopbackClient(c);
+    if (!loopback && !isLanSharingEnabled) {
+      return c.json(
+        {
+          error: "局域网访问默认已关闭，请在电脑端墨工坊点击右上角「手机扫码」开启局域网追更。",
+          lanDisabled: true,
+        },
+        403,
+      );
+    }
+
+    if (c.req.method === "GET" && !c.req.path.startsWith("/api/")) {
+      const pairQuery = c.req.query("pair");
+      if (
+        isLanSharingEnabled &&
+        pairQuery &&
+        timingSafeStringMatch(pairQuery.trim(), lanPairingToken)
+      ) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: c.req.path || "/",
+            "Set-Cookie": issueLanSessionCookie(),
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+          },
+        });
+      }
+    }
+
+    if (c.req.path.startsWith("/api/")) {
+      const secFetchSite = c.req.header("sec-fetch-site")?.trim().toLowerCase();
+      if (secFetchSite === "cross-site") {
+        return c.json({ error: "已拒绝跨站 API 请求（Cross-Site Request Blocked）" }, 403);
+      }
+
+      const originHeader = c.req.header("origin");
+      let approvedCorsOrigin: string | null = null;
+      if (originHeader !== undefined) {
+        let originAllowed = false;
+        try {
+          const originUrl = new URL(originHeader);
+          if (originUrl.protocol === "http:" || originUrl.protocol === "https:") {
+            if (rawHost && originUrl.host.toLowerCase() === rawHost.trim().toLowerCase()) {
+              originAllowed = true;
+            } else if (loopback && isLoopbackHostName(originUrl.hostname)) {
+              originAllowed = true;
+            }
+          }
+        } catch {
+          originAllowed = false;
+        }
+        if (!originAllowed) {
+          return c.json({ error: "已拦截未授权的跨域请求（Origin Not Allowed）" }, 403);
+        }
+        approvedCorsOrigin = originHeader;
+      }
+
+      if (c.req.method === "OPTIONS") {
+        if (!approvedCorsOrigin) {
+          return new Response(null, { status: 204 });
+        }
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": approvedCorsOrigin,
+            "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Allow-Credentials": "true",
+            Vary: "Origin",
+          },
+        });
+      }
+
+      if (!loopback) {
+        const isPublicAuthRoute =
+          c.req.path === "/api/auth/status" || c.req.path === "/api/auth/pair";
+        if (!isPublicAuthRoute && !hasValidLanSession(c)) {
+          return c.json(
+            {
+              error: "局域网设备尚未配对，请在电脑端打开「手机扫码」扫描二维码或输入 6 位配对码。",
+              requiresPairing: true,
+            },
+            401,
+          );
+        }
+        if (isHostAdminApi(c.req.method, c.req.path)) {
+          return c.json({ error: "安全限制：API 密钥、本机目录与局域网开关仅允许在电脑本机修改。" }, 403);
+        }
+      }
+
+      await next();
+      if (approvedCorsOrigin) {
+        c.res.headers.set("Access-Control-Allow-Origin", approvedCorsOrigin);
+        c.res.headers.set("Access-Control-Allow-Credentials", "true");
+        c.res.headers.set("Vary", "Origin");
+      }
+      return;
+    }
+
+    await next();
+  });
+
+  app.get("/api/auth/status", (c) => {
+    const loopback = isLoopbackClient(c);
+    return c.json({
+      authenticated: loopback || hasValidLanSession(c),
+      isLoopback: loopback,
+      lanEnabled: isLanSharingEnabled,
+    });
+  });
+
+  app.post("/api/auth/pair", async (c) => {
+    const now = Date.now();
+    if (now < pairLockoutUntil) {
+      return c.json({ error: "配对尝试过于频繁，请稍候 1 分钟再试。" }, 429);
+    }
+    const raw = (await c.req.json().catch(() => null)) as {
+      token?: unknown;
+      code?: unknown;
+    } | null;
+    const token = typeof raw?.token === "string" ? raw.token.trim() : "";
+    const code = typeof raw?.code === "string" ? raw.code.trim() : "";
+
+    const matched =
+      (token.length > 0 && timingSafeStringMatch(token, lanPairingToken)) ||
+      (code.length > 0 && timingSafeStringMatch(code, lanPairingCode));
+
+    if (!matched) {
+      failedPairCount += 1;
+      if (failedPairCount >= 5) {
+        pairLockoutUntil = now + 60_000;
+        failedPairCount = 0;
+      }
+      return c.json({ ok: false, error: "配对码无效或已过期，请核对电脑端「手机扫码」弹窗。" }, 401);
+    }
+
+    failedPairCount = 0;
+    const cookieHeader = issueLanSessionCookie();
+    c.header("Set-Cookie", cookieHeader);
+    return c.json({ ok: true, authenticated: true });
+  });
 
   const getRepo = (slug: string) =>
     new FileSystemNovelRepository(path.join(activeNovelsRootDir, validateSlug(slug)));
@@ -537,6 +892,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const readyProviderIds = providerState.providers
       .filter((p) => p.envDetected)
       .map((p) => p.id);
+    const loopback = isLoopbackClient(c);
     return c.json({
       ok: true,
       version: appVersion,
@@ -544,9 +900,11 @@ export function createServerApp(options: ServerAppOptions): Hono {
       builtAt: buildMeta.builtAt,
       platform: process.platform,
       arch: process.arch,
-      novelsRootDir: activeNovelsRootDir,
-      defaultNovelsRootDir,
-      envFilePath: providerState.envFilePath,
+      novelsRootDir: loopback ? activeNovelsRootDir : "",
+      defaultNovelsRootDir: loopback ? defaultNovelsRootDir : "",
+      envFilePath: loopback ? providerState.envFilePath : undefined,
+      lanEnabled: isLanSharingEnabled,
+      isLoopback: loopback,
       hasDeepSeekKey: isUsableApiKey(env.DEEPSEEK_API_KEY),
       hasAnyProviderKey: configuredRemoteProviders.length > 0,
       configuredRemoteProviders,
@@ -686,8 +1044,27 @@ export function createServerApp(options: ServerAppOptions): Hono {
       const speed = parsed.data.speed ?? 1.0;
       const instructions = parsed.data.instructions ?? savedTts.settings.instructions;
       const apiKeyEnv = (parsed.data.apiKeyEnv ?? savedTts.settings.apiKeyEnv).trim().toUpperCase();
+      if (!isHttpOrHttpsUrl(baseURL)) {
+        return c.json({ error: "语音接口 Base URL 仅支持 http:// 或 https:// 协议" }, 400);
+      }
+      if (apiKeyEnv && !isAllowedApiKeyEnv(apiKeyEnv)) {
+        return c.json({ error: `非法环境变量名 "${apiKeyEnv}"（必须以 _API_KEY 结尾）` }, 400);
+      }
+      const hasExplicitTtsKey = Boolean(parsed.data.apiKey && parsed.data.apiKey.trim());
+      if (!hasExplicitTtsKey && !isLocalTtsBaseURL(baseURL) && apiKeyEnv) {
+        const trusted = await settingsStore.isBaseUrlTrustedForStoredKey(baseURL, apiKeyEnv);
+        if (!trusted) {
+          return c.json(
+            {
+              error:
+                "修改了语音接口域名（Base URL），为防止已保存密钥泄漏，请重新输入要试听或保存的 API Key。",
+            },
+            403,
+          );
+        }
+      }
       const resolvedKey =
-        (parsed.data.apiKey && parsed.data.apiKey.trim()) ||
+        (hasExplicitTtsKey ? parsed.data.apiKey!.trim() : undefined) ||
         settingsStore.resolveEnvValue(apiKeyEnv);
 
       const normalizedText = normalizeTextForSpeech(parsed.data.text);
@@ -771,11 +1148,15 @@ export function createServerApp(options: ServerAppOptions): Hono {
         if (!rawDir) {
           return c.json({ error: "请提供有效的本地文件夹路径" }, 400);
         }
-        const resolved = path.resolve(expandUserPath(rawDir));
+        const pathCheck = assertHostPathAllowed(rawDir);
+        if (!pathCheck.ok) {
+          return c.json({ error: pathCheck.error }, pathCheck.status);
+        }
+        const resolved = pathCheck.resolved;
         await fs.mkdir(resolved, { recursive: true });
-        const st = await fs.stat(resolved);
-        if (!st.isDirectory()) {
-          return c.json({ error: "目标路径不是文件夹" }, 400);
+        const st = await fs.lstat(resolved);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          return c.json({ error: "目标路径不是有效文件夹（拒绝符号链接）" }, 400);
         }
         await fs.access(resolved, fsConstants.R_OK | fsConstants.W_OK);
         if (resolved === defaultNovelsRootDir) {
@@ -784,8 +1165,10 @@ export function createServerApp(options: ServerAppOptions): Hono {
           await settingsStore.saveNovelsRootDir(resolved);
         }
         activeNovelsRootDir = resolved;
+        approvedHostPaths.add(resolved);
       }
 
+      jobs.clearIdleJobs();
       options.onLibraryDirChanged?.(activeNovelsRootDir);
       const novelCount = await countNovelsInDir(activeNovelsRootDir);
       return c.json({
@@ -804,39 +1187,70 @@ export function createServerApp(options: ServerAppOptions): Hono {
   });
 
   // 1e. LAN network & scannable QR code for mobile PWA pairing
-  app.get("/api/network/info", async (c) => {
+  const buildNetworkInfoPayload = async (c: Context, requestedUrlOverride?: string) => {
     const hostHeader = c.req.header("host") ?? "localhost:3456";
     const portMatch = hostHeader.match(/:(\d+)$/);
-    const port = portMatch ? Number.parseInt(portMatch[1]!, 10) : Number.parseInt(env.PORT ?? "3456", 10) || 3456;
-    const nets = os.networkInterfaces();
-    const lanIps: string[] = [];
-    for (const list of Object.values(nets)) {
-      for (const net of list ?? []) {
-        if (net.family === "IPv4" && !net.internal) {
-          lanIps.push(net.address);
-        }
-      }
-    }
-    const localUrl = `http://localhost:${port}`;
+    const port = portMatch
+      ? Number.parseInt(portMatch[1]!, 10)
+      : Number.parseInt(env.PORT ?? "3456", 10) || 3456;
+    const lanIps = getLanIpv4Addresses();
+    const localUrl = `http://127.0.0.1:${port}`;
     const lanUrls = lanIps.map((ip) => `http://${ip}:${port}`);
-    const requestedUrl = c.req.query("url");
-    const targetUrl =
+    const requestedUrl = requestedUrlOverride ?? c.req.query("url");
+    const targetBaseUrl =
       requestedUrl && (lanUrls.includes(requestedUrl) || requestedUrl === localUrl)
         ? requestedUrl
         : (lanUrls[0] ?? localUrl);
-    const qrSvg = await QRCode.toString(targetUrl, {
+    const pairingUrl = `${targetBaseUrl}/?pair=${encodeURIComponent(lanPairingToken)}`;
+    const qrTarget = isLanSharingEnabled ? pairingUrl : localUrl;
+    const qrSvg = await QRCode.toString(qrTarget, {
       type: "svg",
       margin: 2,
       width: 240,
       color: { dark: "#1c1917", light: "#ffffff" },
     });
-    return c.json({
+    return {
       port,
+      lanEnabled: isLanSharingEnabled,
       localUrl,
       lanUrls,
-      preferredUrl: targetUrl,
+      preferredUrl: targetBaseUrl,
+      pairingUrl,
+      pairingCode: lanPairingCode,
       qrSvg,
-    });
+    };
+  };
+
+  app.get("/api/network/info", async (c) => {
+    return c.json(await buildNetworkInfoPayload(c));
+  });
+
+  app.put("/api/network/lan", async (c) => {
+    const raw = (await c.req.json().catch(() => null)) as {
+      enabled?: unknown;
+      rotateCode?: unknown;
+      url?: unknown;
+    } | null;
+    const nextEnabled =
+      typeof raw?.enabled === "boolean" ? raw.enabled : isLanSharingEnabled;
+    const shouldRotate = Boolean(raw?.rotateCode) || (!nextEnabled && isLanSharingEnabled);
+
+    try {
+      if (nextEnabled !== isLanSharingEnabled) {
+        await options.onLanModeChange?.(nextEnabled);
+        isLanSharingEnabled = nextEnabled;
+      }
+      if (shouldRotate) {
+        rotateLanPairingCredentials();
+      }
+      const urlHint = typeof raw?.url === "string" ? raw.url : undefined;
+      return c.json(await buildNetworkInfoPayload(c, urlHint));
+    } catch (err) {
+      return c.json(
+        { error: `切换局域网监听失败：${err instanceof Error ? err.message : String(err)}` },
+        500,
+      );
+    }
   });
 
   // 2. List all novels in bookshelf
@@ -864,10 +1278,10 @@ export function createServerApp(options: ServerAppOptions): Hono {
         ).length;
         const job = jobs.getSnapshot(entry.name);
         const coverUrl = media.cover
-          ? `/api/novels/${config.slug}/assets/${encodeURIComponent(media.cover.file)}?v=${encodeURIComponent(media.cover.createdAt)}`
+          ? `/api/novels/${entry.name}/assets/${encodeURIComponent(media.cover.file)}?v=${encodeURIComponent(media.cover.createdAt)}`
           : null;
         list.push({
-          slug: config.slug,
+          slug: entry.name,
           title: config.title,
           genre: config.genre,
           premise: config.premise,
@@ -955,6 +1369,11 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
     const body = parsed.data;
     const repo = getRepo(body.slug);
+    try {
+      await assertSafeNovelTargetDir(repo.rootDir);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 403);
+    }
     if (await repo.exists()) {
       return c.json({ error: `小说标识 "${body.slug}" 已存在` }, 409);
     }
@@ -1024,6 +1443,11 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
     const body = parsed.data;
     const repo = getRepo(body.slug);
+    try {
+      await assertSafeNovelTargetDir(repo.rootDir);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 403);
+    }
     if (await repo.exists()) {
       return c.json({ error: `小说标识 "${body.slug}" 已存在` }, 409);
     }
@@ -1063,8 +1487,12 @@ export function createServerApp(options: ServerAppOptions): Hono {
     if (!parsed.success) {
       return c.json({ error: "请提供有效的文件夹路径" }, 400);
     }
+    const pathCheck = assertHostPathAllowed(parsed.data.folderPath);
+    if (!pathCheck.ok) {
+      return c.json({ error: pathCheck.error }, pathCheck.status);
+    }
     try {
-      const result = await scanLocalFolder(parsed.data.folderPath, activeNovelsRootDir);
+      const result = await scanLocalFolder(pathCheck.resolved, activeNovelsRootDir);
       return c.json(result);
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -1077,11 +1505,18 @@ export function createServerApp(options: ServerAppOptions): Hono {
     if (!parsed.success) {
       return c.json({ error: "文件夹导入参数校验失败", details: parsed.error.issues }, 400);
     }
+    const pathCheck = assertHostPathAllowed(parsed.data.folderPath);
+    if (!pathCheck.ok) {
+      return c.json({ error: pathCheck.error }, pathCheck.status);
+    }
     try {
       const result = await importLocalFolder({
         ...parsed.data,
+        folderPath: pathCheck.resolved,
         targetNovelsRootDir: activeNovelsRootDir,
         configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
+        sanitizeImportedConfig: (cfg) =>
+          settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
       });
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
@@ -1100,6 +1535,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
         ...parsed.data,
         targetNovelsRootDir: activeNovelsRootDir,
         configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
+        sanitizeImportedConfig: (cfg) =>
+          settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
       });
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
@@ -1145,14 +1582,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const config = await repo.readConfig();
     const entries: ZipEntry[] = [];
 
-    const walk = async (absDir: string, relPrefix: string) => {
+    const walk = async (absDir: string, relPrefix: string, depth = 0) => {
       const items = await fs.readdir(absDir, { withFileTypes: true });
       for (const item of items) {
+        if (item.isSymbolicLink()) continue;
         if (item.name === ".tmp" || item.name.startsWith("index.sqlite")) continue;
+        if (depth === 0 && !ALLOWED_PROJECT_ROOT_ENTRIES.has(item.name)) continue;
         const abs = path.join(absDir, item.name);
         const rel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
         if (item.isDirectory()) {
-          await walk(abs, rel);
+          await walk(abs, rel, depth + 1);
         } else if (item.isFile()) {
           const data = await fs.readFile(abs);
           entries.push({ name: `${slug}/${rel}`, data });
@@ -1490,7 +1929,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
         if (parsedCfg.slug !== slug) {
           return c.json({ error: "不能修改配置文件中的 slug 标识" }, 400);
         }
-        await repo.writeConfig(parsedCfg);
+        const safeCfg = await settingsStore.validateOrSanitizeNovelProviders(parsedCfg, "reject");
+        await repo.writeConfig(safeCfg);
       } catch (err) {
         return c.json(
           { error: `YAML 配置校验失败：${err instanceof Error ? err.message : String(err)}` },
@@ -1527,13 +1967,21 @@ export function createServerApp(options: ServerAppOptions): Hono {
       }
     }
 
-    const nextConfig = NovelConfigSchema.parse({
-      ...existing,
-      providers: parsed.data.providers,
-      models: parsed.data.models,
-    });
-    await repo.writeConfig(nextConfig);
-    return c.json({ ok: true, config: nextConfig });
+    try {
+      const nextConfig = NovelConfigSchema.parse({
+        ...existing,
+        providers: parsed.data.providers,
+        models: parsed.data.models,
+      });
+      const safeConfig = await settingsStore.validateOrSanitizeNovelProviders(
+        nextConfig,
+        "reject",
+      );
+      await repo.writeConfig(safeConfig);
+      return c.json({ ok: true, config: safeConfig });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
   });
 
   // 8c. Update novel narrative mode / style preferences
@@ -1945,7 +2393,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
   // 13. SSE live stream for novel job events (with replay on reconnect!)
   app.get("/api/novels/:slug/stream", (c) => {
-    const slug = c.req.param("slug");
+    const slug = validateSlug(c.req.param("slug"));
     return streamSSE(c, async (stream) => {
       const snapshot = jobs.getSnapshot(slug);
       await stream.writeSSE({
@@ -1954,21 +2402,49 @@ export function createServerApp(options: ServerAppOptions): Hono {
       });
 
       let closed = false;
+      let replayFlushed = false;
+      const pendingDuringReplay: BufferedEvent[] = [];
+
+      const sendEvent = (item: BufferedEvent) => {
+        if (closed) return;
+        void stream
+          .writeSSE({
+            id: String(item.seq),
+            event: "engine",
+            data: JSON.stringify(item),
+          })
+          .catch(() => {});
+      };
+
       const { replay, unsubscribe } = jobs.subscribe(slug, (item) => {
         if (closed) return;
-        void stream.writeSSE({
-          id: String(item.seq),
-          event: "engine",
-          data: JSON.stringify(item),
-        });
+        if (!replayFlushed) {
+          pendingDuringReplay.push(item);
+          return;
+        }
+        sendEvent(item);
       });
 
+      let lastReplayedSeq = 0;
       for (const item of replay) {
+        if (closed) break;
+        lastReplayedSeq = Math.max(lastReplayedSeq, item.seq);
         await stream.writeSSE({
           id: String(item.seq),
           event: "engine",
           data: JSON.stringify(item),
         });
+      }
+      replayFlushed = true;
+      for (const queued of pendingDuringReplay.splice(0)) {
+        if (closed) break;
+        if (queued.seq > lastReplayedSeq) {
+          await stream.writeSSE({
+            id: String(queued.seq),
+            event: "engine",
+            data: JSON.stringify(queued),
+          });
+        }
       }
 
       stream.onAbort(() => {
@@ -2047,15 +2523,28 @@ export function createServerApp(options: ServerAppOptions): Hono {
   app.get("/api/novels/:slug/assets/:filename", async (c) => {
     const slug = c.req.param("slug");
     const fileName = c.req.param("filename");
+    const safeBase = path.basename(fileName);
+    const ext = path.extname(safeBase).toLowerCase();
+    if (
+      !safeBase ||
+      safeBase !== fileName ||
+      safeBase === "." ||
+      safeBase === ".." ||
+      !SAFE_SERVED_IMAGE_EXTS.has(ext)
+    ) {
+      return c.json({ error: "不支持的资源类型（仅允许 PNG/JPG/WebP 图片）" }, 400);
+    }
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const data = await repo.readAssetFile(fileName);
+    const data = await repo.readAssetFile(safeBase);
     if (!data) return c.json({ error: "资源不存在" }, 404);
     return new Response(new Uint8Array(data), {
       status: 200,
       headers: {
-        "Content-Type": getContentType(fileName),
+        "Content-Type": getContentType(safeBase),
         "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
   });
@@ -2352,27 +2841,42 @@ export function createServerApp(options: ServerAppOptions): Hono {
         return "no-cache";
       };
 
-      if (candidate.startsWith(distRoot) && (await exists(candidate))) {
+      const pairQuery = c.req.query("pair");
+      const pairSetCookie =
+        isLanSharingEnabled &&
+        pairQuery &&
+        timingSafeStringMatch(pairQuery.trim(), lanPairingToken)
+          ? issueLanSessionCookie()
+          : null;
+
+      if (
+        (candidate === distRoot || candidate.startsWith(distRoot + path.sep)) &&
+        (await exists(candidate))
+      ) {
         const stat = await fs.stat(candidate);
         if (stat.isFile()) {
           const buf = await fs.readFile(candidate);
-          return new Response(buf, {
-            headers: {
-              "Content-Type": getContentType(candidate),
-              "Cache-Control": resolveCacheControl(relPath),
-            },
-          });
+          const headers: Record<string, string> = {
+            "Content-Type": getContentType(candidate),
+            "Cache-Control": resolveCacheControl(relPath),
+          };
+          if (pairSetCookie) {
+            headers["Set-Cookie"] = pairSetCookie;
+          }
+          return new Response(buf, { headers });
         }
       }
       const indexPath = path.join(distRoot, "index.html");
       if (await exists(indexPath)) {
         const html = await fs.readFile(indexPath, "utf8");
-        return new Response(html, {
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-          },
-        });
+        const headers: Record<string, string> = {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache, no-store, must-revalidate",
+        };
+        if (pairSetCookie) {
+          headers["Set-Cookie"] = pairSetCookie;
+        }
+        return new Response(html, { headers });
       }
       return c.text("index.html not found", 404);
     });

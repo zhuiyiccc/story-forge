@@ -729,20 +729,6 @@ export function ReaderView({
     }
   };
 
-  if (chapters.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
-        <FileCheck2 className="mb-3 h-10 w-10 text-stone-400" />
-        <p className="text-base font-medium text-stone-700">《{title}》尚未生成章节</p>
-        <p className="mt-1 text-sm text-stone-500">
-          切换到「自动创作」标签页，点击「开始生成」即可边生成边实时追更阅读。
-        </p>
-      </div>
-    );
-  }
-
-  const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
-
   const volumeGroups = useMemo(() => {
     const q = tocFilter.trim().toLowerCase();
     const filtered = q
@@ -762,6 +748,20 @@ export function ReaderView({
     }
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [chapters, tocFilter]);
+
+  if (chapters.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
+        <FileCheck2 className="mb-3 h-10 w-10 text-stone-400" />
+        <p className="text-base font-medium text-stone-700">《{title}》尚未生成章节</p>
+        <p className="mt-1 text-sm text-stone-500">
+          切换到「自动创作」标签页，点击「开始生成」即可边生成边实时追更阅读。
+        </p>
+      </div>
+    );
+  }
+
+  const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
 
   const useVolumeGrouping = volumeGroups.length > 1 || chapters.length > 30;
   const activeVolumeNumber =

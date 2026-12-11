@@ -554,4 +554,96 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       await context.close();
     }
   });
+
+  test("阅读器从 0 章空状态动态变为 1 章时不触发 React Hooks 崩溃，且局域网扫码弹窗支持安全开关与动态配对码", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+
+    // 1. Test LAN Sharing toggle + QR data URI + 6-digit pairing code rotation in QrPairingModal
+    await page.goto("/");
+    await page.getByTitle(/手机 \/ 平板扫码直连局域网追更/).click();
+    await expect(page.getByText("仅本机安全模式（127.0.0.1）")).toBeVisible();
+
+    await page.getByRole("button", { name: "开启局域网手机追更" }).click();
+    await expect(page.getByText("局域网共享已开启（扫码/PIN 鉴权保护中）")).toBeVisible();
+    await expect(page.getByAltText("局域网扫码配对二维码")).toBeVisible();
+    const codeLocator = page.locator("code").filter({ hasText: /^\d{6}$/ });
+    await expect(codeLocator).toBeVisible();
+    const firstCode = await codeLocator.textContent();
+
+    await page.getByRole("button", { name: "重置配对码" }).click();
+    await expect(codeLocator).toBeVisible();
+    expect(firstCode).toMatch(/^\d{6}$/);
+
+    await page.getByRole("button", { name: "关闭共享" }).click();
+    await expect(page.getByText("仅本机安全模式（127.0.0.1）")).toBeVisible();
+    await page
+      .locator("div.fixed")
+      .filter({ hasText: "手机 / 平板扫码直连追更" })
+      .locator("button")
+      .first()
+      .click();
+
+    // 2. Regression test for P0-3: ReaderView mounted with 0 chapters -> transitions live to 1 chapter without Hooks error
+    let firstOverviewFetch = true;
+    await page.route("**/api/novels/e2e-starlight", async (route) => {
+      const realResponse = await route.fetch();
+      const json = (await realResponse.json()) as Record<string, unknown>;
+      if (firstOverviewFetch) {
+        firstOverviewFetch = false;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...json,
+            chapters: [],
+            runState: {
+              ...(json.runState as Record<string, unknown>),
+              completedChapters: 0,
+            },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ response: realResponse });
+    });
+
+    await page.route("**/api/novels/e2e-starlight/stream", async (route) => {
+      const ssePayload = [
+        `event: snapshot\ndata: ${JSON.stringify({ job: null })}\n\n`,
+        `event: engine\ndata: ${JSON.stringify({
+          seq: 1,
+          jobId: "job-e2e-hook-test",
+          timestamp: new Date().toISOString(),
+          event: {
+            type: "chapter_committed",
+            chapterNumber: 1,
+            title: "轨道信标",
+            wordCount: 1500,
+            finalScore: 92,
+          },
+        })}\n\n`,
+      ].join("");
+      await new Promise((r) => setTimeout(r, 150));
+      await route.fulfill({
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+        },
+        body: ssePayload,
+      });
+    });
+
+    await page.getByRole("heading", { name: "《星港回响》" }).click();
+    await expect(page.getByText("《星港回响》尚未生成章节")).toBeVisible();
+
+    // SSE chapter_committed arrives ~150ms later while ReaderView stays mounted -> transitions 0 -> 1 chapter without Hooks error!
+    await expect(page.getByRole("heading", { name: "第1章 轨道信标" })).toBeVisible();
+
+    await page.unroute("**/api/novels/e2e-starlight/stream");
+    await page.unroute("**/api/novels/e2e-starlight");
+    expect(errors).toEqual([]);
+  });
 });

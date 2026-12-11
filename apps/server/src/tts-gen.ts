@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-const TTS_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{1,63}$/;
+const TTS_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+
+function isHttpOrHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 const SILICONFLOW_BUILTIN_VOICES = new Set([
   "alex",
@@ -159,7 +168,11 @@ export const BUILTIN_TTS_PRESETS: TtsProviderPreset[] = [
 export const TtsSettingsSchema = z.object({
   presetId: z.string().min(1).default("siliconflow-tts"),
   protocol: z.enum(["openai", "dashscope"]).default("openai"),
-  baseURL: z.string().url().default("https://api.siliconflow.cn/v1"),
+  baseURL: z
+    .string()
+    .url()
+    .refine(isHttpOrHttpsUrl, "Base URL 仅支持 http:// 或 https:// 协议")
+    .default("https://api.siliconflow.cn/v1"),
   apiKeyEnv: z.string().regex(TTS_ENV_VAR_REGEX).default("SILICONFLOW_API_KEY"),
   model: z.string().min(1).default("FunAudioLLM/CosyVoice2-0.5B"),
   voice: z.string().min(1).default("FunAudioLLM/CosyVoice2-0.5B:alex"),

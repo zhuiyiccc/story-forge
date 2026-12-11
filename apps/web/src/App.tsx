@@ -5,11 +5,14 @@ import {
   BookMarked,
   BookOpen,
   Database,
+  KeyRound,
   Loader2,
+  ShieldAlert,
 } from "lucide-react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { BibleEditorView } from "./components/BibleEditorView";
 import { BookshelfView } from "./components/BookshelfView";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MemoryLedgerView } from "./components/MemoryLedgerView";
 import { ReaderView } from "./components/ReaderView";
 import { RunConsoleView } from "./components/RunConsoleView";
@@ -46,6 +49,18 @@ export function App() {
   const [liveJob, setLiveJob] = useState<JobSnapshot | null>(null);
   const [streamEvents, setStreamEvents] = useState<StreamBufferedEvent[]>([]);
   const chapterInitSlugRef = useRef<string | null>(null);
+  const selectedSlugRef = useRef<string | null>(null);
+  const overviewReqSeqRef = useRef(0);
+
+  const [requiresPairing, setRequiresPairing] = useState(false);
+  const [lanDisabledMessage, setLanDisabledMessage] = useState<string | null>(null);
+  const [pairingCodeInput, setPairingCodeInput] = useState("");
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    selectedSlugRef.current = selectedSlug;
+  }, [selectedSlug]);
 
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => {
     const saved = localStorage.getItem("sf_theme");
@@ -70,16 +85,31 @@ export function App() {
     setLoadingList(true);
     try {
       const [h, list] = await Promise.all([api.health(), api.listNovels()]);
+      setRequiresPairing(false);
+      setLanDisabledMessage(null);
       setHealth(h);
       setNovels(list.novels);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.requiresPairing) {
+          setRequiresPairing(true);
+          setLanDisabledMessage(null);
+        } else if (err.lanDisabled) {
+          setLanDisabledMessage(err.message);
+        }
+      }
     } finally {
       setLoadingList(false);
     }
   }, []);
 
   const refreshOverview = useCallback(async (slug: string) => {
+    const reqSeq = ++overviewReqSeqRef.current;
     try {
       const ov = await api.getNovel(slug);
+      if (selectedSlugRef.current !== slug || reqSeq !== overviewReqSeqRef.current) {
+        return;
+      }
       setOverview(ov);
       setLiveJob(ov.job);
 
@@ -118,7 +148,23 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void refreshLibrary();
+    const bootstrap = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const pairToken = params.get("pair");
+      if (pairToken) {
+        try {
+          await api.pairLanDevice({ token: pairToken });
+        } catch {
+          // fall through to refreshLibrary which surfaces pairing UI if token expired
+        }
+        params.delete("pair");
+        const nextSearch = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", cleanUrl);
+      }
+      await refreshLibrary();
+    };
+    void bootstrap();
   }, [refreshLibrary]);
 
   // Connect to SSE stream whenever a novel is open
@@ -133,18 +179,47 @@ export function App() {
     setStreamEvents([]);
     void refreshOverview(selectedSlug);
 
+    const eventKey = (ev: StreamBufferedEvent) => `${ev.jobId ?? "job"}:${ev.seq}`;
+
     const close = api.openStream(selectedSlug, {
       onSnapshot: (job) => {
         setLiveJob(job);
       },
       onEvent: (item) => {
         setStreamEvents((prev) => {
-          if (prev.some((x) => x.seq === item.seq)) return prev;
+          const incomingKey = eventKey(item);
+          if (prev.some((x) => eventKey(x) === incomingKey)) return prev;
           return [...prev.slice(-299), item];
         });
         const t = item.event.type;
+        if (t === "job_started") {
+          setLiveJob({
+            jobId: String(item.event.jobId ?? item.jobId ?? "running"),
+            slug: selectedSlug,
+            kind: (item.event.kind as JobSnapshot["kind"]) ?? "run",
+            status: "running",
+            startedAt: item.timestamp,
+            targetChapters:
+              typeof item.event.targetChapters === "number" ? item.event.targetChapters : undefined,
+            stopRequested: false,
+          });
+        } else if (t === "job_stop_requested") {
+          setLiveJob((prev) => (prev ? { ...prev, stopRequested: true } : prev));
+        } else if (t === "job_finished") {
+          setLiveJob((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status:
+                    (item.event.status as JobSnapshot["status"]) ?? "completed",
+                  finishedAt: item.timestamp,
+                }
+              : prev,
+          );
+        }
         if (
           t === "job_started" ||
+          t === "job_stop_requested" ||
           t === "init_completed" ||
           t === "chapter_committed" ||
           t === "outline_awaiting_approval" ||
@@ -160,6 +235,92 @@ export function App() {
 
     return close;
   }, [selectedSlug, refreshOverview, refreshLibrary]);
+
+  const handleSubmitPairingCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = pairingCodeInput.trim();
+    if (!clean) return;
+    setPairingBusy(true);
+    setPairingError(null);
+    try {
+      await api.pairLanDevice({ code: clean });
+      setPairingCodeInput("");
+      setRequiresPairing(false);
+      await refreshLibrary();
+    } catch (err) {
+      setPairingError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  if (lanDisabledMessage) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 p-4">
+        <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 text-center shadow-lg">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h1 className="mt-3 text-base font-bold text-stone-900">局域网远程追更未开启</h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-stone-600">{lanDisabledMessage}</p>
+          <button
+            type="button"
+            onClick={() => void refreshLibrary()}
+            className="mt-4 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
+          >
+            已开启，重新连接
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (requiresPairing) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 p-4">
+        <form
+          onSubmit={handleSubmitPairingCode}
+          className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
+              <KeyRound className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold text-stone-900">局域网设备安全配对</h1>
+              <p className="text-xs text-stone-500">输入电脑端「手机扫码」弹窗中的 6 位配对码</p>
+            </div>
+          </div>
+
+          {pairingError && (
+            <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 ring-1 ring-rose-200">
+              {pairingError}
+            </div>
+          )}
+
+          <input
+            type="text"
+            inputMode="numeric"
+            autoFocus
+            maxLength={12}
+            value={pairingCodeInput}
+            onChange={(e) => setPairingCodeInput(e.target.value)}
+            placeholder="6 位数字配对码"
+            className="mt-4 w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-widest focus:border-stone-900 focus:outline-none"
+          />
+
+          <button
+            type="submit"
+            disabled={pairingBusy || !pairingCodeInput.trim()}
+            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl bg-stone-900 py-2.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+          >
+            {pairingBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            验证并连接书架
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   if (!selectedSlug) {
     return (
@@ -272,63 +433,71 @@ export function App() {
             {streamEvents.length > 0 && (
               <div className="mt-4 max-h-48 overflow-y-auto rounded-xl bg-stone-950 p-3 text-left font-mono text-xs text-stone-300">
                 {streamEvents.map((e) => (
-                  <div key={e.seq}>{JSON.stringify(e.event)}</div>
+                  <div key={`${e.jobId ?? "job"}:${e.seq}`}>{JSON.stringify(e.event)}</div>
                 ))}
               </div>
             )}
           </div>
         </div>
       ) : activeTab === "reader" ? (
-        <ReaderView
-          slug={selectedSlug}
-          title={overview.config.title}
-          chapters={overview.chapters}
-          selectedChapter={selectedChapter}
-          onSelectChapter={(num) => {
-            setSkipReaderRestore(false);
-            setSelectedChapter(num);
-          }}
-          initialReadingProgress={overview.readingProgress}
-          skipRestoreOnMount={skipReaderRestore}
-          theme={readingTheme}
-          onThemeChange={handleThemeChange}
-          fontSize={fontSize}
-          onFontSizeChange={handleFontSizeChange}
-          onChapterEdited={() => void refreshOverview(selectedSlug)}
-        />
+        <ErrorBoundary key={`reader-${selectedSlug}`} fallbackTitle="阅读器视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+          <ReaderView
+            slug={selectedSlug}
+            title={overview.config.title}
+            chapters={overview.chapters}
+            selectedChapter={selectedChapter}
+            onSelectChapter={(num) => {
+              setSkipReaderRestore(false);
+              setSelectedChapter(num);
+            }}
+            initialReadingProgress={overview.readingProgress}
+            skipRestoreOnMount={skipReaderRestore}
+            theme={readingTheme}
+            onThemeChange={handleThemeChange}
+            fontSize={fontSize}
+            onFontSizeChange={handleFontSizeChange}
+            onChapterEdited={() => void refreshOverview(selectedSlug)}
+          />
+        </ErrorBoundary>
       ) : activeTab === "run" ? (
-        <RunConsoleView
-          slug={selectedSlug}
-          overview={overview}
-          job={liveJob}
-          events={streamEvents}
-          onRefreshOverview={() => void refreshOverview(selectedSlug)}
-          onOpenBible={() => setActiveTab("bible")}
-          onJumpToChapter={(num) => {
-            chapterInitSlugRef.current = selectedSlug;
-            setSkipReaderRestore(true);
-            setSelectedChapter(num);
-            setActiveTab("reader");
-          }}
-        />
+        <ErrorBoundary key={`run-${selectedSlug}`} fallbackTitle="创作控制台渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+          <RunConsoleView
+            slug={selectedSlug}
+            overview={overview}
+            job={liveJob}
+            events={streamEvents}
+            onRefreshOverview={() => void refreshOverview(selectedSlug)}
+            onOpenBible={() => setActiveTab("bible")}
+            onJumpToChapter={(num) => {
+              chapterInitSlugRef.current = selectedSlug;
+              setSkipReaderRestore(true);
+              setSelectedChapter(num);
+              setActiveTab("reader");
+            }}
+          />
+        </ErrorBoundary>
       ) : activeTab === "bible" ? (
-        <BibleEditorView
-          slug={selectedSlug}
-          onSaved={() => void refreshOverview(selectedSlug)}
-        />
+        <ErrorBoundary key={`bible-${selectedSlug}`} fallbackTitle="设定大纲视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+          <BibleEditorView
+            slug={selectedSlug}
+            onSaved={() => void refreshOverview(selectedSlug)}
+          />
+        </ErrorBoundary>
       ) : (
-        <MemoryLedgerView
-          slug={selectedSlug}
-          overview={overview}
-          chapters={overview.chapters}
-          onRolledBack={() => void refreshOverview(selectedSlug)}
-          onJumpToChapter={(num) => {
-            chapterInitSlugRef.current = selectedSlug;
-            setSkipReaderRestore(true);
-            setSelectedChapter(num);
-            setActiveTab("reader");
-          }}
-        />
+        <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="图谱与账本视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+          <MemoryLedgerView
+            slug={selectedSlug}
+            overview={overview}
+            chapters={overview.chapters}
+            onRolledBack={() => void refreshOverview(selectedSlug)}
+            onJumpToChapter={(num) => {
+              chapterInitSlugRef.current = selectedSlug;
+              setSkipReaderRestore(true);
+              setSelectedChapter(num);
+              setActiveTab("reader");
+            }}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Mobile Bottom Tab Bar (PWA Native Feel) */}

@@ -61,6 +61,11 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
         label: `任务结束 [${ev.status}]${ev.message ? `：${ev.message}` : ""}`,
         tone: ev.status === "failed" ? "error" : ev.status === "stopped" ? "warn" : "success",
       };
+    case "job_stop_requested":
+      return {
+        label: "⏸ 已收到安全停止指令，等待当前章节原子提交...",
+        tone: "warn",
+      };
     case "init_started":
       return { label: `开始初始化《${ev.title}》（${ev.genre}）...`, tone: "info" };
     case "init_completed":
@@ -239,9 +244,18 @@ export function RunConsoleView({
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [events.length]);
 
-  const activeStageEvent = [...events]
-    .reverse()
-    .find((e) => e.event.type === "stage_started");
+  const latestJobStartedIdx = (() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i]?.event.type === "job_started") return i;
+    }
+    return -1;
+  })();
+  const currentJobEvents = latestJobStartedIdx >= 0 ? events.slice(latestJobStartedIdx) : events;
+  const currentJobFinished =
+    latestJobStartedIdx >= 0 && currentJobEvents.some((e) => e.event.type === "job_finished");
+  const activeStageEvent = currentJobFinished
+    ? undefined
+    : [...currentJobEvents].reverse().find((e) => e.event.type === "stage_started");
   const activeStage = (activeStageEvent?.event.stage as string | undefined) ?? overview.runState.currentStage;
 
   const usage = overview.runState.usage;
@@ -390,6 +404,7 @@ export function RunConsoleView({
     try {
       const res = await api.stopRun(slug);
       setNotice(res.message);
+      onRefreshOverview();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
@@ -984,7 +999,10 @@ export function RunConsoleView({
                   hour12: false,
                 });
                 return (
-                  <div key={item.seq} className={`flex items-start gap-2 ${color}`}>
+                  <div
+                    key={`${item.jobId ?? "job"}:${item.seq}`}
+                    className={`flex items-start gap-2 ${color}`}
+                  >
                     <span className="shrink-0 text-stone-600">[{time}]</span>
                     <span className="break-all">
                       {label}

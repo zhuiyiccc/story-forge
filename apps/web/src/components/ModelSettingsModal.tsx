@@ -40,12 +40,18 @@ interface ModelSettingsModalProps {
 
 type SettingsTab = "providers" | "defaults" | "image" | "tts";
 
+const API_KEY_ENV_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+const API_KEY_ENV_ERROR_MSG =
+  "环境变量名必须以 _API_KEY 结尾（仅支持大写字母、数字与下划线，如 MY_PROXY_API_KEY）";
+
 function suggestEnvName(providerId: string): string {
-  const clean = providerId
+  const raw = providerId
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return `${clean || "CUSTOM"}_API_KEY`;
+    .replace(/^_+|_+$/g, "")
+    .replace(/_API_KEY$/i, "");
+  const prefixed = /^[0-9]/.test(raw) ? `PROVIDER_${raw}` : raw;
+  return `${(prefixed || "CUSTOM").slice(0, 48)}_API_KEY`;
 }
 
 export function ModelSettingsModal({
@@ -228,8 +234,8 @@ export function ModelSettingsModal({
       return;
     }
     const cleanEnv = editApiKeyEnv.trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanEnv)) {
-      setNotice({ ok: false, text: "环境变量名仅支持大写字母、数字与下划线（如 MY_PROXY_API_KEY）" });
+    if (!API_KEY_ENV_REGEX.test(cleanEnv)) {
+      setNotice({ ok: false, text: API_KEY_ENV_ERROR_MSG });
       return;
     }
 
@@ -347,11 +353,17 @@ export function ModelSettingsModal({
 
   const handleSaveImageSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEnv = imageSettings.apiKeyEnv.trim().toUpperCase();
+    if (!API_KEY_ENV_REGEX.test(cleanEnv)) {
+      setNotice({ ok: false, text: API_KEY_ENV_ERROR_MSG });
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
       const res = await api.saveImageSettings({
         ...imageSettings,
+        apiKeyEnv: cleanEnv,
         ...(imageApiKeyInput.trim() ? { apiKey: imageApiKeyInput.trim() } : {}),
       });
       setImageSettings(res.settings);
@@ -369,11 +381,17 @@ export function ModelSettingsModal({
 
   const handleSaveTtsSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEnv = ttsSettings.apiKeyEnv.trim().toUpperCase();
+    if (!API_KEY_ENV_REGEX.test(cleanEnv)) {
+      setNotice({ ok: false, text: API_KEY_ENV_ERROR_MSG });
+      return;
+    }
     setSaving(true);
     setNotice(null);
     try {
       const res = await api.saveTtsSettings({
         ...ttsSettings,
+        apiKeyEnv: cleanEnv,
         ...(ttsApiKeyInput.trim() ? { apiKey: ttsApiKeyInput.trim() } : {}),
       });
       setTtsPresets(res.presets);

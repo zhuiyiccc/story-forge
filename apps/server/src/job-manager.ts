@@ -6,6 +6,7 @@ export type JobStatus = "running" | "completed" | "failed" | "stopped";
 export type ServerStreamEvent =
   | EngineEvent
   | { type: "job_started"; jobId: string; slug: string; kind: JobKind; targetChapters?: number }
+  | { type: "job_stop_requested"; jobId: string; slug: string }
   | {
       type: "job_finished";
       jobId: string;
@@ -17,6 +18,7 @@ export type ServerStreamEvent =
 
 export interface BufferedEvent {
   seq: number;
+  jobId: string;
   timestamp: string;
   event: ServerStreamEvent;
 }
@@ -47,6 +49,21 @@ const MAX_BUFFERED_EVENTS = 300;
 
 export class JobManager {
   private readonly jobs = new Map<string, InternalJobState>();
+  private readonly slugNextSeq = new Map<string, number>();
+
+  private allocateSeq(slug: string): number {
+    const cur = this.slugNextSeq.get(slug) ?? 1;
+    this.slugNextSeq.set(slug, cur + 1);
+    return cur;
+  }
+
+  clearIdleJobs(): void {
+    for (const [slug, state] of this.jobs.entries()) {
+      if (state.snapshot.status !== "running" && state.subscribers.size === 0) {
+        this.jobs.delete(slug);
+      }
+    }
+  }
 
   getSnapshot(slug: string): NovelJobSnapshot | null {
     const state = this.jobs.get(slug);
@@ -75,7 +92,8 @@ export class JobManager {
     }
 
     const jobId = `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const existingSubs = this.jobs.get(slug)?.subscribers ?? new Set<Subscriber>();
+    const existing = this.jobs.get(slug);
+    const existingSubs = existing?.subscribers ?? new Set<Subscriber>();
 
     const state: InternalJobState = {
       snapshot: {
@@ -90,7 +108,7 @@ export class JobManager {
       controller: new AbortController(),
       events: [],
       subscribers: existingSubs,
-      nextSeq: 1,
+      nextSeq: this.slugNextSeq.get(slug) ?? 1,
     };
 
     this.jobs.set(slug, state);
@@ -142,8 +160,15 @@ export class JobManager {
   requestStop(slug: string): boolean {
     const state = this.jobs.get(slug);
     if (!state || state.snapshot.status !== "running") return false;
-    state.snapshot.stopRequested = true;
-    state.controller.abort();
+    if (!state.snapshot.stopRequested) {
+      state.snapshot.stopRequested = true;
+      state.controller.abort();
+      this.pushEvent(state, {
+        type: "job_stop_requested",
+        jobId: state.snapshot.jobId,
+        slug,
+      });
+    }
     return true;
   }
 
@@ -175,14 +200,25 @@ export class JobManager {
       replay,
       unsubscribe: () => {
         const latest = this.jobs.get(slug);
-        latest?.subscribers.delete(fn);
+        if (!latest) return;
+        latest.subscribers.delete(fn);
+        if (
+          latest.snapshot.jobId === "idle" &&
+          latest.subscribers.size === 0 &&
+          latest.events.length === 0
+        ) {
+          this.jobs.delete(slug);
+        }
       },
     };
   }
 
   private pushEvent(state: InternalJobState, event: ServerStreamEvent): void {
+    const seq = this.allocateSeq(state.snapshot.slug);
+    state.nextSeq = seq + 1;
     const item: BufferedEvent = {
-      seq: state.nextSeq++,
+      seq,
+      jobId: state.snapshot.jobId,
       timestamp: new Date().toISOString(),
       event,
     };

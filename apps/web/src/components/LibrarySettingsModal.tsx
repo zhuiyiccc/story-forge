@@ -162,15 +162,27 @@ export function LibrarySettingsModal({ open, onClose, onChanged }: LibrarySettin
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                目标书库文件夹路径（支持 <code className="rounded bg-stone-100 px-1">~/</code> 简写）
+                {canPickFolder ? (
+                  "目标书库文件夹路径（点击通过系统选择器授权访问）"
+                ) : (
+                  <>
+                    目标书库文件夹路径（支持 <code className="rounded bg-stone-100 px-1">~/</code> 简写）
+                  </>
+                )}
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={dirInput}
-                  onChange={(e) => setDirInput(e.target.value)}
+                  readOnly={canPickFolder}
+                  onClick={canPickFolder ? () => void handleBrowse() : undefined}
+                  onChange={(e) => {
+                    if (!canPickFolder) setDirInput(e.target.value);
+                  }}
                   placeholder="/Users/yourname/my_project/my_gen_story/novels"
-                  className="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none"
+                  className={`min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs focus:border-stone-900 focus:outline-none ${
+                    canPickFolder ? "cursor-pointer bg-stone-50" : ""
+                  }`}
                 />
                 {canPickFolder && (
                   <button

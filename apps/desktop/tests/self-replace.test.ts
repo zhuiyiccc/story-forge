@@ -1,13 +1,20 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  assertSafeExtractedMacBundle,
   buildMacSelfReplaceScript,
   canSelfReplaceMacBundle,
   findExtractedAppBundle,
+  isSafeExternalHttpUrl,
+  isTrustedGithubReleaseUrl,
+  parseLatestMacYmlSha512,
   resolveMacAppBundlePath,
+  resolveSafeDownloadFileName,
+  verifyFileSha512,
   verifyZipHeader,
 } from "../src/self-replace.js";
 
@@ -125,5 +132,95 @@ describe("macOS self-replace auto-updater helpers", () => {
 
     const rolledBackPlist = await fs.readFile(path.join(targetApp, "Contents", "Info.plist"), "utf8");
     expect(rolledBackPlist).toContain("0.5.1");
+  });
+
+  it("enforces external URL schemes, decode-safe download filenames, SHA-512 verification, symlink/bundle-id checks, and fixed PATH", async () => {
+    // 1. Safe URL & trusted GitHub Release checks
+    expect(isSafeExternalHttpUrl("https://github.com/zhuiyiccc/story-forge/releases")).toBe(true);
+    expect(isSafeExternalHttpUrl("file:///System/Applications/Calculator.app")).toBe(false);
+    expect(isSafeExternalHttpUrl("javascript:alert(1)")).toBe(false);
+
+    expect(
+      isTrustedGithubReleaseUrl(
+        "https://github.com/zhuiyiccc/story-forge/releases/download/v0.7.1/Story-Forge-0.7.1-arm64-mac.zip",
+      ),
+    ).toBe(true);
+    expect(
+      isTrustedGithubReleaseUrl("https://objects.githubusercontent.com/github-production-release-asset/foo"),
+    ).toBe(true);
+    expect(
+      isTrustedGithubReleaseUrl("http://github.com/zhuiyiccc/story-forge/releases/download/v0.7.1/a.zip"),
+    ).toBe(false);
+    expect(isTrustedGithubReleaseUrl("https://evil.example.com/Story-Forge.zip")).toBe(false);
+
+    // 2. Decode-before-basename neutralizes %2F..%2F path traversal in download filenames
+    expect(
+      resolveSafeDownloadFileName(
+        "https://github.com/zhuiyiccc/story-forge/releases/download/v0.7.1/..%2F..%2Fevil.sh",
+        "fallback.dmg",
+      ),
+    ).toBe("evil.sh");
+    expect(
+      resolveSafeDownloadFileName("https://github.com/%2E", "Story-Forge.dmg"),
+    ).toBe("Story-Forge.dmg");
+
+    // 3. latest-mac.yml SHA-512 parsing & file hash verification
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "sf-sha512-bundle-"));
+    tempDirs.push(tmp);
+
+    const payload = Buffer.from("Story Forge signed mac archive payload", "utf8");
+    const expectedSha512 = crypto.createHash("sha512").update(payload).digest("base64");
+    const archivePath = path.join(tmp, "Story-Forge-0.7.1-arm64-mac.zip");
+    await fs.writeFile(archivePath, payload);
+
+    const yml = [
+      "version: 0.7.1",
+      "files:",
+      "  - url: Story-Forge-0.7.1-arm64-mac.zip",
+      `    sha512: ${expectedSha512}`,
+      `    size: ${payload.length}`,
+      "  - url: Story-Forge-0.7.1-arm64.dmg",
+      "    sha512: AAAA",
+      "    size: 999",
+      `path: Story-Forge-0.7.1-arm64-mac.zip`,
+      `sha512: ${expectedSha512}`,
+      "releaseDate: '2026-12-11T00:00:00.000Z'",
+    ].join("\n");
+
+    const parsedEntry = parseLatestMacYmlSha512(yml, "Story-Forge-0.7.1-arm64-mac.zip");
+    expect(parsedEntry).toEqual({ sha512: expectedSha512, size: payload.length });
+    expect(await verifyFileSha512(archivePath, expectedSha512)).toBe(true);
+
+    await fs.writeFile(archivePath, Buffer.from("tampered payload", "utf8"));
+    expect(await verifyFileSha512(archivePath, expectedSha512)).toBe(false);
+
+    // 4. Extracted .app bundle safety: CFBundleIdentifier check & anti-symlink escape
+    const extractDir = path.join(tmp, "extract-staging");
+    const validApp = path.join(extractDir, "Valid.app");
+    await fs.mkdir(path.join(validApp, "Contents", "MacOS"), { recursive: true });
+    await fs.writeFile(
+      path.join(validApp, "Contents", "Info.plist"),
+      "<plist><dict><key>CFBundleIdentifier</key><string>com.storyforge.desktop</string></dict></plist>",
+      "utf8",
+    );
+    await fs.writeFile(path.join(validApp, "Contents", "MacOS", "Story Forge"), "#!/bin/sh\n");
+    await expect(
+      assertSafeExtractedMacBundle(validApp, extractDir, "com.storyforge.desktop"),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertSafeExtractedMacBundle(validApp, extractDir, "com.other.app"),
+    ).rejects.toThrow(/应用标识校验失败/);
+
+    if (process.platform !== "win32") {
+      const outsideTarget = path.join(tmp, "outside-secret.txt");
+      await fs.writeFile(outsideTarget, "secret");
+      await fs.symlink(outsideTarget, path.join(validApp, "Contents", "escape-link"));
+      await expect(
+        assertSafeExtractedMacBundle(validApp, extractDir, "com.storyforge.desktop"),
+      ).rejects.toThrow(/符号链接/);
+    }
+
+    // 5. Shell swap script pins trusted system PATH
+    expect(buildMacSelfReplaceScript()).toContain('export PATH="/usr/bin:/bin:/usr/sbin:/sbin"');
   });
 });

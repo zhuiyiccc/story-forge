@@ -8,6 +8,7 @@ import {
   createDefaultNovelConfig,
   evaluateLineEditorGuard,
   generateStoryProposals,
+  resolveVolumeClosingContext,
   type EngineEvent,
   type LLMCallRequest,
   type LLMCallResult,
@@ -803,5 +804,279 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(captured["architect:init"]).toContain("作者选定并微调的大纲方向");
     expect(captured["architect:init"]).toContain("乱世群雄争霸");
     expect(captured["architect:init"]).toContain("反杀篡位公爵");
+  });
+
+  it("recalls 2-char Chinese names/terms via FTS5, cleans all future artifacts on cross-volume rollback, guarantees COMMIT crash-resume idempotency, and blocks truncated revisions", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-batch2-"));
+    tempDirs.push(dir);
+    const repo = new FileSystemNovelRepository(dir);
+
+    let summarizeVolCalls = 0;
+    let forceShortPolish = false;
+    const baseMock = createMockPipelineGateway();
+    const gateway: LLMGateway = {
+      ...baseMock.gateway,
+      async complete(req) {
+        const label = req.label ?? req.role;
+        if (label.startsWith("archivist:vol-")) {
+          summarizeVolCalls += 1;
+          return {
+            content: JSON.stringify({
+              volumeNumber: 1,
+              title: "雾港暗账",
+              chapterRange: [1, 3],
+              summary: "陈砚与林霜查清二号冷库假报关黑幕并全身而退。",
+              majorConsequences: ["拍下冷库密封箱序列号", "拿到仁济医院周明工号处方笺"],
+              worldProgression: {
+                currentStage: "雾港市区医院线",
+                protagonistTier: "独立核心调查员",
+              },
+            }),
+            model: "mock-fast",
+            promptTokens: 200,
+            cacheHitTokens: 0,
+            completionTokens: 150,
+            estimatedCostUsd: 0.0002,
+            durationMs: 5,
+          };
+        }
+        if (forceShortPolish && label.startsWith("lineEditor:ch-")) {
+          return {
+            content: "<think>思考中</think>太短的截断残句",
+            model: "mock-fast",
+            promptTokens: 100,
+            cacheHitTokens: 0,
+            completionTokens: 20,
+            estimatedCostUsd: 0.0001,
+            durationMs: 5,
+          };
+        }
+        return baseMock.gateway.complete(req);
+      },
+    };
+
+    const config = createDefaultNovelConfig({
+      slug: "batch2-verify",
+      title: "雾港核验",
+      genre: "都市悬疑",
+      premise: "调查员陈砚追查港口失窃箱单。",
+      targetTotalChapters: 4,
+      chaptersPerVolume: 3,
+    });
+    config.style.targetWords = { min: 800, ideal: 1200, max: 2500 };
+    config.style.antiDryness.minWordsPerBeat = 200;
+
+    const orchestrator = new StoryOrchestrator(repo, gateway);
+    await orchestrator.initProject(config);
+
+    // Normalize initial bookOutline to 3-chapter Vol 1 + capped Vol 2 [4, 4] to test extendNovel range unlock
+    await repo.writeBookOutline({
+      premise: config.premise,
+      theme: "真相",
+      protagonistArc: "成长",
+      endingAnchor: "落幕",
+      volumes: [
+        { volumeNumber: 1, title: "第一卷", chapterRange: [1, 3], goal: "查港", climax: "突围", keyTurningPoint: "处方笺" },
+        { volumeNumber: 2, title: "第二卷", chapterRange: [4, 4], goal: "查医院", climax: "对峙", keyTurningPoint: "内鬼" },
+      ],
+    });
+    await repo.saveSnapshot(0);
+
+    // 1. extendNovel unlocks truncated Vol 2 [4, 4] -> [4, 6] so Ch 4 is "normal" instead of premature "volume_closing"
+    await orchestrator.extendNovel({ newTargetTotalChapters: 6 });
+    const extendedOutline = await repo.readBookOutline();
+    expect(extendedOutline.volumes.find((v) => v.volumeNumber === 2)?.chapterRange).toEqual([4, 6]);
+    const updatedCfg = await repo.readConfig();
+    expect(
+      resolveVolumeClosingContext({
+        config: updatedCfg,
+        bookOutline: extendedOutline,
+        chapterNumber: 4,
+        volumeNumber: 2,
+      }).mode,
+    ).toBe("normal");
+
+    // Run Chapters 1..3 (completing Volume 1)
+    await orchestrator.runChapters({ chapters: 3 });
+
+    // 2. 2-char Chinese FTS5 recall ("林霜", "耳麦", "雨棚" appear ONLY in chapter bodies, NOT in summaries!)
+    const twoCharHits = await repo.searchHistory(["雨棚"], 3, 5);
+    expect(twoCharHits.some((h) => h.chapterNumber === 3)).toBe(true);
+    const nameHits = await repo.searchHistory(["林霜"], 3, 5);
+    expect(nameHits.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Pre-create vol-02.json BEFORE entering Volume 2, then run planNextChapter for Ch 4 -> ensureVolumeOutline(2) MUST still summarize Vol 1!
+    await repo.writeVolumeOutline({
+      volumeNumber: 2,
+      title: "第二卷·医院暗线",
+      mainConflict: "顺着处方笺追查仁济医院内鬼",
+      milestones: [],
+      chapterSketches: [
+        { chapterNumber: 4, workingTitle: "急诊夜班", summary: "夜探药房核对签章", conflictPattern: "试探" },
+      ],
+    });
+    await orchestrator.planNextChapter({ directorNote: "本章重点写药房窗口细节" });
+    expect(summarizeVolCalls).toBe(1);
+    expect((await repo.readVolumeSummaries()).some((v) => v.volumeNumber === 1)).toBe(true);
+
+    // Plant future Ch 4 artifacts (audit, diff, media illustration, reading progress, consumed director note)
+    await repo.writeAuditReport({
+      auditedAtChapter: 4,
+      driftAssessment: "on_track",
+      summary: "第4章前复盘",
+      overdueForeshadowingIds: [],
+      foreshadowingIdsToClose: [],
+      repeatedPatternsWarning: [],
+      bannedConflictPatterns: [],
+      pacingAdjustments: [],
+      updatedUpcomingSketches: [],
+    });
+    await repo.writeChapterDiff({
+      chapterNumber: 4,
+      beforeBody: "a",
+      afterBody: "b",
+      source: "manual_edit",
+      recordedAt: new Date().toISOString(),
+    });
+    await repo.writeAssetFile("ch-004.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    await repo.writeMediaManifest({
+      chapterImages: {
+        "4": { file: "ch-004.png", mediaType: "image/png", createdAt: new Date().toISOString() },
+      },
+    });
+    await fs.writeFile(
+      path.join(dir, "state", "reading-progress.json"),
+      JSON.stringify({ chapterNumber: 4, scrollPercent: 80, paragraphIndex: 9, maxChapterRead: 4 }),
+      "utf8",
+    );
+    await repo.writeDirectorNotes([
+      {
+        id: "dn_ch4",
+        scope: "chapter",
+        targetChapter: 4,
+        content: "第4章必须出现急诊药房老药师",
+        status: "consumed",
+        consumedAtChapter: 4,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+
+    // 4. Cross-volume rollback to Chapter 3 cleans ALL Ch 4 / Vol 2 artifacts, clamps progress, and reactivates consumed note!
+    await repo.rollbackToChapter(3);
+    expect(await repo.readVolumeOutline(2)).toBeNull();
+    expect(await repo.readChapterBeats(4)).toBeNull();
+    expect(await repo.readChapterDiff(4)).toBeNull();
+    expect((await repo.listAuditReports()).some((a) => a.auditedAtChapter > 3)).toBe(false);
+    expect((await repo.readMediaManifest()).chapterImages["4"]).toBeUndefined();
+    expect(await repo.readAssetFile("ch-004.png")).toBeNull();
+    const clampedProg = JSON.parse(
+      await fs.readFile(path.join(dir, "state", "reading-progress.json"), "utf8"),
+    ) as { chapterNumber: number; maxChapterRead: number; scrollPercent: number };
+    expect(clampedProg.chapterNumber).toBe(3);
+    expect(clampedProg.maxChapterRead).toBe(3);
+    expect(clampedProg.scrollPercent).toBe(0);
+    const notesAfterRb = await repo.readDirectorNotes();
+    expect(notesAfterRb[0]?.status).toBe("active");
+    expect(notesAfterRb[0]?.consumedAtChapter).toBeUndefined();
+
+    // 5. Mid-COMMIT crash recovery idempotency: corrupt live characters/timeline as if COMMIT partially ran before crashing, then resume from COMMIT
+    await repo.rollbackToChapter(1);
+    const ch2Body = makeSolidBody(2, false);
+    const ch2Beats = {
+      chapterNumber: 2,
+      volumeNumber: 1,
+      title: "冷库通风井",
+      povCharacter: "陈砚",
+      openingType: "dialogue" as const,
+      endingType: "freeze_action" as const,
+      emotionalBeat: "buildup" as const,
+      conflictPattern: "潜入侦查",
+      featuredCharacters: ["char_chenyan", "char_linshuang"],
+      beats: [
+        { order: 1, sceneLocation: "涵洞", characters: ["陈砚"], action: "潜入暗渠", delta: "摸到二号冰库通风井下方" },
+        { order: 2, sceneLocation: "百叶窗", characters: ["陈砚"], action: "偷拍密封箱", delta: "拍下光学组件与裂纹表盘铁证" },
+        { order: 3, sceneLocation: "暗渠", characters: ["陈砚"], action: "屏息避险", delta: "躲过手电扫射全身撤回暗渠" },
+      ],
+      doNotRecap: ["不复述第1章图纸"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [800, 2200] as [number, number],
+    };
+    await repo.writeChapterBeats(ch2Beats);
+    await repo.writeTempFile(2, "beats.json", JSON.stringify(ch2Beats));
+    await repo.writeTempFile(2, "draft.md", ch2Body);
+    await repo.writeTempFile(
+      2,
+      "critic.json",
+      JSON.stringify({
+        pass: true,
+        overallScore: 90,
+        naturalnessScore: 91,
+        continuityErrors: [],
+        oocIssues: [],
+        bloatIssues: [],
+        naturalnessIssues: [],
+        beatCoverage: { coveredCount: 3, missingBeats: [] },
+        revisionInstructions: "",
+      }),
+    );
+    await repo.writeTempFile(
+      2,
+      "diff.json",
+      JSON.stringify({
+        chapterSummary: {
+          summary: "陈砚潜入冷库通风井拍下走私光学组件照片。",
+          keyEvents: ["拍下密封箱序列号"],
+          unresolvedThreads: ["工头身份"],
+        },
+        characterUpdates: [
+          {
+            id: "char_chenyan",
+            inventoryAdd: ["密封箱高清照片"],
+            inventoryRemove: [],
+            knownFactsAdd: ["二号库藏着光学镜头"],
+            relationshipUpdates: {},
+          },
+        ],
+        newCharacters: [],
+        newForeshadowing: [],
+        foreshadowingUpdates: [],
+        timelineAdvance: { daysElapsed: 1, newTimeOfDay: "凌晨" },
+      }),
+    );
+    // Simulate partial live state mutation from a crashed first COMMIT attempt:
+    const dirtyChars = await repo.readCharacters();
+    dirtyChars[0]!.inventory.push("密封箱高清照片", "脏写残留道具");
+    await repo.writeCharacters(dirtyChars);
+    await repo.writeTimeline({ currentDay: 50, timeOfDay: "凌晨", seasonOrDate: "十一月雨季", recentEvents: [] });
+    await repo.writeRunState({
+      currentChapter: 2,
+      currentStage: "COMMIT",
+      completedChapters: 1,
+      rewriteAttempt: 0,
+      usage: gateway.getUsage(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    await orchestrator.runChapters({ chapters: 1, resume: true });
+    const cleanChars = await repo.readCharacters();
+    const chen = cleanChars.find((c) => c.id === "char_chenyan")!;
+    expect(chen.inventory.filter((x) => x === "密封箱高清照片")).toHaveLength(1);
+    expect(chen.inventory).not.toContain("脏写残留道具");
+    // Snapshot(1) had currentDay=2 (from深夜->凌晨 rollover), so +1 day yields 3 instead of dirty 50+1=51
+    expect((await repo.readTimeline()).currentDay).toBe(3);
+
+    // 6. reviseCommittedChapter blocks severely shrunk / truncated output without overwriting committed chapter
+    const originalCh1 = await repo.readChapterText(1);
+    forceShortPolish = true;
+    await expect(
+      orchestrator.reviseCommittedChapter({
+        chapterNumber: 1,
+        instruction: "润色一下结尾",
+        mode: "polish",
+      }),
+    ).rejects.toThrow(/异常缩水/);
+    expect(await repo.readChapterText(1)).toBe(originalCh1);
   });
 });

@@ -5,7 +5,7 @@ import type {
   NarrativeMode,
   StyleLintReport,
 } from "../schemas/index.js";
-import type { LLMGateway } from "../llm/gateway.js";
+import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { formatFeaturedCharacters } from "../core/context-assembler.js";
 import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
 import { LINE_EDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
@@ -24,7 +24,7 @@ export interface PolishChapterInput {
 }
 
 function cleanPolishedOutput(raw: string): string {
-  let text = raw.trim();
+  let text = stripInlineThinkBlocks(raw).content;
   const fenced = text.match(/^```(?:markdown|md|txt)?\s*([\s\S]*?)\s*```$/i);
   if (fenced?.[1]) {
     text = fenced[1].trim();

@@ -22,9 +22,10 @@ export function resolveVolumeClosingContext(input: {
     input.config.targetTotalChapters,
     input.volumeNumber * input.config.chaptersPerVolume,
   );
-  const volumeEndChapter = volMeta
-    ? Math.min(input.config.targetTotalChapters, volMeta.chapterRange[1])
-    : fallbackEnd;
+  const volumeEndChapter =
+    volMeta && volMeta.chapterRange[1] >= input.chapterNumber
+      ? Math.min(input.config.targetTotalChapters, volMeta.chapterRange[1])
+      : fallbackEnd;
   const chaptersRemainingInVolume = Math.max(1, volumeEndChapter - input.chapterNumber + 1);
   const isFinalVolume =
     input.config.serialMode !== "ongoing" &&

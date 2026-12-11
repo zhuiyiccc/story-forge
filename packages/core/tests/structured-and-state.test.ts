@@ -1,17 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BookOutlineSagaExtensionSchema,
+  BudgetExceededError,
   CriticReviewSchema,
+  OpenAICompatibleGateway,
   buildPacingAndContinuityDirectives,
   buildStaticSystemPrefix,
   createDefaultNovelConfig,
   extractEntityWhitelist,
+  extractJsonText,
   formatDynamicChapterContext,
   formatFeaturedCharacters,
   generateStructured,
   mergeChapterStateDiff,
   resolveActiveDirectorNotes,
   resolveVolumeClosingContext,
+  stripInlineThinkBlocks,
   type BookOutline,
   type ChapterBeats,
   type ChapterSummary,
@@ -81,6 +86,49 @@ describe("generateStructured Zod auto-repair", () => {
 
     expect(res.data).toEqual({ title: "测试", count: 3 });
     expect(res.repairAttempts).toBe(1);
+  });
+
+  it("strips inline <think>...</think> blocks cleanly and supports 10-volume Saga extension & budget guards", async () => {
+    const rawWithThink =
+      '<think>\nLet me consider {"title": "wrong", "count": -5} first.\n</think>\n```json\n{"title": "雾港", "count": 7}\n```';
+    const stripped = stripInlineThinkBlocks(rawWithThink);
+    expect(stripped.extractedReasoning).toContain('{"title": "wrong"');
+    expect(stripped.content).not.toContain("<think>");
+    expect(JSON.parse(extractJsonText(rawWithThink))).toEqual({ title: "雾港", count: 7 });
+
+    const tenVols = Array.from({ length: 10 }, (_, idx) => ({
+      volumeNumber: idx + 1,
+      title: `第${idx + 1}卷`,
+      chapterRange: [idx * 15 + 1, (idx + 1) * 15] as [number, number],
+      goal: "目标",
+      climax: "高潮",
+      keyTurningPoint: "转折",
+    }));
+    expect(BookOutlineSagaExtensionSchema.parse({ newVolumes: tenVols }).newVolumes).toHaveLength(10);
+
+    // Budget guard: NaN / <=0 or exceeded budget throws BudgetExceededError even on unpriced custom remote provider
+    const cfg = createDefaultNovelConfig({
+      slug: "budget-test",
+      title: "预算测试",
+      genre: "悬疑",
+      premise: "测试网关预算熔断",
+      maxBudgetUsd: 0.01,
+    });
+    cfg.providers.customProxy = {
+      baseURL: "https://proxy.example.com/v1",
+      apiKeyEnv: "CUSTOM_API_KEY",
+    };
+    cfg.models.writer.provider = "customProxy";
+    const gw = new OpenAICompatibleGateway(cfg, { CUSTOM_API_KEY: "sk-test" });
+    gw.loadUsage({
+      totalPromptTokens: 10000,
+      totalCacheHitTokens: 0,
+      totalCompletionTokens: 5000,
+      estimatedCostUsd: 0.02,
+    });
+    await expect(
+      gw.complete({ role: "writer", messages: [{ role: "user", content: "hi" }] }),
+    ).rejects.toBeInstanceOf(BudgetExceededError);
   });
 });
 

@@ -14,7 +14,7 @@ import type {
   VolumeSummary,
   WorldLedger,
 } from "../schemas/index.js";
-import type { LLMGateway } from "../llm/gateway.js";
+import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import {
   buildStaticSystemPrefix,
   buildVolumeContextMessage,
@@ -58,7 +58,7 @@ export interface ReviseChapterInput extends DraftChapterInput {
 }
 
 function cleanChapterOutput(raw: string): string {
-  let text = raw.trim();
+  let text = stripInlineThinkBlocks(raw).content;
   // Strip accidental code fences
   const fenced = text.match(/^```(?:markdown|md|txt)?\s*([\s\S]*?)\s*```$/i);
   if (fenced?.[1]) {

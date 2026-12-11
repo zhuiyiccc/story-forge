@@ -282,10 +282,13 @@ test.describe("阅读器核心体验（目录折叠、主题字号、跨章检�
     expect(await page.evaluate(() => localStorage.getItem("sf_theme"))).toBe("sepia");
     expect(await page.evaluate(() => localStorage.getItem("sf_font"))).toBe("lg");
 
-    // Cross-chapter search -> jump to Chapter 3
+    // Cross-chapter search -> verify 2-char Chinese body-only term ("塔吊") hits via hybrid FTS5, then jump to Chapter 3
     await page.getByTitle(/全书跨章检索/).click();
     const searchInput = page.getByPlaceholder(/全书正文中检索/);
     await expect(searchInput).toBeVisible();
+    await searchInput.fill("塔吊");
+    await expect(page.getByRole("button", { name: /第1章 三箱轴承/ })).toBeVisible();
+
     await searchInput.fill("翡翠航运秘钥");
     const hitButton = page.getByRole("button", { name: /第3章 暗账底单.*命中/ });
     await expect(hitButton).toBeVisible();

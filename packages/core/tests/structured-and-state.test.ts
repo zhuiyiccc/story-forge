@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  CriticReviewSchema,
+  buildPacingAndContinuityDirectives,
   buildStaticSystemPrefix,
   createDefaultNovelConfig,
   extractEntityWhitelist,
+  formatDynamicChapterContext,
   formatFeaturedCharacters,
   generateStructured,
   mergeChapterStateDiff,
@@ -11,6 +14,7 @@ import {
   resolveVolumeClosingContext,
   type BookOutline,
   type ChapterBeats,
+  type ChapterSummary,
   type CharacterState,
   type LLMCallRequest,
   type LLMCallResult,
@@ -502,5 +506,158 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     expect(resolved.text).toContain("临场补充一句冷幽默");
     expect(resolved.text).not.toContain("下一章再用");
     expect(resolved.appliedChapterNoteIds).toEqual(["d3"]);
+  });
+
+  it("enforces Golden 3 Chapters, separates true payoff from reversal, and injects endingState seam bridges", () => {
+    const mkSummary = (
+      ch: number,
+      emotionalBeat: ChapterSummary["emotionalBeat"],
+      endingState?: string,
+    ): ChapterSummary => ({
+      chapterNumber: ch,
+      volumeNumber: 1,
+      title: `第${ch}章`,
+      wordCount: 2500,
+      openingType: "action",
+      endingType: "hook_dialogue",
+      emotionalBeat,
+      conflictPattern: `模式${ch}`,
+      summary: `第${ch}章摘要`,
+      keyEvents: [`事件${ch}`],
+      unresolvedThreads: [`悬念${ch}`],
+      closingScenePattern: `场景${ch}`,
+      endingState,
+    });
+
+    // Ch 1 gets slim opening principle AND forbids upfront manual/popup dumps
+    const ch1Dirs = buildPacingAndContinuityDirectives({
+      chapterNumber: 1,
+      narrativeMode: "engaging_plot",
+      recentSummaries: [],
+    });
+    expect(ch1Dirs.some((d) => d.includes("第 1 章开局原则"))).toBe(true);
+    expect(ch1Dirs.some((d) => d.includes("开局说明书灌输"))).toBe(true);
+
+    // Ch 2 gets strict seam bridge using previous chapter's endingState
+    const ch2Dirs = buildPacingAndContinuityDirectives({
+      chapterNumber: 2,
+      narrativeMode: "engaging_plot",
+      recentSummaries: [
+        mkSummary(1, "buildup", "顾青禾在电话里急问沈迟戏票是不是成对的，正等沈迟回答"),
+      ],
+    });
+    expect(ch2Dirs.some((d) => d.includes("章间硬衔接铁律") && d.includes("顾青禾在电话里急问"))).toBe(true);
+
+    // Reversal does NOT reset payoff gap! 2 non-payoff chapters (buildup + reversal) in engaging_plot MUST force payoff
+    const ch5Dirs = buildPacingAndContinuityDirectives({
+      chapterNumber: 5,
+      narrativeMode: "engaging_plot",
+      recentSummaries: [
+        mkSummary(2, "payoff"),
+        mkSummary(3, "buildup"),
+        mkSummary(4, "reversal"),
+      ],
+    });
+    expect(
+      ch5Dirs.some((d) => d.includes("情绪兑现调节") && d.includes("连续 2 章")),
+    ).toBe(true);
+
+    // high_payoff triggers payoff after just 1 non-payoff chapter
+    const highPayoffDirs = buildPacingAndContinuityDirectives({
+      chapterNumber: 4,
+      narrativeMode: "high_payoff",
+      recentSummaries: [mkSummary(2, "payoff"), mkSummary(3, "reversal")],
+    });
+    expect(highPayoffDirs.some((d) => d.includes("情绪兑现调节"))).toBe(true);
+
+    // literary_suspense allows up to 2 non-payoff chapters before forcing payoff on the 3rd
+    const litDirsWait = buildPacingAndContinuityDirectives({
+      chapterNumber: 5,
+      narrativeMode: "literary_suspense",
+      recentSummaries: [mkSummary(2, "payoff"), mkSummary(3, "buildup"), mkSummary(4, "reversal")],
+    });
+    expect(litDirsWait.some((d) => d.includes("情绪兑现调节"))).toBe(false);
+
+    const litDirsForce = buildPacingAndContinuityDirectives({
+      chapterNumber: 6,
+      narrativeMode: "literary_suspense",
+      recentSummaries: [
+        mkSummary(2, "payoff"),
+        mkSummary(3, "buildup"),
+        mkSummary(4, "reversal"),
+        mkSummary(5, "breather"),
+      ],
+    });
+    expect(litDirsForce.some((d) => d.includes("情绪兑现调节"))).toBe(true);
+
+    // CriticReviewSchema stays 100% backward-compatible with legacy JSON while parsing new clarity/engagement fields
+    const legacyReview = CriticReviewSchema.parse({
+      pass: true,
+      overallScore: 86,
+      naturalnessScore: 85,
+      beatCoverage: { coveredCount: 3, missingBeats: [] },
+    });
+    expect(legacyReview.clarityScore).toBeUndefined();
+    expect(legacyReview.engagementIssues).toEqual([]);
+
+    const upgradedReview = CriticReviewSchema.parse({
+      pass: false,
+      overallScore: 72,
+      naturalnessScore: 80,
+      clarityScore: 62,
+      engagementScore: 60,
+      engagementIssues: [
+        {
+          paragraphIndex: 0,
+          type: "broken_opening_seam",
+          fixAdvice: "开篇丢掉了上一章结尾的来电质问，必须先回应电话再切场景",
+        },
+      ],
+      beatCoverage: { coveredCount: 3, missingBeats: [] },
+      revisionInstructions: "补上开头来电衔接并提前引爆中段交锋",
+    });
+    expect(upgradedReview.clarityScore).toBe(62);
+    expect(upgradedReview.engagementIssues).toHaveLength(1);
+
+    // Dynamic context renders new beats fields and previous chapter endingState
+    const ctxText = formatDynamicChapterContext({
+      chapterNumber: 3,
+      timeline: { currentDay: 2, timeOfDay: "深夜", seasonOrDate: "深秋", recentEvents: [] },
+      characters: [],
+      featuredNamesOrIds: [],
+      relevantForeshadowing: [],
+      recentSummaries: [mkSummary(2, "buildup", "电话里顾青禾质问票是否成对")],
+      previousChapterTail: "“你先别管我是谁。票，是不是一对一对的？”",
+      beats: {
+        chapterNumber: 3,
+        volumeNumber: 1,
+        title: "接电话之后",
+        povCharacter: "沈迟",
+        openingType: "dialogue",
+        endingType: "reversal",
+        emotionalBeat: "payoff",
+        conflictPattern: "正面破局",
+        openingBridge: "直接接上第2章末的电话，沈迟用钢印细节反套顾青禾底牌",
+        coreConflict: "傅九章抢先截胡证人，沈迟必须在十分钟内赶到医院抢下真票",
+        protagonistGoal: "联合顾青禾设局反阴傅九章",
+        midChapterTurn: "中段在急诊走廊当众戳穿傅九章的假租赁协议",
+        payoffPoint: "逼得傅九章当场丢掉先手并抢回关键票根",
+        featuredCharacters: ["沈迟"],
+        beats: [
+          { order: 1, sceneLocation: "戏院", characters: ["沈迟"], action: "接电话定计", delta: "与顾青禾达成临时结盟" },
+          { order: 2, sceneLocation: "急诊科", characters: ["沈迟"], action: "设局对峙", delta: "中段揭穿傅九章谎言" },
+          { order: 3, sceneLocation: "走廊", characters: ["沈迟"], action: "反抢票根", delta: "拿下主动权逼退反派" },
+        ],
+        doNotRecap: ["不复述老人暴毙"],
+        secretsDoNotRevealYet: [],
+        foreshadowingToPlant: [],
+        foreshadowingToAdvanceOrResolve: [],
+        targetWordRange: [2000, 3200],
+      },
+    });
+    expect(ctxText).toContain("上章章末现场锚点：电话里顾青禾质问票是否成对");
+    expect(ctxText).toContain("承上衔接方案（第 1 拍必须落实）：直接接上第2章末的电话");
+    expect(ctxText).toContain("中段加速/推进节点");
+    expect(ctxText).toContain("本章爽点/情绪兑现点");
   });
 });

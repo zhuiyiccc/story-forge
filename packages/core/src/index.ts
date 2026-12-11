@@ -8,7 +8,14 @@ export * from "./quality/banlist-tracker.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/closing-mode.js";
+export * from "./core/narrative-mode.js";
 export * from "./core/director-notes.js";
 export * from "./core/state-merger.js";
 export * from "./core/orchestrator.js";
+export {
+  formatSelectedProposalDirective,
+  generateStoryProposals,
+  type GenerateProposalsInput,
+} from "./agents/architect.js";
+export { buildPacingAndContinuityDirectives } from "./agents/outliner.js";
 export * from "./export/epub.js";

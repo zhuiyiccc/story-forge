@@ -44,8 +44,15 @@ export const AntiDrynessConfigSchema = z.object({
   maxSingleLectureDialogueChars: z.number().int().min(100).default(200),
 });
 
+export const NarrativeModeSchema = z.enum([
+  "engaging_plot",
+  "high_payoff",
+  "literary_suspense",
+]);
+
 export const StyleConfigSchema = z.object({
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
+  narrativeMode: NarrativeModeSchema.default("engaging_plot"),
   targetWords: z
     .object({
       min: z.number().int().min(800).default(2000),
@@ -92,6 +99,7 @@ export type ModelRoute = z.infer<typeof ModelRouteSchema>;
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 export type AntiRepetitionConfig = z.infer<typeof AntiRepetitionConfigSchema>;
 export type AntiDrynessConfig = z.infer<typeof AntiDrynessConfigSchema>;
+export type NarrativeMode = z.infer<typeof NarrativeModeSchema>;
 export type StyleConfig = z.infer<typeof StyleConfigSchema>;
 export type NovelConfig = z.infer<typeof NovelConfigSchema>;
 export type AgentRole = keyof NovelConfig["models"];
@@ -104,6 +112,7 @@ export interface CreateDefaultConfigOptions {
   targetTotalChapters?: number;
   chaptersPerVolume?: number;
   pov?: "third_limited" | "first_person";
+  narrativeMode?: NarrativeMode;
   baseURL?: string;
   fastModel?: string;
   proModel?: string;
@@ -197,6 +206,7 @@ export function createDefaultNovelConfig(
     },
     style: {
       pov: opts.pov ?? "third_limited",
+      narrativeMode: opts.narrativeMode ?? "engaging_plot",
     },
   });
 }

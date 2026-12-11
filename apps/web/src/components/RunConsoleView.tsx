@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  BookMarked,
   BookOpen,
   CheckCircle2,
   ClipboardList,
@@ -9,6 +10,7 @@ import {
   Play,
   Plus,
   Save,
+  Sparkles,
   Square,
   Trash2,
   TriangleAlert,
@@ -18,6 +20,7 @@ import type {
   ChapterBeatsData,
   DirectorNoteItem,
   JobSnapshot,
+  NarrativeMode,
   NovelOverview,
   StreamBufferedEvent,
 } from "../types";
@@ -29,6 +32,7 @@ interface RunConsoleViewProps {
   events: StreamBufferedEvent[];
   onRefreshOverview: () => void;
   onJumpToChapter: (num: number) => void;
+  onOpenBible?: () => void;
 }
 
 const STAGES = ["AUDIT", "OUTLINE", "DRAFT", "LINT", "CRITIC", "POLISH", "EXTRACT", "COMMIT"] as const;
@@ -86,9 +90,19 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
       };
     }
     case "critic_completed": {
-      const rev = ev.review as { pass: boolean; overallScore: number; naturalnessScore: number };
+      const rev = ev.review as {
+        pass: boolean;
+        overallScore: number;
+        naturalnessScore: number;
+        clarityScore?: number;
+        engagementScore?: number;
+      };
+      const extra =
+        typeof rev.clarityScore === "number" && typeof rev.engagementScore === "number"
+          ? ` / 清晰 ${rev.clarityScore} / 爽感 ${rev.engagementScore}`
+          : "";
       return {
-        label: `第 ${ev.chapterNumber} 章 · [CRITIC] ${rev.pass ? "PASS" : "REWRITE"}（综合 ${rev.overallScore} / 人味 ${rev.naturalnessScore}）`,
+        label: `第 ${ev.chapterNumber} 章 · [CRITIC] ${rev.pass ? "PASS" : "REWRITE"}（综合 ${rev.overallScore} / 人味 ${rev.naturalnessScore}${extra}）`,
         tone: rev.pass ? "success" : "warn",
       };
     }
@@ -147,10 +161,15 @@ export function RunConsoleView({
   events,
   onRefreshOverview,
   onJumpToChapter,
+  onOpenBible,
 }: RunConsoleViewProps) {
   const [chaptersToRun, setChaptersToRun] = useState(3);
   const [resume, setResume] = useState(true);
   const [maxBudgetUsd, setMaxBudgetUsd] = useState(overview.config.limits.maxBudgetUsd);
+  const [narrativeMode, setNarrativeMode] = useState<NarrativeMode>(
+    overview.config.style.narrativeMode ?? "engaging_plot",
+  );
+  const [savingMode, setSavingMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [notes, setNotes] = useState<DirectorNoteItem[]>([]);
@@ -164,6 +183,10 @@ export function RunConsoleView({
   const remaining = Math.max(0, overview.config.targetTotalChapters - overview.runState.completedChapters);
   const nextChapterNum = overview.runState.completedChapters + 1;
   const currentVolNum = Math.floor((nextChapterNum - 1) / overview.config.chaptersPerVolume) + 1;
+
+  useEffect(() => {
+    setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
+  }, [slug, overview.config.style.narrativeMode]);
 
   useEffect(() => {
     api
@@ -198,6 +221,27 @@ export function RunConsoleView({
     usage.totalPromptTokens > 0
       ? ((usage.totalCacheHitTokens / usage.totalPromptTokens) * 100).toFixed(1)
       : "0.0";
+
+  const handleChangeNarrativeMode = async (nextMode: NarrativeMode) => {
+    setNarrativeMode(nextMode);
+    setSavingMode(true);
+    setNotice(null);
+    try {
+      await api.saveNovelStyle(slug, { narrativeMode: nextMode });
+      const labelMap: Record<NarrativeMode, string> = {
+        engaging_plot: "强剧情高追读",
+        high_payoff: "强爽点快节奏",
+        literary_suspense: "克制悬疑质感",
+      };
+      setNotice(`已切换叙事模式为「${labelMap[nextMode]}」，下一章规划、写作与审校即刻生效。`);
+      onRefreshOverview();
+    } catch (err) {
+      setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingMode(false);
+    }
+  };
 
   const handleStart = async () => {
     setBusy(true);
@@ -323,6 +367,47 @@ export function RunConsoleView({
           </div>
         )}
 
+        {overview.runState.completedChapters === 0 && !pendingBeats && !isRunning && (
+          <div className="mt-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Sparkles className="h-4 w-4 text-emerald-600" />
+                <span>本书创作蓝本已初始化完成 · 接下来建议按需操作：</span>
+              </div>
+              {onOpenBible && (
+                <button
+                  type="button"
+                  onClick={onOpenBible}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-50"
+                >
+                  <BookMarked className="h-3.5 w-3.5 text-emerald-600" />
+                  查看 / 微调设定大纲
+                </button>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] leading-relaxed text-emerald-900/90 sm:grid-cols-3">
+              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
+                <strong className="text-emerald-950">① 核对本书专属设定</strong>
+                <div>
+                  在「设定大纲」检查世界观、文风规范与第一卷走向，可直接改定再开写。
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
+                <strong className="text-emerald-950">② 先看第 1 章细纲（推荐）</strong>
+                <div>
+                  点击下方「先规划细纲」，可先微调第 1 章开局冲突、转折与爽点再写正文。
+                </div>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
+                <strong className="text-emerald-950">③ 一键连续生成</strong>
+                <div>
+                  满意当前大纲也可直接点「开始自动生成」，随时可在右侧调整节奏模式。
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="mt-4 flex flex-wrap items-end gap-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">本次连续生成章数</label>
@@ -365,6 +450,20 @@ export function RunConsoleView({
               onChange={(e) => setMaxBudgetUsd(Number(e.target.value))}
               className="w-24 rounded-lg border border-stone-300 px-3 py-1.5 text-xs"
             />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-stone-600">叙事节奏模式</label>
+            <select
+              value={narrativeMode}
+              disabled={isRunning || savingMode}
+              onChange={(e) => void handleChangeNarrativeMode(e.target.value as NarrativeMode)}
+              className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-50"
+            >
+              <option value="engaging_plot">强剧情高追读（推荐）</option>
+              <option value="high_payoff">强爽点快节奏</option>
+              <option value="literary_suspense">克制悬疑质感</option>
+            </select>
           </div>
 
           <label className="inline-flex items-center gap-1.5 pb-2 text-xs text-stone-700">
@@ -499,6 +598,45 @@ export function RunConsoleView({
                 onChange={(e) => setPendingBeats({ ...pendingBeats, chapterHook: e.target.value })}
                 placeholder="具体画面或信息差钩子..."
                 className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+            <div>
+              <label className="mb-1 block font-medium text-stone-600">承上衔接方案（openingBridge）</label>
+              <input
+                value={pendingBeats.openingBridge ?? ""}
+                onChange={(e) => setPendingBeats({ ...pendingBeats, openingBridge: e.target.value })}
+                placeholder="第 1 拍如何正面承接上一章末尾的未完动作/悬念..."
+                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-stone-600">核心矛盾与赌注（coreConflict）</label>
+              <input
+                value={pendingBeats.coreConflict ?? ""}
+                onChange={(e) => setPendingBeats({ ...pendingBeats, coreConflict: e.target.value })}
+                placeholder="谁想达成什么 vs 谁拼死阻拦 + 失败后果..."
+                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-stone-600">中段加速点（midChapterTurn）</label>
+              <input
+                value={pendingBeats.midChapterTurn ?? ""}
+                onChange={(e) => setPendingBeats({ ...pendingBeats, midChapterTurn: e.target.value })}
+                placeholder="40%-60%处的正面碰撞/线索拼合/小反转..."
+                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-stone-600">爽点 / 情绪兑现点（payoffPoint）</label>
+              <input
+                value={pendingBeats.payoffPoint ?? ""}
+                onChange={(e) => setPendingBeats({ ...pendingBeats, payoffPoint: e.target.value })}
+                placeholder="主角反制/打脸/巧用规则破局/实质收获..."
+                className="w-full rounded-lg border border-emerald-300 bg-emerald-50/30 px-2.5 py-1.5"
               />
             </div>
           </div>

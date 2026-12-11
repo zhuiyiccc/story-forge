@@ -7,6 +7,7 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
+  type NarrativeMode,
   type NovelConfig,
   type TimelineState,
   type VolumeOutline,
@@ -24,18 +25,24 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
+import { getNarrativeModePreset } from "../core/narrative-mode.js";
 import { OUTLINER_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
 const CHAPTER_BEATS_HINT = `{
   "chapterNumber": 1,
   "volumeNumber": 1,
   "title": "精炼有画面感的章节名",
-  "povCharacter": "本章主视角人物姓名",
+  "povCharacter": "本章唯一主视角人物姓名（默认单视角一气呵成）",
   "openingType": "action | dialogue | detail | consequence | tension",
   "endingType": "hook_dialogue | freeze_action | reveal | reversal | quiet_aftermath",
   "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
   "conflictPattern": "本章核心冲突模式简述",
-  "chapterHook": "本章具体的悬念落点或反转支点(具象动作/信息差，严禁空泛标签)",
+  "openingBridge": "第1拍如何直接承接上一章末尾的未完动作/电话/对峙/约定（第1章写如何300字内切入核心卖点与即时危机）",
+  "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么拼死阻拦 + 失败的直接后果/赌注",
+  "protagonistGoal": "主角在本章必须主动推进的具体目标（拒绝被动旁观）",
+  "midChapterTurn": "中段加速点（第2-3拍，约40%-60%处发生的正面碰撞、线索拼合或阶段性反转，严禁拖到最后10行）",
+  "payoffPoint": "本章给读者的具体爽点或情绪回报（主角反制/打脸/巧用规则破局/拿回主动权/关键收获）",
+  "chapterHook": "本章章末具体的悬念落点或下章追读钩子(具象动作/信息差，严禁空泛标签)",
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "beats": [
@@ -51,11 +58,110 @@ const CHAPTER_BEATS_HINT = `{
     }
   ],
   "doNotRecap": ["本章严禁重复科普或复述的已知前情/设定（至少1条）"],
-  "secretsDoNotRevealYet": ["本章严禁提前揭露的后续秘密"],
+  "secretsDoNotRevealYet": ["仅放真正的大底牌、深层代价与幕后真相（不锁住主角当下的行动目标）"],
   "foreshadowingToPlant": ["本章计划自然埋设的新伏笔简述"],
   "foreshadowingToAdvanceOrResolve": ["计划推进或回收的既有伏笔ID及方式"],
   "targetWordRange": [2200, 3200]
 }`;
+
+export interface PacingRegulationInput {
+  chapterNumber: number;
+  narrativeMode?: NarrativeMode;
+  recentSummaries: ChapterSummary[];
+  closingMode?: VolumeClosingContext["mode"];
+}
+
+/**
+ * Pure deterministic pacing & payoff regulator for Outliner.
+ * Enforces Golden 3 Chapters hooks, strict separation between true `payoff` (catharsis/protagonist win)
+ * and `reversal` (crisis escalation), and chapter-to-chapter seam bridging.
+ */
+export function buildPacingAndContinuityDirectives(input: PacingRegulationInput): string[] {
+  const directives: string[] = [];
+  const mode = input.narrativeMode ?? "engaging_plot";
+  const preset = getNarrativeModePreset(mode);
+  const recent = input.recentSummaries;
+  const lastSummary = recent[recent.length - 1];
+
+  // 1. Opening seam handoff directive (Ch 2+)
+  if (input.chapterNumber > 1 && lastSummary) {
+    const seamParts: string[] = [];
+    if (lastSummary.endingState?.trim()) {
+      seamParts.push(`章末现场：${lastSummary.endingState.trim()}`);
+    }
+    if (lastSummary.closingScenePattern?.trim()) {
+      seamParts.push(`收尾画面：${lastSummary.closingScenePattern.trim()}`);
+    }
+    if (lastSummary.unresolvedThreads.length > 0) {
+      seamParts.push(`待接悬念：${lastSummary.unresolvedThreads.slice(0, 2).join("；")}`);
+    }
+    directives.push(
+      `【章间硬衔接铁律】上一章（第 ${lastSummary.chapterNumber} 章《${lastSummary.title}》）${seamParts.join("｜") || "刚落下悬念"}。本章 openingBridge 必须明确写出 Beat 1 如何直接承接、回答或桥接上章末尾的未完动作/对话/时间约定，严禁视而不见直接硬切无关人物的日常！`,
+    );
+  }
+
+  // 2. Golden 3 Chapters front-loaded hook & early payoff guarantee
+  if (input.chapterNumber === 1) {
+    directives.push(
+      "【第 1 章开局原则】开篇迅速切入眼前冲突与本书核心看点，让主角主动行动，中段即有实质碰撞；深层规则或隐藏代价留待后文侧面显形，不作开局说明书灌输。",
+    );
+  } else if (input.chapterNumber === 2) {
+    directives.push(
+      "【第 2 章推进原则】紧接第 1 章钩子升级正面矛盾，中段给主角一次亮眼的判断或反制行动。",
+    );
+  } else if (input.chapterNumber === 3) {
+    const hasEarlyPayoff = recent.some(
+      (s) => s.emotionalBeat === "payoff" || s.emotionalBeat === "climax_closure",
+    );
+    if (!hasEarlyPayoff) {
+      directives.push(
+        "【第 3 章首轮兑现】前 2 章尚未出现明确的主角胜果，本章 emotionalBeat 须选 payoff，安排主角主动破局或反制对手，给读者明确的正向回报。",
+      );
+    }
+  }
+
+  // 3. Rolling payoff guarantee (strictly separating true `payoff` from `reversal`!)
+  const isNormalMode = !input.closingMode || input.closingMode === "normal";
+  if (isNormalMode && recent.length >= 1 && input.chapterNumber >= 3) {
+    let chaptersSinceLastPayoff = 0;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const emo = recent[i]?.emotionalBeat ?? "buildup";
+      if (emo === "payoff" || emo === "climax_closure") {
+        break;
+      }
+      chaptersSinceLastPayoff += 1;
+    }
+
+    const recentEmotions = recent.slice(-5).map((s) => s.emotionalBeat ?? "buildup");
+    const tail2 = recentEmotions.slice(-2);
+    const hasRecentBreather = recentEmotions.some((e) => e === "breather");
+
+    if (chaptersSinceLastPayoff >= preset.payoffMaxGapChapters) {
+      directives.push(
+        `【情绪兑现调节】最近已连续 ${chaptersSinceLastPayoff} 章未出现真正的主角破局/反制（reversal 只算危机升级，不算 payoff）。本章 emotionalBeat 须选 payoff，在 payoffPoint 安排主角主动反制、抢回主动权或让对手吃瘪的明确胜果。`,
+      );
+    } else if (tail2.length >= 2 && tail2.every((e) => e === "buildup")) {
+      directives.push(
+        "【情绪波浪调节】最近已连续 2 章处于蓄压（buildup），本章不再选 buildup，请切换为 payoff 或带反击契机的 reversal。",
+      );
+    } else if (
+      mode !== "high_payoff" &&
+      recentEmotions.length >= 4 &&
+      !hasRecentBreather
+    ) {
+      directives.push(
+        "【张弛调节】近 4+ 章全程紧绷，本章可在推进冲突的同时融入 1 拍人物关系或情绪温度。",
+      );
+    }
+  }
+
+  // 4. Mid-chapter escalation + single-POV discipline
+  directives.push(
+    "【中段推进与视角纪律】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；默认紧跟 povCharacter 单视角推进，新人物交代清楚来路。",
+  );
+
+  return directives;
+}
 
 export interface GenerateBeatsInput {
   gateway: LLMGateway;
@@ -86,6 +192,7 @@ export async function generateChapterBeats(
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
     bookOutline: input.bookOutline,
+    narrativeMode: input.config.style.narrativeMode,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -98,7 +205,6 @@ export async function generateChapterBeats(
   const bannedOpenings = Array.from(new Set(last3.slice(-2).map((s) => s.openingType)));
   const bannedEndings = Array.from(new Set(last3.slice(-2).map((s) => s.endingType)));
   const recentPatterns = last5.map((s) => s.conflictPattern);
-  const recentEmotions = last5.map((s) => s.emotionalBeat ?? "buildup");
   const recentClosingMotifs = input.recentSummaries
     .slice(-6)
     .map((s) => s.closingScenePattern)
@@ -149,26 +255,16 @@ export async function generateChapterBeats(
       `【收尾意象硬避让】近 6 章收尾空间/动作已使用：${recentClosingMotifs.join(" ｜ ")}。请在 forbiddenClosingMotifs 中列出须避开的意象，并为本章设计完全不同空间与动作落点的 chapterHook。`,
     );
   }
-  if (input.closingContext?.mode === "normal" && recentEmotions.length >= 2) {
-    const tail2 = recentEmotions.slice(-2);
-    const tail3 = recentEmotions.slice(-3);
-    const hasRecentPayoffOrReversal = tail3.some((e) => e === "payoff" || e === "reversal");
-    const hasRecentBreather = recentEmotions.some((e) => e === "breather");
 
-    if (tail2.every((e) => e === "buildup")) {
-      directives.push(
-        "【情绪波浪硬调节】最近已连续 2+ 章处于蓄压/受阻（buildup），本章 emotionalBeat 禁止继续选 buildup！请安排 payoff（主角主动反制、小高潮破局）或 reversal（对手出招引发格局翻盘）！",
-      );
-    } else if (tail3.length >= 3 && !hasRecentPayoffOrReversal) {
-      directives.push(
-        "【张力兑现调节】近 3 章均未出现明显反杀（payoff）或反转（reversal），本章请设计一处可感的情报反制或局势反转。",
-      );
-    } else if (recentEmotions.length >= 4 && !hasRecentBreather) {
-      directives.push(
-        "【呼吸感调节】近 4+ 章全程高压紧绷，本章可优先选用 breather（或在高压间隙嵌入 1 个生活毛边/人物关系升温节拍），让角色人味与情感代价真正落地。",
-      );
-    }
-  }
+  directives.push(
+    ...buildPacingAndContinuityDirectives({
+      chapterNumber: input.chapterNumber,
+      narrativeMode: input.config.style.narrativeMode,
+      recentSummaries: input.recentSummaries,
+      closingMode: input.closingContext?.mode,
+    }),
+  );
+
   if (input.closingContext) {
     const closingDirective = formatClosingModeDirective(input.closingContext, "outliner");
     if (closingDirective) {

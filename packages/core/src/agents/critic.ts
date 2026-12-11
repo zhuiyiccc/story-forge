@@ -7,6 +7,7 @@ import {
   type CharacterState,
   type CriticReview,
   type ForeshadowingItem,
+  type NarrativeMode,
   type StyleLintReport,
   type TimelineState,
   type VolumeOutline,
@@ -31,6 +32,8 @@ const CRITIC_REVIEW_HINT = `{
   "pass": true,
   "overallScore": 86,
   "naturalnessScore": 85,
+  "clarityScore": 86,
+  "engagementScore": 85,
   "continuityErrors": [
     { "severity": "critical | minor", "paragraphIndex": 0, "description": "问题描述", "fixSuggestion": "修改建议" }
   ],
@@ -53,6 +56,14 @@ const CRITIC_REVIEW_HINT = `{
       "polishAdvice": "如何改成更像活人说的话或更有画面呼吸感"
     }
   ],
+  "engagementIssues": [
+    {
+      "paragraphIndex": 0,
+      "type": "unclear_plot | riddle_speak | sensory_bloat | passive_protagonist | weak_conflict | missing_payoff | broken_opening_seam | late_payoff_drag",
+      "quote": "问题句段摘录(可选)",
+      "fixAdvice": "如何改得剧情清晰、承上顺畅、冲突锋利或爽感落地"
+    }
+  ],
   "beatCoverage": { "coveredCount": 4, "missingBeats": [] },
   "revisionInstructions": "若 pass=false，写给 Writer 的具体返工指令；若 pass=true 可留空"
 }`;
@@ -70,9 +81,11 @@ export interface ReviewChapterInput {
   relevantForeshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
+  previousChapterTail?: string;
   historyHits?: HistorySearchHit[];
   draftBody: string;
   lintReport: StyleLintReport;
+  narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
 }
@@ -85,6 +98,7 @@ export async function reviewChapter(
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
     bookOutline: input.bookOutline,
+    narrativeMode: input.narrativeMode,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -100,6 +114,7 @@ export async function reviewChapter(
     relevantForeshadowing: input.relevantForeshadowing,
     canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,
+    previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
     directorDirectivesText: input.directorDirectivesText,

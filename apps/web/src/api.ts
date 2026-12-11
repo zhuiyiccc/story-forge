@@ -21,6 +21,7 @@ import type {
   LintReport,
   MemoryPayload,
   ModelRouteItem,
+  NarrativeMode,
   NetworkQrInfo,
   NovelListItem,
   NovelOverview,
@@ -29,6 +30,7 @@ import type {
   ProviderTestResult,
   ReadingProgress,
   SearchHitItem,
+  StoryProposalItem,
   StreamBufferedEvent,
   TtsProtocol,
   TtsSettingsData,
@@ -359,6 +361,29 @@ export const api = {
 
   listNovels: () => requestJson<{ novels: NovelListItem[] }>("/api/novels"),
 
+  generateProposals: (payload: {
+    idea: string;
+    genre?: string;
+    title?: string;
+    targetTotalChapters?: number;
+    chaptersPerVolume?: number;
+    count?: number;
+    refinementHint?: string;
+    fastProvider?: string;
+    fastModel?: string;
+    fastThinking?: boolean;
+    proProvider?: string;
+    proModel?: string;
+    proThinking?: boolean;
+  }) =>
+    requestJson<{
+      proposals: StoryProposalItem[];
+      usage: { estimatedCostUsd: number };
+    }>("/api/novels/proposals", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   createNovel: (payload: {
     slug: string;
     title: string;
@@ -369,6 +394,8 @@ export const api = {
     volumeClosingWindow: number;
     openEnding: boolean;
     pov: "third_limited" | "first_person";
+    narrativeMode?: NarrativeMode;
+    selectedProposal?: StoryProposalItem;
     fastProvider?: string;
     fastModel?: string;
     fastThinking?: boolean;
@@ -415,6 +442,18 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  saveNovelStyle: (
+    slug: string,
+    payload: { narrativeMode?: NarrativeMode; pov?: "third_limited" | "first_person" },
+  ) =>
+    requestJson<{ ok: boolean; style: NovelOverview["config"]["style"] }>(
+      `/api/novels/${slug}/style`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   getMemory: (slug: string) => requestJson<MemoryPayload>(`/api/novels/${slug}/memory`),
 

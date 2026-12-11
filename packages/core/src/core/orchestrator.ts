@@ -13,6 +13,7 @@ import {
   type RunStage,
   type RunState,
   type StateExtractionDiff,
+  type StoryProposal,
   type StyleLintReport,
   type VolumeOutline,
 } from "../schemas/index.js";
@@ -97,6 +98,15 @@ const STAGE_ORDER: Record<RunStage, number> = {
 
 function computeCompositeScore(lint: StyleLintReport, critic?: CriticReview): number {
   if (!critic) return lint.score;
+  if (typeof critic.clarityScore === "number" && typeof critic.engagementScore === "number") {
+    return Math.round(
+      lint.score * 0.25 +
+        critic.overallScore * 0.25 +
+        critic.naturalnessScore * 0.15 +
+        critic.clarityScore * 0.175 +
+        critic.engagementScore * 0.175,
+    );
+  }
   return Math.round(lint.score * 0.35 + critic.overallScore * 0.4 + critic.naturalnessScore * 0.25);
 }
 
@@ -185,7 +195,11 @@ export class StoryOrchestrator {
     this.listener?.(event);
   }
 
-  async initProject(config: NovelConfig, onEvent?: EngineEventListener): Promise<void> {
+  async initProject(
+    config: NovelConfig,
+    onEvent?: EngineEventListener,
+    options?: { selectedProposal?: StoryProposal },
+  ): Promise<void> {
     if (onEvent) {
       this.listener = onEvent;
       this.gateway.setEventListener(onEvent);
@@ -193,7 +207,11 @@ export class StoryOrchestrator {
 
     this.emit({ type: "init_started", title: config.title, genre: config.genre });
 
-    const { bundle, reasoning } = await generateInitialProjectBundle(this.gateway, config);
+    const { bundle, reasoning } = await generateInitialProjectBundle(
+      this.gateway,
+      config,
+      options,
+    );
     await this.repo.initStructure();
     if (reasoning) {
       await this.repo.writeReasoningLog("init-architect", reasoning);
@@ -312,6 +330,7 @@ export class StoryOrchestrator {
       startChapter,
       endChapter,
       openForeshadowingSummary: openFs,
+      narrativeMode: config.style.narrativeMode,
     });
     if (reasoning) {
       await this.repo.writeReasoningLog(`architect-vol-${volumeNumber}`, reasoning);
@@ -464,6 +483,7 @@ export class StoryOrchestrator {
           recentSummaries: allSummaries,
           foreshadowing,
           characters,
+          narrativeMode: config.style.narrativeMode,
         });
         if (reasoning) {
           await this.repo.writeReasoningLog(`audit-ch-${chapterNumber}`, reasoning);
@@ -546,7 +566,7 @@ export class StoryOrchestrator {
       }
     }
     const prevChapterBody = recentChapterObjs.find((c) => c.chapterNumber === chapterNumber - 1)?.body;
-    const previousChapterTail = prevChapterBody ? prevChapterBody.slice(-850) : undefined;
+    const previousChapterTail = prevChapterBody ? prevChapterBody.slice(-1200) : undefined;
 
     // 2. OUTLINE stage (with pre-outline FTS5 history recall for long-range continuity)
     let beats: ChapterBeats;
@@ -698,6 +718,7 @@ export class StoryOrchestrator {
             previousChapterTail,
             historyHits,
             rollingBanlist,
+            narrativeMode: config.style.narrativeMode,
             closingContext,
             directorDirectivesText,
           });
@@ -725,6 +746,7 @@ export class StoryOrchestrator {
             previousDraft: draftBody,
             lintReport,
             criticReview,
+            narrativeMode: config.style.narrativeMode,
             closingContext,
             directorDirectivesText,
           });
@@ -788,9 +810,11 @@ export class StoryOrchestrator {
           relevantForeshadowing: relevantFs,
           canonicalFacts,
           recentSummaries: allSummaries.slice(-6),
+          previousChapterTail,
           historyHits,
           draftBody,
           lintReport,
+          narrativeMode: config.style.narrativeMode,
           closingContext,
           directorDirectivesText,
         });
@@ -821,8 +845,14 @@ export class StoryOrchestrator {
         const criticalErrors = criticReview.continuityErrors.filter(
           (e) => e.severity === "critical",
         );
+        const hasSevereReadabilityFailure =
+          (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 70) ||
+          (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < 70) ||
+          (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam");
+
         const canRouteLocalCriticalToLineEditor =
           !criticReview.pass &&
+          !hasSevereReadabilityFailure &&
           lintReport.verdict !== "HARD_FAIL" &&
           criticReview.beatCoverage.missingBeats.length === 0 &&
           criticReview.overallScore >= 82 &&
@@ -835,7 +865,8 @@ export class StoryOrchestrator {
         const hasCriticalLogicError =
           !criticReview.pass ||
           criticalErrors.length > 0 ||
-          criticReview.beatCoverage.missingBeats.length > 0;
+          criticReview.beatCoverage.missingBeats.length > 0 ||
+          hasSevereReadabilityFailure;
 
         if (
           (!hasCriticalLogicError && lintReport.verdict !== "HARD_FAIL") ||
@@ -881,11 +912,13 @@ export class StoryOrchestrator {
       const mode = config.style.antiRepetition.lineEditorMode;
       const hasAnyContinuity = criticReview.continuityErrors.length > 0;
       const hasOoc = criticReview.oocIssues.length > 0;
+      const hasEngagementIssues = (criticReview.engagementIssues?.length ?? 0) > 0;
       const hasActionableLintIssue = lintReport.issues.some((i) => i.code !== "word_count_low");
       const hasPolishTargets =
         hasActionableLintIssue ||
         criticReview.bloatIssues.length > 0 ||
         criticReview.naturalnessIssues.length > 0 ||
+        hasEngagementIssues ||
         hasAnyContinuity ||
         hasOoc ||
         (!criticReview.pass && criticReview.revisionInstructions.trim().length > 0);
@@ -920,6 +953,7 @@ export class StoryOrchestrator {
           lintReport,
           criticReview,
           rollingBanlist,
+          narrativeMode: config.style.narrativeMode,
           directorInstruction: directorDirectivesText,
         });
         if (polished.reasoning) {
@@ -953,6 +987,7 @@ export class StoryOrchestrator {
         const hasHighValueCriticFixes =
           criticReview.continuityErrors.length > 0 ||
           criticReview.oocIssues.length > 0 ||
+          (criticReview.engagementIssues?.length ?? 0) > 0 ||
           criticReview.naturalnessIssues.length >= 2;
         const maxScoreDrop = hasHighValueCriticFixes ? 12 : 8;
         const initialTruncated = candidateLint.issues.some((i) => i.code === "truncated_ending");
@@ -971,6 +1006,7 @@ export class StoryOrchestrator {
             oocIssues: [],
             bloatIssues: [],
             naturalnessIssues: [],
+            engagementIssues: [],
             beatCoverage: criticReview.beatCoverage,
             revisionInstructions: "",
           };
@@ -982,6 +1018,7 @@ export class StoryOrchestrator {
             lintReport: candidateLint,
             criticReview: cleanupCritic,
             rollingBanlist,
+            narrativeMode: config.style.narrativeMode,
           });
           const cleanedWords = countChineseWords(cleaned.body);
           const cleanedLint = lintChapter({
@@ -1314,6 +1351,7 @@ export class StoryOrchestrator {
       keyEvents: extracted.diff.chapterSummary.keyEvents,
       unresolvedThreads: extracted.diff.chapterSummary.unresolvedThreads,
       closingScenePattern: extracted.diff.chapterSummary.closingScenePattern,
+      endingState: extracted.diff.chapterSummary.endingState,
     });
     await this.repo.writeRunState({
       ...runState,
@@ -1414,7 +1452,7 @@ export class StoryOrchestrator {
     }
     const previousChapterTail = recentChapterObjs
       .find((c) => c.chapterNumber === chapterNumber - 1)
-      ?.body.slice(-850);
+      ?.body.slice(-1200);
 
     const whitelist = extractEntityWhitelist(
       characters,
@@ -1451,6 +1489,7 @@ export class StoryOrchestrator {
         oocIssues: [],
         bloatIssues: [],
         naturalnessIssues: [],
+        engagementIssues: [],
         beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
         revisionInstructions: "",
       };
@@ -1462,6 +1501,7 @@ export class StoryOrchestrator {
         lintReport: preLint,
         criticReview: baseCritic,
         rollingBanlist,
+        narrativeMode: config.style.narrativeMode,
         directorInstruction: instruction,
       });
       updatedBody = polished.body;
@@ -1499,6 +1539,7 @@ export class StoryOrchestrator {
         previousDraft: existingBody,
         lintReport: preLint,
         criticReview: existingReview?.criticReview,
+        narrativeMode: config.style.narrativeMode,
         closingContext,
         customRevisionFeedback: instruction,
       });
@@ -1527,9 +1568,11 @@ export class StoryOrchestrator {
         relevantForeshadowing: relevantFs,
         canonicalFacts,
         recentSummaries: allSummaries.slice(-6),
+        previousChapterTail,
         historyHits,
         draftBody: updatedBody,
         lintReport: draftLint,
+        narrativeMode: config.style.narrativeMode,
         closingContext,
         directorDirectivesText: instruction,
       });

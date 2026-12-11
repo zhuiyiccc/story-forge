@@ -5,11 +5,13 @@ import type {
   ChapterSummary,
   CharacterState,
   ForeshadowingItem,
+  NarrativeMode,
   TimelineState,
   VolumeOutline,
   VolumeSummary,
 } from "../schemas/index.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
+import { formatNarrativeModeSystemDirective } from "./narrative-mode.js";
 
 /**
  * Strictly static prefix shared across chapters AND across roles (Outliner / Writer / Critic).
@@ -22,6 +24,7 @@ export function buildStaticSystemPrefix(input: {
   worldBible: string;
   styleGuide: string;
   bookOutline: BookOutline;
+  narrativeMode?: NarrativeMode;
 }): string {
   const volumeOverview = input.bookOutline.volumes
     .map(
@@ -44,6 +47,9 @@ export function buildStaticSystemPrefix(input: {
     `结局锚点：${input.bookOutline.endingAnchor}`,
     "分卷总览：",
     volumeOverview,
+    "",
+    "================ 固定设定：叙事清晰度与爽感节奏准则 ================",
+    formatNarrativeModeSystemDirective(input.narrativeMode),
     "",
     "================ 当前节点职责与纪律 ================",
     input.roleInstruction.trim(),
@@ -175,7 +181,7 @@ export function formatDynamicChapterContext(input: {
   const activeCanonical = (input.canonicalFacts ?? []).filter((f) => f.status === "active");
   if (activeCanonical.length > 0) {
     sections.push(
-      "【全书不可变硬事实账本（数字/时间戳/身份/道具归属，严禁前后打架）】\n" +
+      "【全书不可变硬事实档案（数字/时间戳/身份/道具归属，严禁前后打架）】\n" +
         activeCanonical
           .slice(-35)
           .map((f) => `- [${f.id}/${f.category}]（第${f.sourceChapter}章确立）：${f.fact}`)
@@ -207,8 +213,9 @@ export function formatDynamicChapterContext(input: {
     for (const s of input.recentSummaries) {
       const closingTag = s.closingScenePattern ? `/尾场:${s.closingScenePattern}` : "";
       const emoTag = s.emotionalBeat ? `/情绪:${s.emotionalBeat}` : "";
+      const endStateTag = s.endingState ? `｜章末现场：${s.endingState}` : "";
       sections.push(
-        `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}${emoTag}${closingTag}/桥段:${s.conflictPattern}]：${s.summary}`,
+        `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}${emoTag}${closingTag}/桥段:${s.conflictPattern}]：${s.summary}${endStateTag}`,
       );
     }
 
@@ -218,14 +225,27 @@ export function formatDynamicChapterContext(input: {
       .filter((x): x is string => Boolean(x && x.trim()));
     if (recentClosings.length > 0) {
       sections.push(
-        `【章末场景与道具禁复读（近 6 章）】近期已使用的收尾模板：${recentClosings.join(" ｜ ")}。本章结尾必须换用截然不同的空间、动作与道具落点（严禁反复用“折纸塞内袋/摸单据/发短信/看远处警示灯”收尾）！`,
+        `【章末收尾意象避让（近 6 章）】近期已使用：${recentClosings.join(" ｜ ")}。本章结尾请换用不同的空间、动作与落点意象。`,
       );
     }
   }
 
   if (input.previousChapterTail) {
-    sections.push("【上一章结尾原文（仅用于衔接文气，严禁复述前情）】");
-    sections.push(input.previousChapterTail);
+    const lastSummary = input.recentSummaries[input.recentSummaries.length - 1];
+    const handoffHints: string[] = [];
+    if (lastSummary?.endingState) {
+      handoffHints.push(`上章章末现场锚点：${lastSummary.endingState}`);
+    }
+    if (lastSummary && lastSummary.unresolvedThreads.length > 0) {
+      handoffHints.push(`上章遗留待接线索：${lastSummary.unresolvedThreads.slice(0, 3).join("；")}`);
+    }
+    sections.push(
+      [
+        "【上一章结尾原文与必须承接的现场（硬衔接约束：禁止无视上章未完动作/电话/对峙/约定直接硬切，但也严禁复述前情）】",
+        ...(handoffHints.length > 0 ? [handoffHints.join("\n"), ""] : []),
+        input.previousChapterTail,
+      ].join("\n"),
+    );
   }
 
   if (input.beats) {
@@ -233,8 +253,23 @@ export function formatDynamicChapterContext(input: {
     sections.push(
       `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat} | 核心桥段：${input.beats.conflictPattern}`,
     );
+    if (input.beats.openingBridge) {
+      sections.push(`承上衔接方案（第 1 拍必须落实）：${input.beats.openingBridge}`);
+    }
+    if (input.beats.coreConflict) {
+      sections.push(`本章核心矛盾与赌注（开章即亮明）：${input.beats.coreConflict}`);
+    }
+    if (input.beats.protagonistGoal) {
+      sections.push(`主角本章主动目标：${input.beats.protagonistGoal}`);
+    }
+    if (input.beats.midChapterTurn) {
+      sections.push(`中段加速/推进节点（40%–60%处必须爆发，禁止拖到结尾）：${input.beats.midChapterTurn}`);
+    }
+    if (input.beats.payoffPoint) {
+      sections.push(`本章爽点/情绪兑现点（正面写透、给足回报）：${input.beats.payoffPoint}`);
+    }
     if (input.beats.chapterHook) {
-      sections.push(`本章张力钩子/反转支点：${input.beats.chapterHook}`);
+      sections.push(`本章章末钩子/下章驱动力：${input.beats.chapterHook}`);
     }
     if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {
       sections.push(`本章禁用收尾意象：${input.beats.forbiddenClosingMotifs.join("、")}`);

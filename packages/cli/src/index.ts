@@ -10,6 +10,7 @@ import {
   StoryOrchestrator,
   StyleConfigSchema,
   createDefaultNovelConfig,
+  generateStoryProposals,
   lintChapter,
 } from "@story-forge/core";
 import { createCliEventRenderer } from "./renderer.js";
@@ -24,6 +25,57 @@ program
   .version("0.1.0");
 
 program
+  .command("proposals")
+  .description("根据一个粗略方向，生成多个不同类别与风味的大纲方案供挑选与微调")
+  .requiredOption("--idea <idea>", "你的粗略创意方向")
+  .option("--genre <genre>", "大致题材参考（可选）")
+  .option("--title <title>", "备选书名参考（可选）")
+  .option("--chapters <number>", "预计总章数", "60")
+  .option("--vol-size <number>", "每卷章数", "15")
+  .option("--count <number>", "生成方案数量（2-4）", "3")
+  .option("--hint <text>", "额外风格或方向偏好（可选）")
+  .option("--model <model>", "提案生成模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
+  .option("--base-url <url>", "OpenAI 兼容 API Base URL", process.env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com")
+  .action(async (opts) => {
+    const config = createDefaultNovelConfig({
+      slug: "proposal-cli",
+      title: opts.title ?? "未命名企划",
+      genre: opts.genre ?? "待定",
+      premise: opts.idea,
+      targetTotalChapters: Number.parseInt(opts.chapters, 10),
+      chaptersPerVolume: Number.parseInt(opts.volSize, 10),
+      baseURL: opts.baseUrl,
+      fastModel: opts.model,
+      proModel: opts.model,
+      maxBudgetUsd: 2,
+    });
+    config.models.outliner.temperature = config.models.outliner.thinking ? undefined : 0.82;
+    const gateway = new OpenAICompatibleGateway(config, process.env);
+    console.log(pc.cyan("\n▶ 正在构思不同类别的大纲方案..."));
+    const { proposals } = await generateStoryProposals({
+      gateway,
+      idea: opts.idea,
+      genre: opts.genre,
+      title: opts.title,
+      targetTotalChapters: config.targetTotalChapters,
+      chaptersPerVolume: config.chaptersPerVolume,
+      count: Number.parseInt(opts.count, 10),
+      refinementHint: opts.hint,
+      role: "outliner",
+    });
+    proposals.forEach((p, idx) => {
+      console.log(pc.bold(pc.green(`\n[${idx + 1}] ${p.angleLabel} · 《${p.suggestedTitle}》（${p.suggestedGenre}｜推荐模式：${p.recommendedNarrativeMode}）`)));
+      console.log(`  卖点：${p.hookPitch}`);
+      console.log(`  世界与冲突：${p.worldFlavor}`);
+      console.log(`  主角切入：${p.protagonistSetup}`);
+      console.log(`  信息与代价节奏：${p.conflictAndRevealStrategy}`);
+      console.log(`  前三章：${p.openingThreeChapters.join(" → ")}`);
+      console.log(`  分卷走向：${p.volumeArcs.join(" ｜ ")}`);
+      console.log(pc.dim(`  关键词：${p.toneKeywords.join(" / ")}`));
+    });
+  });
+
+program
   .command("init")
   .description("从一句创意种子初始化一部新小说仓库（自动生成世界观、文风规范、总纲、卷一与角色声线）")
   .requiredOption("--slug <slug>", "项目目录标识（仅小写字母/数字/连字符，如 shadow-harbor）")
@@ -33,6 +85,7 @@ program
   .option("--chapters <number>", "预计总章数", "60")
   .option("--vol-size <number>", "每卷章数", "20")
   .option("--pov <pov>", "叙事视角（third_limited | first_person）", "third_limited")
+  .option("--mode <mode>", "叙事节奏与爽感模式（engaging_plot | high_payoff | literary_suspense）", "engaging_plot")
   .option("--model-fast <model>", "常规/正文/精修/抽取模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
   .option("--model-pro <model>", "规划/审校/复盘模型", process.env.STORY_MODEL_PRO ?? "deepseek-reasoner")
   .option("--base-url <url>", "OpenAI 兼容 API Base URL", process.env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com")
@@ -48,6 +101,10 @@ program
       return;
     }
 
+    const narrativeMode =
+      opts.mode === "high_payoff" || opts.mode === "literary_suspense"
+        ? opts.mode
+        : "engaging_plot";
     const config = createDefaultNovelConfig({
       slug: opts.slug,
       title: opts.title,
@@ -56,6 +113,7 @@ program
       targetTotalChapters: Number.parseInt(opts.chapters, 10),
       chaptersPerVolume: Number.parseInt(opts.volSize, 10),
       pov: opts.pov === "first_person" ? "first_person" : "third_limited",
+      narrativeMode,
       baseURL: opts.baseUrl,
       fastModel: opts.modelFast,
       proModel: opts.modelPro,

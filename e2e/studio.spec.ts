@@ -46,7 +46,135 @@ test.describe("书架与全局设置中心", () => {
     await page.getByRole("button", { name: "保存语音配置" }).click();
     expect((await savePromise).status()).toBe(200);
     await expect(page.getByText("已保存 AI 语音听书配置")).toBeVisible();
+    await page.getByRole("button", { name: "关闭设置弹窗" }).click();
 
+    // Open Create Novel 3-step wizard and verify Step 1 + Skip-to-Step-3 path
+    await page.getByRole("button", { name: "新建" }).click();
+    await expect(page.getByRole("heading", { name: "新建中长篇小说项目" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "生成 3 个不同类别的大纲方案" })).toBeVisible();
+    await page.getByRole("button", { name: "跳过构思，直接填书名与设定" }).click();
+    await expect(page.getByText("强剧情高追读（推荐）")).toBeVisible();
+    await expect(page.getByRole("button", { name: "创建并自动初始化蓝本" })).toBeVisible();
+    await page.getByRole("button", { name: "关闭新建弹窗" }).click();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("三步新建向导：输入大概方向 → 挑选并微调多类别大纲 → 确认配置", async ({ page }) => {
+    const errors = trackPageErrors(page);
+
+    await page.route("**/api/novels/proposals", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          proposals: [
+            {
+              id: "p1",
+              angleLabel: "西幻领主权谋争霸",
+              suggestedTitle: "碎冠纪元",
+              suggestedGenre: "西幻权谋群像",
+              recommendedNarrativeMode: "engaging_plot",
+              hookPitch: "破落边境男爵获得“令誓言反噬”的神赐，在诸侯混战中反客为主。",
+              worldFlavor: "三大帝国裂解为十余个武装领地，神明不降临却频频投放异能。",
+              protagonistSetup: "边境次子卡斯帕主动伪装求降，趁领主内斗夺取要塞军权。",
+              conflictAndRevealStrategy: "前期写城池博弈与超凡对决，中后期从败者异变中侧面揭晓代价。",
+              openingThreeChapters: [
+                "第1章：雪夜税官携圣骑士逼债，主角反用契约异能夺下军械库",
+                "第2章：邻居子爵连夜围城，主角亮出缴获弩炮反杀先锋",
+                "第3章：异端审判官亲临核查，主角借刀将祸水引向敌对公爵",
+              ],
+              volumeArcs: ["第一卷：铁棘边境立威", "第二卷：公国议会翻盘"],
+              toneKeywords: ["冷硬", "群像", "权谋反杀"],
+            },
+            {
+              id: "p2",
+              angleLabel: "快节奏佣兵狩猎逆袭",
+              suggestedTitle: "疯神掷骰",
+              suggestedGenre: "高燃西幻冒险",
+              recommendedNarrativeMode: "high_payoff",
+              hookPitch: "无名断臂铁匠捡到能窃取他人异能一炷香的烙印，专猎傲慢神眷贵族。",
+              worldFlavor: "神赐者横行霸道的自由邦联，赏金工会与地下猎团明争暗斗。",
+              protagonistSetup: "底层打铁少年雷恩以猎杀失控神眷者为生，每战都主动设局反杀。",
+              conflictAndRevealStrategy: "前十章主打干脆利落的以弱胜强，中段借老猎人遗骸揭露神明选民真相。",
+              openingThreeChapters: [
+                "第1章：贵族神眷者屠坊抢铁，主角借熔炉陷阱反夺其雷霆烙印",
+                "第2章：赏金榜悬赏翻倍，主角单枪匹马反杀追捕小队",
+                "第3章：黑市拍卖行截胡神赐遗物，反手坑杀幕后大领主",
+              ],
+              volumeArcs: ["第一卷：熔炉猎神者", "第二卷：自由城喋血"],
+              toneKeywords: ["高燃", "反杀", "快节奏"],
+            },
+            {
+              id: "p3",
+              angleLabel: "克制悬疑神谕调查",
+              suggestedTitle: "灰铎秘录",
+              suggestedGenre: "西幻暗黑悬疑",
+              recommendedNarrativeMode: "literary_suspense",
+              hookPitch: "流亡修道院验尸官发现所有神赐异能都暗藏同一份残缺星图。",
+              worldFlavor: "瘟疫与教派分裂笼罩的旧大陆，诸王暗中争夺异能者的尸骸。",
+              protagonistSetup: "冷静的法医修士以调查连环神眷失踪案切入，直面教廷密使。",
+              conflictAndRevealStrategy: "逐案正面破局抓凶手，神明投放能力的深层图谋随卷末拼图浮出水面。",
+              openingThreeChapters: [
+                "第1章：钟楼坠亡的骑士体内长出银叶，主角当场拆穿伪造遗嘱",
+                "第2章：密使灭口反被主角借地窖机关困住，逼出幕后委托人",
+                "第3章：验尸记录指向王都主教，主角携证物踏上逆行之路",
+              ],
+              volumeArcs: ["第一卷：银叶坠落之夜", "第二卷：王都断罪堂"],
+              toneKeywords: ["悬疑", "推理", "暗黑史诗"],
+            },
+          ],
+          usage: {
+            promptTokens: 500,
+            completionTokens: 800,
+            totalTokens: 1300,
+            cacheHitTokens: 0,
+            cacheMissTokens: 500,
+            estimatedCostUsd: 0.001,
+            calls: 1,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "新建" }).click();
+
+    // Step 1: Enter rough idea & generate 3 category proposals
+    await expect(page.getByText("第 1 步：只需说出你想要的大概方向")).toBeVisible();
+    await page
+      .locator("#wizard-idea-input")
+      .fill("西幻乱世大陆，神明不亲自下场但随机赐予各色人超凡能力，世界越乱越好");
+    await page.getByRole("button", { name: "中长篇 · 60 章" }).click();
+    await page.getByRole("button", { name: "生成 3 个不同类别的大纲方案" }).click();
+
+    // Step 2: Verify 3 distinct proposal cards, switch to card 2, tweak inline
+    await expect(page.getByText("第 2 步：对比 3 种不同风味与切入点的大纲")).toBeVisible();
+    await expect(page.getByText("《碎冠纪元》")).toBeVisible();
+    await expect(page.getByText("《疯神掷骰》")).toBeVisible();
+    await expect(page.getByText("《灰铎秘录》")).toBeVisible();
+
+    await page.getByRole("button", { name: /快节奏佣兵狩猎逆袭/ }).click();
+    await expect(page.getByText("微调已选大纲：「快节奏佣兵狩猎逆袭」")).toBeVisible();
+
+    // Tweak suggested book title in Step 2 inline editor
+    const titleInputStep2 = page.getByLabel("拟定书名");
+    await expect(titleInputStep2).toHaveValue("疯神掷骰");
+    await titleInputStep2.fill("掷骰猎神");
+
+    await page.getByRole("button", { name: "下一步：确认配置与模型" }).click();
+
+    // Step 3: Verify proposal summary banner, synced title, recommended narrative mode & submit CTA
+    await expect(page.getByText("第 3 步：确认书名、叙事节奏与模型配置")).toBeVisible();
+    await expect(page.getByText("已锁定大纲方案 · 「快节奏佣兵狩猎逆袭」")).toBeVisible();
+    await expect(page.locator('input[placeholder="例如：碎冠纪元"]')).toHaveValue("掷骰猎神");
+    await expect(page.getByRole("button", { name: "按选定大纲初始化蓝本" })).toBeVisible();
+
+    // Verify jumping back to Step 2 preserves tweaks
+    await page.getByRole("button", { name: "回去微调大纲" }).click();
+    await expect(page.getByText("微调已选大纲：「快节奏佣兵狩猎逆袭」")).toBeVisible();
+
+    await page.getByRole("button", { name: "关闭新建弹窗" }).click();
     expect(errors).toEqual([]);
   });
 });
@@ -279,6 +407,16 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     await page.getByRole("button", { name: "自动创作" }).click();
     await expect(page.getByText("导演指令", { exact: false }).first()).toBeVisible();
+
+    // Switch narrative mode live in RunConsoleView and verify API persistence
+    const modeSelect = page.locator("select").filter({ hasText: "强剧情高追读" }).first();
+    await expect(modeSelect).toBeVisible();
+    const styleUpdatePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/style") && res.request().method() === "PUT",
+    );
+    await modeSelect.selectOption("high_payoff");
+    expect((await styleUpdatePromise).status()).toBe(200);
+    await expect(page.getByText(/已切换叙事模式为「强爽点快节奏」/)).toBeVisible();
 
     await page.getByRole("button", { name: "设定大纲" }).click();
     await expect(page.getByText("世界观", { exact: false }).first()).toBeVisible();

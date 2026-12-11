@@ -7,6 +7,7 @@ import {
   StoryOrchestrator,
   createDefaultNovelConfig,
   evaluateLineEditorGuard,
+  generateStoryProposals,
   type EngineEvent,
   type LLMCallRequest,
   type LLMCallResult,
@@ -575,5 +576,232 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     });
     expect(bigDropReverted.allow).toBe(false);
     expect(bigDropReverted.reason).toContain("得分下降 (88 → 70)");
+  });
+
+  it("injects previousChapterTail into Critic, forces rewrite on broken_opening_seam/low clarity, and routes engagementIssues to LineEditor", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-clarity-"));
+    tempDirs.push(dir);
+    const repo = new FileSystemNovelRepository(dir);
+
+    const capturedPrompts: Record<string, string> = {};
+    let ch2CriticCalls = 0;
+    const baseMock = createMockPipelineGateway();
+
+    const gateway: LLMGateway = {
+      ...baseMock.gateway,
+      async complete(req) {
+        const label = req.label ?? req.role;
+        const fullPrompt = req.messages.map((m) => m.content).join("\n");
+        capturedPrompts[label] = fullPrompt;
+
+        if (label === "critic:ch-2") {
+          ch2CriticCalls += 1;
+          if (ch2CriticCalls === 1) {
+            // Even if Critic mistakenly says pass=true, broken_opening_seam & low clarity MUST trigger Writer rewrite!
+            return {
+              content: JSON.stringify({
+                pass: true,
+                overallScore: 76,
+                naturalnessScore: 82,
+                clarityScore: 62,
+                engagementScore: 65,
+                continuityErrors: [],
+                oocIssues: [],
+                bloatIssues: [],
+                naturalnessIssues: [],
+                engagementIssues: [
+                  {
+                    paragraphIndex: 0,
+                    type: "broken_opening_seam",
+                    fixAdvice: "开篇直接无视了第1章末排水渠尼龙捆扎带的发现，必须承接该线索展开",
+                  },
+                ],
+                beatCoverage: { coveredCount: 3, missingBeats: [] },
+                revisionInstructions: "补上开篇承接并把中段潜入交锋写清晰",
+              }),
+              promptTokens: 500,
+              cacheHitTokens: 300,
+              completionTokens: 200,
+              estimatedCostUsd: 0.001,
+              durationMs: 10,
+            };
+          }
+          // Second attempt passes with a minor sensory_bloat issue -> should trigger surgical LineEditor!
+          return {
+            content: JSON.stringify({
+              pass: true,
+              overallScore: 89,
+              naturalnessScore: 88,
+              clarityScore: 88,
+              engagementScore: 90,
+              continuityErrors: [],
+              oocIssues: [],
+              bloatIssues: [],
+              naturalnessIssues: [],
+              engagementIssues: [
+                {
+                  paragraphIndex: 1,
+                  type: "sensory_bloat",
+                  quote: "渠底积水只淹到小腿肚",
+                  fixAdvice: "缩减环境铺垫，更快切入上方冷库压缩机异响与目标确认",
+                },
+              ],
+              beatCoverage: { coveredCount: 3, missingBeats: [] },
+              revisionInstructions: "",
+            }),
+            promptTokens: 500,
+            cacheHitTokens: 300,
+            completionTokens: 200,
+            estimatedCostUsd: 0.001,
+            durationMs: 10,
+          };
+        }
+
+        if (label === "writer:revise:ch-2" || label === "lineEditor:ch-2") {
+          return {
+            content: makeSolidBody(2, false),
+            promptTokens: 500,
+            cacheHitTokens: 300,
+            completionTokens: 400,
+            estimatedCostUsd: 0.001,
+            durationMs: 10,
+          };
+        }
+
+        return baseMock.gateway.complete(req);
+      },
+    };
+
+    const config = createDefaultNovelConfig({
+      slug: "clarity-test",
+      title: "清晰爽感测试",
+      genre: "都市悬疑",
+      premise: "调查员追查走私案",
+      targetTotalChapters: 5,
+      chaptersPerVolume: 5,
+      narrativeMode: "high_payoff",
+    });
+    config.style.targetWords = { min: 800, ideal: 1200, max: 2500 };
+    config.style.antiDryness.minWordsPerBeat = 200;
+
+    const orchestrator = new StoryOrchestrator(repo, gateway);
+    await orchestrator.initProject(config);
+    await orchestrator.runChapters({ chapters: 2 });
+
+    // 1. Narrative mode propagates cleanly AND universal prompts stay genre-neutral / unpolluted
+    expect(capturedPrompts["architect:init"]).toContain("强爽点快节奏");
+    for (const leakedTerm of ["账房", "债契", "领主征伐", "教廷猎巫", "折纸塞内袋", "红章放行单"]) {
+      expect(capturedPrompts["architect:init"]).not.toContain(leakedTerm);
+      expect(capturedPrompts["outliner:ch-2"]).not.toContain(leakedTerm);
+      expect(capturedPrompts["critic:ch-2"]).not.toContain(leakedTerm);
+    }
+    expect(capturedPrompts["outliner:ch-2"]).toContain("强爽点快节奏");
+    expect(capturedPrompts["critic:ch-2"]).toContain("强爽点快节奏");
+    expect(capturedPrompts["lineEditor:ch-2"]).toContain("强爽点快节奏");
+
+    // 2. Critic received Chapter 1's actual tail for seam continuity inspection!
+    expect(capturedPrompts["critic:ch-2"]).toContain("尼龙捆扎带");
+
+    // 3. broken_opening_seam / low clarity forced Writer revision with engagementIssues injected
+    expect(ch2CriticCalls).toBe(2);
+    expect(capturedPrompts["writer:revise:ch-2"]).toContain("broken_opening_seam");
+
+    // 4. Surviving minor engagementIssue routed into LineEditor surgical list
+    expect(capturedPrompts["lineEditor:ch-2"]).toContain("清晰度与爽感/sensory_bloat");
+
+    // 5. Final review log persists clarityScore & engagementScore and incorporates them into finalScore
+    const rev2 = await repo.readReviewLog(2);
+    expect(rev2?.criticReview.clarityScore).toBe(88);
+    expect(rev2?.criticReview.engagementScore).toBe(90);
+    expect(rev2?.lineEditorDecision).toBe("applied");
+  });
+
+  it("generates distinct story proposals and injects a selected/tweaked proposal into architect:init", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-proposals-"));
+    tempDirs.push(dir);
+    const repo = new FileSystemNovelRepository(dir);
+
+    const captured: Record<string, string> = {};
+    const baseMock = createMockPipelineGateway();
+
+    const gateway: LLMGateway = {
+      ...baseMock.gateway,
+      async complete(req) {
+        const label = req.label ?? req.role;
+        captured[label] = req.messages.map((m) => m.content).join("\n");
+        if (label === "architect:proposals") {
+          return {
+            content: JSON.stringify({
+              proposals: [
+                {
+                  id: "proposal_1",
+                  angleLabel: "乱世群雄争霸",
+                  suggestedTitle: "王座裂火",
+                  suggestedGenre: "铁血西幻群像",
+                  recommendedNarrativeMode: "engaging_plot",
+                  hookPitch: "无神下场的崩坏大陆上，落魄边军统领用神赐焰印反夺要塞",
+                  worldFlavor: "四大公国混战、教廷猎杀异端，战火烧穿边境",
+                  protagonistSetup: "边军弃将，手握残兵与不讲规矩的奇招",
+                  conflictAndRevealStrategy: "前卷打战场夺城爽感，中后期借老兵异变侧面揭开神赐反噬",
+                  openingThreeChapters: ["第1章：断粮死城突围", "第2章：火烧叛军粮营", "第3章：反杀领主立旗"],
+                  volumeArcs: ["第一卷：血火边城", "第二卷：教廷南下", "终卷：重铸王冠"],
+                  toneKeywords: ["铁血", "群像", "强冲突"],
+                },
+                {
+                  id: "proposal_2",
+                  angleLabel: "暗黑异端逃亡",
+                  suggestedTitle: "灰袍无名",
+                  suggestedGenre: "暗黑成长西幻",
+                  recommendedNarrativeMode: "high_payoff",
+                  hookPitch: "死牢逃犯得赐影步异能，在猎巫骑士围剿下反杀上位",
+                  worldFlavor: "教廷审判庭与地下法师会暗战不止",
+                  protagonistSetup: "胆大狠辣的流民逃犯，谁挡路就先掀谁的桌子",
+                  conflictAndRevealStrategy: "前期爽用异能连破围剿，中后期通过同类疯癫侧面浮现代价",
+                  openingThreeChapters: ["第1章：刑场夺刀反杀", "第2章：黑林反猎骑士", "第3章：端掉审判所分部"],
+                  volumeArcs: ["第一卷：逃出审判城", "第二卷：黑塔反攻", "终卷：弑神疑局"],
+                  toneKeywords: ["暗黑", "反杀", "快节奏"],
+                },
+              ],
+            }),
+            promptTokens: 400,
+            cacheHitTokens: 0,
+            completionTokens: 350,
+            estimatedCostUsd: 0.0005,
+            durationMs: 12,
+          };
+        }
+        return baseMock.gateway.complete(req);
+      },
+    };
+
+    const { proposals } = await generateStoryProposals({
+      gateway,
+      idea: "西幻乱世，神明不下场但把超凡能力随机丢给各色凡人",
+      genre: "西幻群像",
+      count: 3,
+      refinementHint: "不要账务设定，代价留到后期侧面揭晓",
+    });
+    expect(proposals).toHaveLength(2);
+    expect(captured["architect:proposals"]).toContain("不要账务设定");
+
+    const tweaked = {
+      ...proposals[0]!,
+      hookPitch: "微调后：弃将率残军在神赐战火中反杀篡位公爵",
+    };
+    const config = createDefaultNovelConfig({
+      slug: "proposal-init-test",
+      title: tweaked.suggestedTitle,
+      genre: tweaked.suggestedGenre,
+      premise: tweaked.hookPitch,
+      targetTotalChapters: 5,
+      chaptersPerVolume: 5,
+      narrativeMode: tweaked.recommendedNarrativeMode,
+    });
+    const orchestrator = new StoryOrchestrator(repo, gateway);
+    await orchestrator.initProject(config, undefined, { selectedProposal: tweaked });
+
+    expect(captured["architect:init"]).toContain("作者选定并微调的大纲方向");
+    expect(captured["architect:init"]).toContain("乱世群雄争霸");
+    expect(captured["architect:init"]).toContain("反杀篡位公爵");
   });
 });

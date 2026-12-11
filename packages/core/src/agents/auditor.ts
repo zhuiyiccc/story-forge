@@ -5,10 +5,12 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
+  type NarrativeMode,
   type VolumeOutline,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
+import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
 import { AUDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
 const ARC_AUDIT_HINT = `{
@@ -35,6 +37,7 @@ export interface AuditStoryArcInput {
   recentSummaries: ChapterSummary[];
   foreshadowing: ForeshadowingItem[];
   characters?: CharacterState[];
+  narrativeMode?: NarrativeMode;
 }
 
 export async function auditStoryArc(
@@ -57,7 +60,9 @@ export async function auditStoryArc(
       : "";
 
   const userPrompt = [
-    `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移复盘：`,
+    `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移与爽感节奏复盘：`,
+    "",
+    formatNarrativeModeSystemDirective(input.narrativeMode),
     "",
     `【全书结局锚点】${input.bookOutline.endingAnchor}`,
     `【本卷核心矛盾】${input.volumeOutline.mainConflict}`,
@@ -67,16 +72,16 @@ export async function auditStoryArc(
       .map((m) => `- 约第${m.targetChapter}章：${m.event}（伏笔：${m.mustResolveForeshadowing.join(",") || "无"}）`)
       .join("\n"),
     "",
-    "【近期实际已写章节摘要与桥段标签】",
+    "【近期实际已写章节摘要、情绪节拍与桥段标签（请重点核查是否连续缺少真正的主角破局 payoff 爽点、是否存在章节断层或谜语人拖沓）】",
     input.recentSummaries
       .slice(-8)
       .map(
         (s) =>
-          `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}/桥段:${s.conflictPattern}]：${s.summary}`,
+          `- 第${s.chapterNumber}章《${s.title}》[情绪:${s.emotionalBeat ?? "buildup"}/开篇:${s.openingType}/收尾:${s.endingType}/桥段:${s.conflictPattern}]：${s.summary}`,
       )
       .join("\n"),
     "",
-    "【尚未回收的伏笔账本】",
+    "【尚未回收的伏笔清单】",
     openFs.length > 0
       ? openFs
           .map(

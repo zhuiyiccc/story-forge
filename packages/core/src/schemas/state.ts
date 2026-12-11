@@ -107,6 +107,7 @@ export const ChapterSummarySchema = z.object({
   keyEvents: z.array(z.string().min(1)).min(1).max(8),
   unresolvedThreads: z.array(z.string()).default([]),
   closingScenePattern: z.string().optional(),
+  endingState: z.string().optional(),
 });
 
 export const VolumeSummarySchema = z.object({
@@ -123,6 +124,7 @@ export const StateExtractionDiffSchema = z.object({
     keyEvents: z.array(z.string().min(1)).min(1).max(8),
     unresolvedThreads: z.array(z.string()).default([]),
     closingScenePattern: z.string().optional(),
+    endingState: z.string().optional(),
   }),
   characterUpdates: z
     .array(

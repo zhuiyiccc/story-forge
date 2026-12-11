@@ -14,12 +14,15 @@ import {
   DirectorNoteScopeSchema,
   FileSystemNovelRepository,
   ModelRouteSchema,
+  NarrativeModeSchema,
   NovelConfigSchema,
   OpenAICompatibleGateway,
   ProviderConfigSchema,
   StoryOrchestrator,
+  StoryProposalSchema,
   createDefaultNovelConfig,
   extractEntityWhitelist,
+  generateStoryProposals,
   lintChapter,
   packZip,
   type LLMGateway,
@@ -140,6 +143,7 @@ const CreateNovelBodySchema = z.object({
   volumeClosingWindow: z.number().int().min(1).max(3).default(1),
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
+  narrativeMode: NarrativeModeSchema.default("engaging_plot"),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
   fastThinking: z.boolean().optional(),
@@ -147,6 +151,23 @@ const CreateNovelBodySchema = z.object({
   proModel: z.string().min(1).optional(),
   proThinking: z.boolean().optional(),
   maxBudgetUsd: z.number().positive().default(5),
+  selectedProposal: StoryProposalSchema.optional(),
+});
+
+const GenerateProposalsBodySchema = z.object({
+  idea: z.string().min(4, "请至少输入 4 个字的创意方向"),
+  genre: z.string().max(60).optional(),
+  title: z.string().max(100).optional(),
+  targetTotalChapters: z.number().int().min(3).max(500).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(50).default(15),
+  count: z.number().int().min(2).max(4).default(3),
+  refinementHint: z.string().max(600).optional(),
+  fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
+  fastModel: z.string().min(1).optional(),
+  fastThinking: z.boolean().optional(),
+  proProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
+  proModel: z.string().min(1).optional(),
+  proThinking: z.boolean().optional(),
 });
 
 const SaveProviderSettingsBodySchema = z.object({
@@ -199,6 +220,11 @@ const SynthesizeSpeechBodySchema = z.object({
 
 const RenameNovelBodySchema = z.object({
   title: z.string().min(1).max(100),
+});
+
+const UpdateStyleBodySchema = z.object({
+  narrativeMode: NarrativeModeSchema.optional(),
+  pov: z.enum(["third_limited", "first_person"]).optional(),
 });
 
 const ReadingProgressSchema = z.object({
@@ -855,6 +881,60 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json({ novels: list });
   });
 
+  // 2b. Generate 3 distinct category outline proposals from a rough idea for user selection & tweaking
+  app.post("/api/novels/proposals", async (c) => {
+    const raw = await c.req.json();
+    const parsed = GenerateProposalsBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "大纲提案参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const body = parsed.data;
+    const baseConfig = createDefaultNovelConfig({
+      slug: "proposal-draft",
+      title: body.title?.trim() || "未命名企划",
+      genre: body.genre?.trim() || "待定",
+      premise: body.idea.trim(),
+      targetTotalChapters: body.targetTotalChapters,
+      chaptersPerVolume: body.chaptersPerVolume,
+      baseURL: env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com",
+      fastModel: body.fastModel ?? env.STORY_MODEL_FAST ?? "deepseek-chat",
+      proModel: body.proModel ?? env.STORY_MODEL_PRO ?? "deepseek-reasoner",
+      maxBudgetUsd: 2,
+    });
+    const config = await settingsStore.applyModelSelectionsToNovelConfig(baseConfig, {
+      fastProvider: body.fastProvider,
+      fastModel: body.fastModel,
+      fastThinking: body.fastThinking,
+      proProvider: body.proProvider,
+      proModel: body.proModel,
+      proThinking: body.proThinking,
+    });
+    // Use fast/outliner route with high creative temperature for snappy (~10s) diverse proposals
+    config.models.outliner.temperature = config.models.outliner.thinking ? undefined : 0.82;
+    config.models.outliner.maxTokens = Math.max(config.models.outliner.maxTokens, 4096);
+
+    try {
+      const gateway = makeGateway(config);
+      const { proposals } = await generateStoryProposals({
+        gateway,
+        idea: body.idea,
+        genre: body.genre,
+        title: body.title,
+        targetTotalChapters: body.targetTotalChapters,
+        chaptersPerVolume: body.chaptersPerVolume,
+        count: body.count,
+        refinementHint: body.refinementHint,
+        role: "outliner",
+      });
+      return c.json({ proposals, usage: gateway.getUsage() });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : `生成大纲提案失败：${String(err)}` },
+        500,
+      );
+    }
+  });
+
   // 3. Create & async-init a new novel
   app.post("/api/novels", async (c) => {
     const raw = await c.req.json();
@@ -880,6 +960,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       targetTotalChapters: body.targetTotalChapters,
       chaptersPerVolume: body.chaptersPerVolume,
       pov: body.pov,
+      narrativeMode: body.narrativeMode,
       baseURL: env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com",
       fastModel: body.fastModel ?? env.STORY_MODEL_FAST ?? "deepseek-chat",
       proModel: body.proModel ?? env.STORY_MODEL_PRO ?? "deepseek-reasoner",
@@ -899,7 +980,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const snapshot = jobs.startJob(body.slug, "init", async ({ emit }) => {
       const gateway = makeGateway(config);
       const orchestrator = new StoryOrchestrator(repo, gateway, emit);
-      await orchestrator.initProject(config, emit);
+      await orchestrator.initProject(config, emit, {
+        selectedProposal: body.selectedProposal,
+      });
       return { message: `《${config.title}》初始化完成` };
     });
 
@@ -1135,6 +1218,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
           linterScore: (review?.postPolishLint ?? review?.prePolishLint)?.score ?? null,
           criticScore: review?.criticReview.overallScore ?? null,
           naturalnessScore: review?.criticReview.naturalnessScore ?? null,
+          clarityScore: review?.criticReview.clarityScore ?? null,
+          engagementScore: review?.criticReview.engagementScore ?? null,
           lineEditorDecision: review?.lineEditorDecision ?? null,
         };
       }),
@@ -1438,6 +1523,31 @@ export function createServerApp(options: ServerAppOptions): Hono {
     });
     await repo.writeConfig(nextConfig);
     return c.json({ ok: true, config: nextConfig });
+  });
+
+  // 8c. Update novel narrative mode / style preferences
+  app.put("/api/novels/:slug/style", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改叙事模式" }, 409);
+    }
+    const parsed = UpdateStyleBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "叙事模式参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const existing = await repo.readConfig();
+    const nextConfig = NovelConfigSchema.parse({
+      ...existing,
+      style: {
+        ...existing.style,
+        ...(parsed.data.narrativeMode ? { narrativeMode: parsed.data.narrativeMode } : {}),
+        ...(parsed.data.pov ? { pov: parsed.data.pov } : {}),
+      },
+    });
+    await repo.writeConfig(nextConfig);
+    return c.json({ ok: true, style: nextConfig.style });
   });
 
   // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Audits, Volume Summaries)

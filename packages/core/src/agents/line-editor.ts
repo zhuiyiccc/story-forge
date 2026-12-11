@@ -2,10 +2,12 @@ import type {
   ChapterBeats,
   CharacterState,
   CriticReview,
+  NarrativeMode,
   StyleLintReport,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { formatFeaturedCharacters } from "../core/context-assembler.js";
+import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
 import { LINE_EDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 import { splitParagraphs } from "../quality/text-utils.js";
 
@@ -17,6 +19,7 @@ export interface PolishChapterInput {
   lintReport: StyleLintReport;
   criticReview: CriticReview;
   rollingBanlist: string[];
+  narrativeMode?: NarrativeMode;
   directorInstruction?: string;
 }
 
@@ -61,6 +64,11 @@ export async function polishChapter(
       `- [修正OOC/声线跑偏] (${ooc.character}) ${ooc.description} → 请严格对照上方该角色的 speechStyle 与 voiceSamples 改写其台词或举止，切勿留用原句。`,
     );
   }
+  for (const eng of input.criticReview.engagementIssues ?? []) {
+    const pLoc = eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}` : "局部";
+    const quotePart = eng.quote ? `原句：「${eng.quote}」→ ` : "";
+    surgeryList.push(`- [清晰度与爽感/${eng.type}] (${pLoc}) ${quotePart}${eng.fixAdvice}`);
+  }
   for (const n of input.criticReview.naturalnessIssues) {
     surgeryList.push(
       `- [保人味/${n.type}] (P${n.paragraphIndex}) 原句：「${n.quote}」→ 润色建议：${n.polishAdvice}`,
@@ -89,6 +97,9 @@ export async function polishChapter(
   const userPrompt = [
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
+    ...(input.beats.payoffPoint ? [`核心爽点/情绪兑现底线：${input.beats.payoffPoint}`] : []),
+    "",
+    formatNarrativeModeSystemDirective(input.narrativeMode),
     "",
     "【出场角色声线参考（润色对白与修正 OOC 时务必严格贴合）】",
     featuredVoices,

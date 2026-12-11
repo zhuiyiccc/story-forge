@@ -267,7 +267,7 @@ export function App() {
             <Loader2 className="mx-auto mb-3 h-7 w-7 animate-spin text-amber-600" />
             <h2 className="text-base font-bold text-stone-900">正在初始化小说蓝本...</h2>
             <p className="mt-1 text-xs text-stone-500">
-              Architect 正在构建世界观、文风规范、总纲、卷一大纲与角色声线档案（约 30–70 秒）。
+              Architect 正在按你选定的大纲构建专属世界观、文风规范、总纲、卷一大纲与角色声线档案（约 30–90 秒）。
             </p>
             {streamEvents.length > 0 && (
               <div className="mt-4 max-h-48 overflow-y-auto rounded-xl bg-stone-950 p-3 text-left font-mono text-xs text-stone-300">
@@ -303,6 +303,7 @@ export function App() {
           job={liveJob}
           events={streamEvents}
           onRefreshOverview={() => void refreshOverview(selectedSlug)}
+          onOpenBible={() => setActiveTab("bible")}
           onJumpToChapter={(num) => {
             chapterInitSlugRef.current = selectedSlug;
             setSkipReaderRestore(true);

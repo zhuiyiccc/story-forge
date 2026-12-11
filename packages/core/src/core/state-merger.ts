@@ -409,6 +409,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     keyEvents: input.diff.chapterSummary.keyEvents,
     unresolvedThreads: input.diff.chapterSummary.unresolvedThreads,
     closingScenePattern: input.diff.chapterSummary.closingScenePattern,
+    endingState: input.diff.chapterSummary.endingState,
   };
 
   return {

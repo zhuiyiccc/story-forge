@@ -6,6 +6,7 @@ import type {
   CharacterState,
   CriticReview,
   ForeshadowingItem,
+  NarrativeMode,
   StyleLintReport,
   TimelineState,
   VolumeOutline,
@@ -40,6 +41,7 @@ export interface DraftChapterInput {
   previousChapterTail?: string;
   historyHits?: HistorySearchHit[];
   rollingBanlist: string[];
+  narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
 }
@@ -76,6 +78,7 @@ export async function draftChapter(
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
     bookOutline: input.bookOutline,
+    narrativeMode: input.narrativeMode,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -133,6 +136,7 @@ export async function reviseChapter(
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
     bookOutline: input.bookOutline,
+    narrativeMode: input.narrativeMode,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -183,6 +187,13 @@ export async function reviseChapter(
       problemLines.push("【机械感/不够活人的段落】");
       for (const nat of input.criticReview.naturalnessIssues) {
         problemLines.push(`- [第${nat.paragraphIndex + 1}段/${nat.type}] ${nat.polishAdvice}`);
+      }
+    }
+    if (input.criticReview.engagementIssues && input.criticReview.engagementIssues.length > 0) {
+      problemLines.push("【剧情清晰度 / 矛盾爽点 / 承上衔接硬问题（高优先级修复）】");
+      for (const eng of input.criticReview.engagementIssues) {
+        const pLoc = eng.paragraphIndex !== undefined ? `[第${eng.paragraphIndex + 1}段]` : "[全章]";
+        problemLines.push(`- ${pLoc}[${eng.type}] ${eng.fixAdvice}`);
       }
     }
     if (input.criticReview.revisionInstructions.trim()) {

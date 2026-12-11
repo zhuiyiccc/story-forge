@@ -76,7 +76,11 @@ function isRetryableError(err: unknown): boolean {
   if (["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(code)) {
     return true;
   }
-  if (anyErr.name === "APIConnectionTimeoutError" || anyErr.name === "APIConnectionError") {
+  if (
+    anyErr.name === "APIConnectionTimeoutError" ||
+    anyErr.name === "APIConnectionError" ||
+    /timed out|timeout/i.test(String(anyErr.message ?? ""))
+  ) {
     return true;
   }
   return false;
@@ -197,11 +201,17 @@ export class OpenAICompatibleGateway implements LLMGateway {
       body.response_format = { type: "json_object" };
     }
 
+    const effectiveTimeoutMs = route.thinking
+      ? Math.max(this.config.limits.requestTimeoutMs, 300_000)
+      : this.config.limits.requestTimeoutMs;
+
     let lastError: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const startedAt = Date.now();
       try {
-        const response = await client.chat.completions.create(body);
+        const response = await client.chat.completions.create(body, {
+          timeout: effectiveTimeoutMs,
+        });
         const durationMs = Date.now() - startedAt;
         const choice = response.choices[0];
         const msg = choice?.message as ExtendedMessage | undefined;

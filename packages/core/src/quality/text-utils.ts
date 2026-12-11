@@ -89,7 +89,7 @@ export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
 
 const ORG_SUFFIX_REGEX = /(?:保险|港务|公司|集团|医院|支队|公估行|协管科|冷链仓|泊位|养护院)$/;
 const DOMAIN_TERM_REGEX =
-  /[\u4e00-\u9fff]{1,6}(?:放行单|通知书|登记簿|登记本|复印件|公估报告|回执单|缴费单|担保书|裁定书|委托函|起诉状|笔录|清单|底账|暗账|封条|门禁卡|副卡|结论|裁定|回执|报告|存根|凭证|合同|契约|令牌|印章|密钥|法阵|飞船)/g;
+  /[\u4e00-\u9fff]{1,6}(?:放行单|通知书|登记簿|登记本|复印件|公估报告|回执单|缴费单|担保书|裁定书|委托函|起诉状|笔录|清单|底账|暗账|账本|班表|封条|门禁卡|副卡|结论|裁定|回执|报告|存根|凭证|合同|契约|债契|活契|印契|令牌|印章|家徽|烙印|骰骨|密钥|法阵|飞船)/g;
 const DOMAIN_TERM_SHORT_REGEX =
   /[\u4e00-\u9fff]{2}(?:放行单|通知书|登记簿|登记本|复印件|公估报告|回执单|缴费单|担保书|裁定书|委托函|起诉状|清单|底账|暗账|封条|门禁卡|结论)/g;
 const QUOTED_TERM_REGEX = /(?:《([^》\n]{2,14})》|“([^”\n]{2,10})”|「([^」\n]{2,10})」)/g;
@@ -118,6 +118,15 @@ export function extractEntityWhitelist(
     const t = raw.trim();
     if (t.length < 2) return;
     set.add(t);
+    // Split Western/translated compound names & titled locations (e.g. "塞德里克·灰盾" -> "塞德里克", "灰盾")
+    if (/[·•・\-\s]/.test(t)) {
+      for (const part of t.split(/[·•・\-\s]+/)) {
+        const cleanPart = part.trim();
+        if (cleanPart.length >= 2) {
+          set.add(cleanPart);
+        }
+      }
+    }
     // e.g. "恒汐保险" -> also protect "恒汐" so "恒汐对接人" never enters rolling banlist
     const stripped = t.replace(ORG_SUFFIX_REGEX, "");
     if (stripped.length >= 2 && stripped !== t) {

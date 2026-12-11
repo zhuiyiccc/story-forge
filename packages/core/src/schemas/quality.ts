@@ -50,10 +50,23 @@ export const StyleLintReportSchema = z.object({
   issues: z.array(LintIssueSchema),
 });
 
+export const EngagementIssueTypeSchema = z.enum([
+  "unclear_plot",
+  "riddle_speak",
+  "sensory_bloat",
+  "passive_protagonist",
+  "weak_conflict",
+  "missing_payoff",
+  "broken_opening_seam",
+  "late_payoff_drag",
+]);
+
 export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),
   naturalnessScore: z.number().min(0).max(100),
+  clarityScore: z.number().min(0).max(100).optional(),
+  engagementScore: z.number().min(0).max(100).optional(),
   continuityErrors: z
     .array(
       z.object({
@@ -103,6 +116,16 @@ export const CriticReviewSchema = z.object({
       }),
     )
     .default([]),
+  engagementIssues: z
+    .array(
+      z.object({
+        paragraphIndex: z.number().int().nonnegative().optional(),
+        type: EngagementIssueTypeSchema,
+        quote: z.string().optional(),
+        fixAdvice: z.string(),
+      }),
+    )
+    .default([]),
   beatCoverage: z.object({
     coveredCount: z.number().int().nonnegative(),
     missingBeats: z.array(z.string()).default([]),
@@ -129,5 +152,6 @@ export const ChapterReviewLogSchema = z.object({
 export type LintIssueCode = z.infer<typeof LintIssueCodeSchema>;
 export type LintIssue = z.infer<typeof LintIssueSchema>;
 export type StyleLintReport = z.infer<typeof StyleLintReportSchema>;
+export type EngagementIssueType = z.infer<typeof EngagementIssueTypeSchema>;
 export type CriticReview = z.infer<typeof CriticReviewSchema>;
 export type ChapterReviewLog = z.infer<typeof ChapterReviewLogSchema>;

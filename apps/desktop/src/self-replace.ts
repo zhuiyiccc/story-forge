@@ -238,12 +238,13 @@ export async function assertSafeExtractedMacBundle(
  * (e.g. `/Applications/Story Forge.app/Contents/MacOS/Story Forge` -> `/Applications/Story Forge.app`).
  */
 export function resolveMacAppBundlePath(execPath = process.execPath): string | null {
-  let cur = path.resolve(execPath);
+  const pathMod = execPath.startsWith("/") ? path.posix : path;
+  let cur = pathMod.resolve(execPath);
   for (let i = 0; i < 8; i++) {
     if (cur.endsWith(".app")) {
       return cur;
     }
-    const parent = path.dirname(cur);
+    const parent = pathMod.dirname(cur);
     if (parent === cur) break;
     cur = parent;
   }

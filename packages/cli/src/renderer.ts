@@ -55,8 +55,11 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
       case "critic_completed": {
         const rev = event.review;
         const passText = rev.pass ? pc.green("PASS") : pc.red("REWRITE");
+        const clarityPart = typeof rev.clarityScore === "number" ? ` 清晰=${rev.clarityScore}` : "";
+        const engagePart = typeof rev.engagementScore === "number" ? ` 爽感=${rev.engagementScore}` : "";
+        const engageIssPart = (rev.engagementIssues?.length ?? 0) > 0 ? ` 节奏/清晰问题=${rev.engagementIssues.length}` : "";
         console.log(
-          `  • [CRITIC] ${passText} | 综合=${rev.overallScore} 人味自然度=${rev.naturalnessScore} | 逻辑错=${rev.continuityErrors.length} OOC=${rev.oocIssues.length} 废话点=${rev.bloatIssues.length} 机械点=${rev.naturalnessIssues.length}`,
+          `  • [CRITIC] ${passText} | 综合=${rev.overallScore} 人味=${rev.naturalnessScore}${clarityPart}${engagePart} | 逻辑错=${rev.continuityErrors.length} OOC=${rev.oocIssues.length} 废话点=${rev.bloatIssues.length} 机械点=${rev.naturalnessIssues.length}${engageIssPart}`,
         );
         break;
       }

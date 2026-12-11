@@ -1349,6 +1349,24 @@ export function ReaderView({
                 </div>
               </div>
 
+              {(typeof detail.review.criticReview.clarityScore === "number" ||
+                typeof detail.review.criticReview.engagementScore === "number") && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+                    <div className={palette.muted}>剧情清晰度</div>
+                    <div className="mt-0.5 text-lg font-bold text-sky-600">
+                      {detail.review.criticReview.clarityScore ?? "-"}
+                    </div>
+                  </div>
+                  <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+                    <div className={palette.muted}>矛盾 / 爽感</div>
+                    <div className="mt-0.5 text-lg font-bold text-rose-600">
+                      {detail.review.criticReview.engagementScore ?? "-"}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className={`rounded-xl border p-3 ${palette.border}`}>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="font-semibold">LineEditor 定点精修</span>
@@ -1389,6 +1407,22 @@ export function ReaderView({
                       ))}
                     </ul>
                   )}
+                </div>
+              )}
+
+              {(detail.review.criticReview.engagementIssues?.length ?? 0) > 0 && (
+                <div className={`rounded-xl border p-3 ${palette.border}`}>
+                  <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 爽感 / 衔接问题</div>
+                  <ul className="space-y-2">
+                    {detail.review.criticReview.engagementIssues!.map((eng, i) => (
+                      <li key={i} className="leading-relaxed">
+                        <span className="font-medium text-sky-700">
+                          [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}{eng.type}]
+                        </span>{" "}
+                        {eng.fixAdvice}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -1445,6 +1479,25 @@ export function ReaderView({
           {detail.beats && (
             <div className={`mt-4 rounded-xl border p-3 text-xs ${palette.border}`}>
               <div className="mb-2 font-semibold">本章 L3 细纲节拍（{detail.beats.beats.length}）</div>
+              {(detail.beats.openingBridge ||
+                detail.beats.coreConflict ||
+                detail.beats.midChapterTurn ||
+                detail.beats.payoffPoint) && (
+                <div className={`mb-2.5 space-y-1 border-b pb-2.5 text-[11px] leading-relaxed ${palette.border}`}>
+                  {detail.beats.openingBridge && (
+                    <div><strong>承上衔接：</strong>{detail.beats.openingBridge}</div>
+                  )}
+                  {detail.beats.coreConflict && (
+                    <div className="text-rose-600"><strong>核心矛盾：</strong>{detail.beats.coreConflict}</div>
+                  )}
+                  {detail.beats.midChapterTurn && (
+                    <div className="text-amber-700"><strong>中段加速：</strong>{detail.beats.midChapterTurn}</div>
+                  )}
+                  {detail.beats.payoffPoint && (
+                    <div className="text-emerald-700"><strong>爽点兑现：</strong>{detail.beats.payoffPoint}</div>
+                  )}
+                </div>
+              )}
               <ol className="space-y-2">
                 {detail.beats.beats.map((b) => (
                   <li key={b.order} className="leading-relaxed">

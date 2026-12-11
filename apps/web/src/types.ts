@@ -1,5 +1,21 @@
 export type ReadingTheme = "light" | "sepia" | "dark";
 export type FontSize = "sm" | "md" | "lg";
+export type NarrativeMode = "engaging_plot" | "high_payoff" | "literary_suspense";
+
+export interface StoryProposalItem {
+  id: string;
+  angleLabel: string;
+  suggestedTitle: string;
+  suggestedGenre: string;
+  recommendedNarrativeMode: NarrativeMode;
+  hookPitch: string;
+  worldFlavor: string;
+  protagonistSetup: string;
+  conflictAndRevealStrategy: string;
+  openingThreeChapters: string[];
+  volumeArcs: string[];
+  toneKeywords: string[];
+}
 
 export interface JobSnapshot {
   jobId: string;
@@ -53,6 +69,11 @@ export interface ChapterBeatsData {
   endingType: string;
   emotionalBeat?: string;
   conflictPattern: string;
+  openingBridge?: string;
+  coreConflict?: string;
+  protagonistGoal?: string;
+  midChapterTurn?: string;
+  payoffPoint?: string;
   chapterHook?: string;
   forbiddenClosingMotifs?: string[];
   featuredCharacters: string[];
@@ -313,6 +334,8 @@ export interface ChapterListItem {
   linterScore: number | null;
   criticScore: number | null;
   naturalnessScore: number | null;
+  clarityScore?: number | null;
+  engagementScore?: number | null;
   lineEditorDecision: string | null;
 }
 
@@ -327,7 +350,11 @@ export interface NovelOverview {
     volumeClosingWindow: number;
     openEnding: boolean;
     limits: { maxBudgetUsd: number; maxRewritesPerChapter: number };
-    style: { pov: string; targetWords: { min: number; ideal: number; max: number } };
+    style: {
+      pov: string;
+      narrativeMode?: NarrativeMode;
+      targetWords: { min: number; ideal: number; max: number };
+    };
   };
   runState: {
     currentChapter: number;
@@ -432,6 +459,8 @@ export interface ChapterDetail {
       pass: boolean;
       overallScore: number;
       naturalnessScore: number;
+      clarityScore?: number;
+      engagementScore?: number;
       continuityErrors: Array<{
         severity: string;
         paragraphIndex?: number;
@@ -450,6 +479,12 @@ export interface ChapterDetail {
         type: string;
         quote: string;
         polishAdvice: string;
+      }>;
+      engagementIssues?: Array<{
+        paragraphIndex?: number;
+        type: string;
+        quote?: string;
+        fixAdvice: string;
       }>;
       revisionInstructions: string;
     };

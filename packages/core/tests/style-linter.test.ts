@@ -266,4 +266,57 @@ describe("Bidirectional StyleLinter & Rolling Banlist", () => {
     expect(wl).toContain("不予赔付");
     expect(wl).toContain("赔付结论");
   });
+
+  it("catches deadpan silence avoidance tics (没吭声/没答/停了一拍/沉默了几秒) in narration", () => {
+    const deadpan =
+      makeCleanLivelyParagraphs() +
+      "\n\n沈迟没吭声，停了一拍，又沉默了几秒，还是没答。对方问第二遍，他又顿了一拍，依然没吭声，最后只是没答。";
+    const report = lintChapter({
+      body: deadpan,
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "沈迟", "三号泊位", "仁济医院"],
+    });
+    expect(report.metrics.microTicCount).toBeGreaterThan(6);
+    expect(report.issues.some((i) => i.code === "micro_tic_over_budget")).toBe(true);
+  });
+
+  it("splits Western compound character names on middle-dots (e.g. 塞德里克·灰盾) into whitelist parts", () => {
+    const wl = extractEntityWhitelist([
+      {
+        id: "char_sedric",
+        name: "塞德里克·灰盾",
+        gender: "male",
+        aliases: ["灰盾"],
+        role: "protagonist",
+        status: "alive",
+        location: "灰港·旧渠",
+        personalityCore: "冷静",
+        speechStyle: "短句",
+        voiceSamples: ["我认账。"],
+        currentGoal: "救妹妹",
+        inventory: [],
+        knownFacts: [],
+        relationships: {},
+        lastAppearedChapter: 1,
+      },
+    ]);
+    expect(wl).toContain("塞德里克·灰盾");
+    expect(wl).toContain("塞德里克");
+    expect(wl).toContain("灰盾");
+    expect(wl).toContain("灰港");
+    expect(wl).toContain("旧渠");
+
+    const body =
+      makeCleanLivelyParagraphs() +
+      "\n\n塞德里克推开木门，塞德里克拔出旧剑，塞德里克盯住铁钩，塞德里克走上鱼市秤台，塞德里克举起右手。";
+    const report = lintChapter({
+      body,
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: [...wl, "陈砚", "三号泊位", "仁济医院"],
+    });
+    expect(report.issues.some((i) => i.snippet.includes("塞德里克"))).toBe(false);
+    expect(report.issues.some((i) => i.snippet.includes("德里克"))).toBe(false);
+  });
 });

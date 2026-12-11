@@ -240,6 +240,23 @@ describe("Story Forge HTTP/SSE Server API", () => {
     });
     expect(modelSaveRes.status).toBe(200);
 
+    // 6c-2. Update novel narrativeMode live via PUT /api/novels/:slug/style
+    const styleSaveRes = await app.request("/api/novels/demo-book/style", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ narrativeMode: "high_payoff" }),
+    });
+    expect(styleSaveRes.status).toBe(200);
+    const styleSavedData = (await styleSaveRes.json()) as {
+      ok: boolean;
+      style: { narrativeMode: string };
+    };
+    expect(styleSavedData.style.narrativeMode).toBe("high_payoff");
+    const overviewAfterStyle = (await (await app.request("/api/novels/demo-book")).json()) as {
+      config: { style: { narrativeMode: string } };
+    };
+    expect(overviewAfterStyle.config.style.narrativeMode).toBe("high_payoff");
+
     // 6d. Layered Director Notes, Canonical Facts & Chapter Beats Co-Creation APIs
     const addNoteRes = await app.request("/api/novels/demo-book/director-notes", {
       method: "POST",
@@ -943,5 +960,196 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(ovData.readingProgress?.chapterNumber).toBe(1);
     expect(ovData.readingProgress?.paragraphIndex).toBe(4);
     expect(ovData.readingProgress?.maxChapterRead).toBe(3);
+  });
+
+  it("generates multi-category proposals via POST /api/novels/proposals and forwards selectedProposal on init", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-proposals-server-"));
+    tempDirs.push(tmpRoot);
+    const novelsDir = path.join(tmpRoot, "novels");
+    await fs.mkdir(novelsDir, { recursive: true });
+
+    const seenLabels: string[] = [];
+    let architectInitPrompt = "";
+
+    const app = createServerApp({
+      novelsRootDir: novelsDir,
+      env: { DEEPSEEK_API_KEY: "sk-test-fake" },
+      gatewayFactory: () => {
+        const usage = {
+          totalPromptTokens: 200,
+          totalCacheHitTokens: 0,
+          totalCompletionTokens: 200,
+          estimatedCostUsd: 0.0005,
+        };
+        return {
+          setEventListener() {},
+          getUsage: () => ({ ...usage }),
+          loadUsage() {},
+          async complete(req) {
+            const label = req.label ?? req.role;
+            seenLabels.push(label);
+            if (label === "architect:proposals") {
+              return {
+                content: JSON.stringify({
+                  proposals: [
+                    {
+                      id: "p1",
+                      angleLabel: "铁血争霸流",
+                      suggestedTitle: "碎冠战纪",
+                      suggestedGenre: "西幻群像战争",
+                      recommendedNarrativeMode: "engaging_plot",
+                      hookPitch: "战乱大陆上无名佣兵得赐雷枪掀翻公国",
+                      worldFlavor: "公国割据、骑士团混战",
+                      protagonistSetup: "边境悍卒，不服就干",
+                      conflictAndRevealStrategy: "前期战场打爽，后期借异变侧面显现代价",
+                      openingThreeChapters: ["第1章：血战断桥", "第2章：夜袭粮营", "第3章：阵前斩将"],
+                      volumeArcs: ["第一卷：边城燃火", "第二卷：公国洗牌"],
+                      toneKeywords: ["铁血", "战场", "群像"],
+                    },
+                    {
+                      id: "p2",
+                      angleLabel: "诡谲猎巫流",
+                      suggestedTitle: "黑钟异徒",
+                      suggestedGenre: "暗黑西幻",
+                      recommendedNarrativeMode: "high_payoff",
+                      hookPitch: "被审判庭追杀的炼金学徒靠神赐奇能反杀主教",
+                      worldFlavor: "教廷猎巫与地下秘会暗战",
+                      protagonistSetup: "机警狠辣的逃亡学徒",
+                      conflictAndRevealStrategy: "前期反杀脱困，后期才知神明选人的残酷用意",
+                      openingThreeChapters: ["第1章：火刑架逃生", "第2章：反猎审判官", "第3章：炸毁圣堂地牢"],
+                      volumeArcs: ["第一卷：异端反击", "第二卷：圣城崩塌"],
+                      toneKeywords: ["暗黑", "反杀", "高能"],
+                    },
+                  ],
+                }),
+                promptTokens: 200,
+                cacheHitTokens: 0,
+                completionTokens: 200,
+                estimatedCostUsd: 0.0005,
+                durationMs: 5,
+              };
+            }
+            if (label === "architect:init") {
+              architectInitPrompt = req.messages.map((m) => m.content).join("\n");
+              return {
+                content: JSON.stringify({
+                  worldMarkdown: "# 碎冠大陆\n\n公国割据、教廷裂变，幕后神明从不下场，只向凡人投下诡谲能力，深层反噬在中后期逐步浮现。",
+                  styleGuideMarkdown: "# 文风\n\n冷硬利落、动作驱动、剧情清晰直给，人物各有声线。",
+                  bookOutline: {
+                    premise: "战乱大陆上无名佣兵掀翻公国",
+                    theme: "野心与代价",
+                    protagonistArc: "从边卒到搅动大陆的执棋者",
+                    endingAnchor: "重塑大陆格局",
+                    volumes: [
+                      { volumeNumber: 1, title: "边城燃火", chapterRange: [1, 5], goal: "守城反攻", climax: "阵前斩将", keyTurningPoint: "发现异变代价" },
+                    ],
+                  },
+                  firstVolumeOutline: {
+                    volumeNumber: 1,
+                    title: "边城燃火",
+                    mainConflict: "公国联军围城",
+                    milestones: [],
+                    chapterSketches: [
+                      { chapterNumber: 1, workingTitle: "血战断桥", summary: "断桥迎敌觉醒异能", conflictPattern: "绝境反杀" },
+                    ],
+                  },
+                  initialCharacters: [
+                    {
+                      id: "char_hero",
+                      name: "罗兰",
+                      gender: "male",
+                      aliases: [],
+                      role: "protagonist",
+                      status: "alive",
+                      location: "断桥堡",
+                      personalityCore: "果断狠辣",
+                      speechStyle: "短促军伍腔",
+                      voiceSamples: ["退后一步算我输。", "火把举高点。"],
+                      currentGoal: "守住断桥",
+                      inventory: ["长枪"],
+                      knownFacts: ["敌军压境"],
+                      relationships: {},
+                      lastAppearedChapter: 0,
+                    },
+                    {
+                      id: "char_foe",
+                      name: "巴顿",
+                      gender: "male",
+                      aliases: [],
+                      role: "antagonist",
+                      status: "alive",
+                      location: "南岸营地",
+                      personalityCore: "傲慢残忍",
+                      speechStyle: "居高临下",
+                      voiceSamples: ["天黑前踏平这里。", "一个不留。"],
+                      currentGoal: "攻破断桥",
+                      inventory: ["重剑"],
+                      knownFacts: ["守军缺粮"],
+                      relationships: {},
+                      lastAppearedChapter: 0,
+                    },
+                  ],
+                  initialTimeline: { currentDay: 1, timeOfDay: "黄昏", seasonOrDate: "深秋" },
+                  whitelistEntities: ["断桥堡", "罗兰"],
+                }),
+                promptTokens: 300,
+                cacheHitTokens: 0,
+                completionTokens: 400,
+                estimatedCostUsd: 0.001,
+                durationMs: 5,
+              };
+            }
+            return {
+              content: "{}",
+              promptTokens: 10,
+              cacheHitTokens: 0,
+              completionTokens: 10,
+              estimatedCostUsd: 0,
+              durationMs: 1,
+            };
+          },
+        };
+      },
+    });
+
+    const propRes = await app.request("/api/novels/proposals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        idea: "西幻乱世，神明不下场把超凡能力随机撒向各路凡人",
+        genre: "西幻群像",
+      }),
+    });
+    expect(propRes.status).toBe(200);
+    const propData = (await propRes.json()) as {
+      proposals: Array<{ id: string; angleLabel: string; suggestedTitle: string; suggestedGenre: string; hookPitch: string }>;
+    };
+    expect(propData.proposals).toHaveLength(2);
+    expect(seenLabels).toContain("architect:proposals");
+
+    const chosen = propData.proposals[0]!;
+    const createRes = await app.request("/api/novels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "shattered-crown",
+        title: chosen.suggestedTitle,
+        genre: chosen.suggestedGenre,
+        premise: chosen.hookPitch,
+        targetTotalChapters: 5,
+        chaptersPerVolume: 5,
+        selectedProposal: chosen,
+      }),
+    });
+    expect(createRes.status).toBe(202);
+
+    // Wait briefly for async init job to complete
+    for (let i = 0; i < 30; i++) {
+      const ov = await app.request("/api/novels/shattered-crown");
+      if (ov.status === 200) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(architectInitPrompt).toContain("铁血争霸流");
+    expect(architectInitPrompt).toContain("战乱大陆上无名佣兵得赐雷枪掀翻公国");
   });
 });

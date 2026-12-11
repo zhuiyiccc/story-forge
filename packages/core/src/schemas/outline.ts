@@ -1,4 +1,24 @@
 import { z } from "zod";
+import { NarrativeModeSchema } from "./config.js";
+
+export const StoryProposalSchema = z.object({
+  id: z.string().min(1),
+  angleLabel: z.string().min(1),
+  suggestedTitle: z.string().min(1),
+  suggestedGenre: z.string().min(1),
+  recommendedNarrativeMode: NarrativeModeSchema.default("engaging_plot"),
+  hookPitch: z.string().min(1),
+  worldFlavor: z.string().min(1),
+  protagonistSetup: z.string().min(1),
+  conflictAndRevealStrategy: z.string().min(1),
+  openingThreeChapters: z.array(z.string().min(1)).min(1).max(3),
+  volumeArcs: z.array(z.string().min(1)).min(1).max(6),
+  toneKeywords: z.array(z.string().min(1)).min(2).max(6),
+});
+
+export const StoryProposalBatchSchema = z.object({
+  proposals: z.array(StoryProposalSchema).min(2).max(4),
+});
 
 export const OpeningTypeSchema = z.enum([
   "action",
@@ -86,6 +106,11 @@ export const ChapterBeatsSchema = z.object({
   endingType: EndingTypeSchema,
   emotionalBeat: EmotionalBeatSchema.default("buildup"),
   conflictPattern: z.string().min(1),
+  openingBridge: z.string().optional(),
+  coreConflict: z.string().optional(),
+  protagonistGoal: z.string().optional(),
+  midChapterTurn: z.string().optional(),
+  payoffPoint: z.string().optional(),
   chapterHook: z.string().optional(),
   forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
@@ -126,6 +151,8 @@ export const ArcAuditReportSchema = z.object({
     .default([]),
 });
 
+export type StoryProposal = z.infer<typeof StoryProposalSchema>;
+export type StoryProposalBatch = z.infer<typeof StoryProposalBatchSchema>;
 export type OpeningType = z.infer<typeof OpeningTypeSchema>;
 export type EndingType = z.infer<typeof EndingTypeSchema>;
 export type EmotionalBeat = z.infer<typeof EmotionalBeatSchema>;

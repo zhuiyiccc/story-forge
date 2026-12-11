@@ -25,7 +25,8 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
     "summary": "150-300字紧凑客观剧情摘要",
     "keyEvents": ["关键事件1", "关键事件2"],
     "unresolvedThreads": ["本章留下的未解悬念或待办"],
-    "closingScenePattern": "10字内概括本章结尾空间与动作道具(如: 办公室撕单/巷口目送/车内收短信)"
+    "closingScenePattern": "10字内概括本章结尾空间与动作道具(如: 办公室撕单/巷口目送/车内收短信)",
+    "endingState": "30-80字写清本章最后一幕具体位置、正在发生的未完动作/对话/悬念，以及明确约定的下一步时间地点，供下一章硬承接"
   },
   "characterUpdates": [
     {
@@ -134,7 +135,7 @@ export async function extractChapterStateDiff(
     "【当前未回收伏笔清单（更新时请使用精确 id）】",
     openFs || "无",
     "",
-    "【当前已确立的全书硬事实账本（勿重复新增，仅在变更/推翻时用 canonicalFactsSupersede）】",
+    "【当前已确立的全书硬事实档案（勿重复新增，仅在变更/推翻时用 canonicalFactsSupersede）】",
     activeCanonicalFacts || "无",
     "",
     `================ 第 ${input.beats.chapterNumber} 章《${input.beats.title}》终稿正文 ================`,

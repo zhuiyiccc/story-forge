@@ -2,6 +2,49 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const TTS_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+const MAX_TTS_AUDIO_BYTES = 25 * 1024 * 1024;
+
+function isPrivateOrMetadataHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    h === "localhost" ||
+    h === "0.0.0.0" ||
+    h === "::1" ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) {
+    return true;
+  }
+  const m172 = h.match(/^172\.(\d{1,3})\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  const m100 = h.match(/^100\.(\d{1,3})\./);
+  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
+  if (/^(?:fc|fd|fe80:)/i.test(h)) return true;
+  return false;
+}
+
+function assertSafeSecondaryAudioUrl(rawUrl: string, allowLoopbackHttp: boolean): void {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error("语音接口返回的音频下载 URL 格式非法");
+  }
+  const host = u.hostname.toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (allowLoopbackHttp && isLoopback && (u.protocol === "http:" || u.protocol === "https:")) {
+    return;
+  }
+  if (u.protocol !== "https:") {
+    throw new Error("安全拦截：远程语音下载 URL 必须使用 HTTPS 协议");
+  }
+  if (isPrivateOrMetadataHost(host)) {
+    throw new Error("安全拦截：已拒绝访问内网或云元数据地址的音频下载 URL");
+  }
+}
 
 function isHttpOrHttpsUrl(raw: string): boolean {
   try {
@@ -369,6 +412,9 @@ export async function synthesizeSpeechAsset(options: {
       if (audioBase64) {
         const data = Buffer.from(audioBase64, "base64");
         if (data.length === 0) throw new Error("百炼语音接口返回空音频数据");
+        if (data.length > MAX_TTS_AUDIO_BYTES) {
+          throw new Error("百炼语音接口返回的音频体积超过 25MB 安全上限");
+        }
         const detected = detectAudioFormat(data, "audio/wav");
         return { data, ...detected };
       }
@@ -377,13 +423,21 @@ export async function synthesizeSpeechAsset(options: {
       if (!audioUrl) {
         throw new Error("百炼语音接口未返回音频 URL 或数据，请检查模型名与音色名称。");
       }
+      assertSafeSecondaryAudioUrl(audioUrl, isLocal);
 
-      const dl = await fetchImpl(audioUrl, { signal: controller.signal });
+      const dl = await fetchImpl(audioUrl, { signal: controller.signal, redirect: "error" });
       if (!dl.ok) {
         throw new Error(`下载百炼语音音频失败 (HTTP ${dl.status})`);
       }
+      const declaredLen = Number.parseInt(dl.headers.get("content-length") ?? "0", 10);
+      if (declaredLen > MAX_TTS_AUDIO_BYTES) {
+        throw new Error("下载的语音音频超过 25MB 安全上限");
+      }
       const data = Buffer.from(await dl.arrayBuffer());
       if (data.length === 0) throw new Error("下载到的语音音频为空");
+      if (data.length > MAX_TTS_AUDIO_BYTES) {
+        throw new Error("下载的语音音频超过 25MB 安全上限");
+      }
       const detected = detectAudioFormat(data, dl.headers.get("content-type") ?? undefined);
       return { data, ...detected };
     }
@@ -431,6 +485,9 @@ export async function synthesizeSpeechAsset(options: {
     const data = Buffer.from(await res.arrayBuffer());
     if (data.length === 0) {
       throw new Error("语音合成接口返回了空音频文件");
+    }
+    if (data.length > MAX_TTS_AUDIO_BYTES) {
+      throw new Error("语音合成接口返回的音频超过 25MB 安全上限");
     }
 
     const detected = detectAudioFormat(data, contentType);

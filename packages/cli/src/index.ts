@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import dotenv from "dotenv";
 import pc from "picocolors";
 import {
+  DEFAULT_TIER1_CLICHES,
+  DEFAULT_TIER2_CLICHES,
   FileSystemNovelRepository,
   OpenAICompatibleGateway,
   StoryOrchestrator,
   StyleConfigSchema,
+  buildDynamicRollingBanlist,
   createDefaultNovelConfig,
+  extractEntityWhitelist,
   generateStoryProposals,
   lintChapter,
 } from "@story-forge/core";
@@ -17,12 +22,67 @@ import { createCliEventRenderer } from "./renderer.js";
 
 dotenv.config();
 
+const CLI_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SLUG_REGEX = /^[a-z0-9-]+$/;
+
+function resolveCliVersion(): string {
+  const candidates = [
+    path.resolve(CLI_DIR, "../../../apps/desktop/package.json"),
+    path.resolve(CLI_DIR, "../../../apps/server/package.json"),
+    path.resolve(CLI_DIR, "../package.json"),
+  ];
+  for (const fp of candidates) {
+    if (!existsSync(fp)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(fp, "utf8")) as { version?: string };
+      if (pkg.version) return pkg.version;
+    } catch {
+      // ignore and try next candidate
+    }
+  }
+  return "0.7.0";
+}
+
+function parseIntArg(raw: unknown, flag: string, min: number, max?: number): number {
+  const str = String(raw ?? "").trim();
+  if (!/^-?\d+$/.test(str)) {
+    throw new Error(`参数 ${flag} 必须为整数（收到 "${str}"）`);
+  }
+  const val = Number.parseInt(str, 10);
+  if (!Number.isSafeInteger(val) || val < min || (max !== undefined && val > max)) {
+    const range = max !== undefined ? `${min}–${max}` : `>= ${min}`;
+    throw new Error(`参数 ${flag} 超出允许范围（需满足 ${range}，收到 ${val}）`);
+  }
+  return val;
+}
+
+function parsePositiveFloatArg(raw: unknown, flag: string): number {
+  const str = String(raw ?? "").trim();
+  const val = Number(str);
+  if (!str || !Number.isFinite(val) || val <= 0) {
+    throw new Error(`参数 ${flag} 必须为大于 0 的有效数字（收到 "${str}"）`);
+  }
+  return val;
+}
+
+function parseEnumArg<T extends string>(
+  raw: unknown,
+  flag: string,
+  allowed: readonly T[],
+): T {
+  const str = String(raw ?? "").trim();
+  if ((allowed as readonly string[]).includes(str)) {
+    return str as T;
+  }
+  throw new Error(`参数 ${flag} 无效（收到 "${str}"，允许值：${allowed.join(" | ")}）`);
+}
+
 const program = new Command();
 
 program
   .name("story-forge")
-  .description("本地优先、核壳分离的中长篇中文小说全自动创作 Agent（TypeScript + DeepSeek）")
-  .version("0.1.0");
+  .description("本地优先、核壳分离的中长篇中文小说全自动创作 Agent（TypeScript + 多模型路由）")
+  .version(resolveCliVersion());
 
 program
   .command("proposals")
@@ -37,13 +97,16 @@ program
   .option("--model <model>", "提案生成模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
   .option("--base-url <url>", "OpenAI 兼容 API Base URL", process.env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com")
   .action(async (opts) => {
+    const totalChapters = parseIntArg(opts.chapters, "--chapters", 3, 2000);
+    const volSize = parseIntArg(opts.volSize, "--vol-size", 3, 100);
+    const count = parseIntArg(opts.count, "--count", 2, 4);
     const config = createDefaultNovelConfig({
       slug: "proposal-cli",
       title: opts.title ?? "未命名企划",
       genre: opts.genre ?? "待定",
       premise: opts.idea,
-      targetTotalChapters: Number.parseInt(opts.chapters, 10),
-      chaptersPerVolume: Number.parseInt(opts.volSize, 10),
+      targetTotalChapters: totalChapters,
+      chaptersPerVolume: volSize,
       baseURL: opts.baseUrl,
       fastModel: opts.model,
       proModel: opts.model,
@@ -59,7 +122,7 @@ program
       title: opts.title,
       targetTotalChapters: config.targetTotalChapters,
       chaptersPerVolume: config.chaptersPerVolume,
-      count: Number.parseInt(opts.count, 10),
+      count,
       refinementHint: opts.hint,
       role: "outliner",
     });
@@ -94,7 +157,22 @@ program
   .option("--dir <path>", "小说项目根目录（默认 ./novels/<slug>）")
   .option("-v, --verbose", "打印每次 LLM 调用的 Token、缓存命中率与耗时", false)
   .action(async (opts) => {
-    const projectDir = path.resolve(opts.dir ?? path.join("novels", opts.slug));
+    const slug = String(opts.slug ?? "").trim();
+    if (!SLUG_REGEX.test(slug)) {
+      throw new Error(`参数 --slug 格式非法（仅允许小写字母、数字和连字符，收到 "${slug}"）`);
+    }
+    const totalChapters = parseIntArg(opts.chapters, "--chapters", 3, 2000);
+    const volSize = parseIntArg(opts.volSize, "--vol-size", 3, 100);
+    const serialMode = parseEnumArg(opts.serial, "--serial", ["fixed", "ongoing"] as const);
+    const pov = parseEnumArg(opts.pov, "--pov", ["third_limited", "first_person"] as const);
+    const narrativeMode = parseEnumArg(opts.mode, "--mode", [
+      "engaging_plot",
+      "high_payoff",
+      "literary_suspense",
+    ] as const);
+    const maxBudgetUsd = parsePositiveFloatArg(opts.budget, "--budget");
+
+    const projectDir = path.resolve(opts.dir ?? path.join("novels", slug));
     const repo = new FileSystemNovelRepository(projectDir);
     if (await repo.exists()) {
       console.error(pc.red(`目录 ${projectDir} 已存在小说配置，请更换 --slug 或 --dir。`));
@@ -102,24 +180,20 @@ program
       return;
     }
 
-    const narrativeMode =
-      opts.mode === "high_payoff" || opts.mode === "literary_suspense"
-        ? opts.mode
-        : "engaging_plot";
     const config = createDefaultNovelConfig({
-      slug: opts.slug,
+      slug,
       title: opts.title,
       genre: opts.genre,
       premise: opts.premise,
-      targetTotalChapters: Number.parseInt(opts.chapters, 10),
-      chaptersPerVolume: Number.parseInt(opts.volSize, 10),
-      serialMode: opts.serial === "ongoing" ? "ongoing" : "fixed",
-      pov: opts.pov === "first_person" ? "first_person" : "third_limited",
+      targetTotalChapters: totalChapters,
+      chaptersPerVolume: volSize,
+      serialMode,
+      pov,
       narrativeMode,
       baseURL: opts.baseUrl,
       fastModel: opts.modelFast,
       proModel: opts.modelPro,
-      maxBudgetUsd: Number.parseFloat(opts.budget),
+      maxBudgetUsd,
     });
 
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
@@ -150,9 +224,10 @@ program
       return;
     }
 
+    const chaptersToRun = parseIntArg(opts.chapters, "--chapters", 1, 2000);
     const config = await repo.readConfig();
-    if (opts.budget) {
-      config.limits.maxBudgetUsd = Number.parseFloat(opts.budget);
+    if (opts.budget !== undefined) {
+      config.limits.maxBudgetUsd = parsePositiveFloatArg(opts.budget, "--budget");
     }
 
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
@@ -160,7 +235,7 @@ program
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
 
     const summary = await orchestrator.runChapters({
-      chapters: Number.parseInt(opts.chapters, 10),
+      chapters: chaptersToRun,
       resume: Boolean(opts.resume),
       outlineOnly: Boolean(opts.outlineOnly),
       directorNote: opts.note ? String(opts.note) : undefined,
@@ -217,15 +292,24 @@ program
       process.exitCode = 1;
       return;
     }
+    const addVolumes =
+      opts.addVolumes !== undefined
+        ? parseIntArg(opts.addVolumes, "--add-volumes", 1, 50)
+        : undefined;
+    const newTargetTotalChapters =
+      opts.chapters !== undefined ? parseIntArg(opts.chapters, "--chapters", 3, 2000) : undefined;
+    const serialMode =
+      opts.serial !== undefined
+        ? parseEnumArg(opts.serial, "--serial", ["fixed", "ongoing"] as const)
+        : undefined;
     const config = await repo.readConfig();
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
     const res = await orchestrator.extendNovel({
-      addVolumes: opts.addVolumes ? Number.parseInt(opts.addVolumes, 10) : undefined,
-      newTargetTotalChapters: opts.chapters ? Number.parseInt(opts.chapters, 10) : undefined,
-      serialMode:
-        opts.serial === "ongoing" || opts.serial === "fixed" ? opts.serial : undefined,
+      addVolumes,
+      newTargetTotalChapters,
+      serialMode,
       directionHint: opts.hint ? String(opts.hint) : undefined,
       planNextSagaNow: Boolean(opts.planNow),
       onEvent: renderer,
@@ -306,8 +390,13 @@ program
   .requiredOption("--to <chapterNumber>", "目标回滚章节号（0 表示回滚到刚 init 完的初始状态）")
   .action(async (projectDirArg: string, opts) => {
     const projectDir = path.resolve(projectDirArg);
-    const target = Number.parseInt(opts.to, 10);
+    const target = parseIntArg(opts.to, "--to", 0, 2000);
     const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
     await repo.rollbackToChapter(target);
     console.log(pc.green(`✔ 已安全回滚至第 ${target} 章快照，下次将从第 ${target + 1} 章重新开始。`));
   });
@@ -320,10 +409,16 @@ program
   .option("--out <filePath>", "输出文件路径")
   .action(async (projectDirArg: string, opts) => {
     const projectDir = path.resolve(projectDirArg);
-    const fmt = opts.format === "md" ? "md" : opts.format === "epub" ? "epub" : "txt";
+    const fmt = parseEnumArg(opts.format, "--format", ["txt", "md", "epub"] as const);
     const repo = new FileSystemNovelRepository(projectDir);
+    if (!(await repo.exists())) {
+      console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
+      process.exitCode = 1;
+      return;
+    }
     const config = await repo.readConfig();
     const outPath = path.resolve(opts.out ?? path.join(projectDir, `${config.slug}.${fmt}`));
+    await fs.mkdir(path.dirname(outPath), { recursive: true });
     if (fmt === "epub") {
       const buf = await repo.exportEpub();
       await fs.writeFile(outPath, buf);
@@ -346,26 +441,80 @@ program
     let body = "";
     let styleConfig = StyleConfigSchema.parse({});
     let whitelist: string[] = [];
+    let beatCount: number | undefined;
+    let rollingBanlist: string[] = [];
     let recentChapters: Array<{ chapterNumber: number; body: string }> = [];
+    let recentChapterEndings: Array<{ chapterNumber: number; tail: string }> = [];
 
     if (stat.isDirectory()) {
       const repo = new FileSystemNovelRepository(targetPath);
+      if (!(await repo.exists())) {
+        console.error(pc.red(`未在 ${targetPath} 找到 novel.config.yaml`));
+        process.exitCode = 1;
+        return;
+      }
       const config = await repo.readConfig();
       styleConfig = config.style;
-      const chars = await repo.readCharacters();
-      whitelist = chars.map((c) => c.name);
-      const nums = await repo.listChapterNumbers();
-      const chNum = opts.chapter ? Number.parseInt(opts.chapter, 10) : nums[nums.length - 1];
+      const [chars, bookOutline, foreshadowing, canonicalFacts, nums] = await Promise.all([
+        repo.readCharacters(),
+        repo.readBookOutline().catch(() => undefined),
+        repo.readForeshadowing(),
+        repo.readCanonicalFacts(),
+        repo.listChapterNumbers(),
+      ]);
+      whitelist = extractEntityWhitelist(
+        chars,
+        config.style.antiRepetition.customWhitelistEntities,
+        { bookOutline, foreshadowing, canonicalFacts },
+      );
+      const chNum =
+        opts.chapter !== undefined
+          ? parseIntArg(opts.chapter, "--chapter", 1, 2000)
+          : nums[nums.length - 1];
       if (!chNum) {
         console.error(pc.red("项目中尚无已提交章节。"));
         process.exitCode = 1;
         return;
       }
-      body = (await repo.readChapterText(chNum)) ?? "";
-      for (const prev of nums.filter((n) => n < chNum && n >= chNum - 5)) {
-        const prevBody = await repo.readChapterText(prev);
-        if (prevBody) recentChapters.push({ chapterNumber: prev, body: prevBody });
+      const [loadedBody, beats] = await Promise.all([
+        repo.readChapterText(chNum),
+        repo.readChapterBeats(chNum),
+      ]);
+      if (loadedBody === null) {
+        console.error(pc.red(`第 ${chNum} 章正文不存在。`));
+        process.exitCode = 1;
+        return;
       }
+      body = loadedBody;
+      beatCount = beats?.beats.length;
+
+      const banWindow = config.style.antiRepetition.rollingBanWindowChapters;
+      const endWindow = config.style.antiRepetition.endingEchoWindowChapters;
+      const maxWin = Math.max(banWindow, endWindow);
+      for (const prev of nums.filter((n) => n < chNum && n >= chNum - maxWin)) {
+        const prevBody = await repo.readChapterText(prev);
+        if (!prevBody) continue;
+        if (prev >= chNum - banWindow) {
+          recentChapters.push({ chapterNumber: prev, body: prevBody });
+        }
+        if (prev >= chNum - endWindow) {
+          recentChapterEndings.push({
+            chapterNumber: prev,
+            tail: prevBody.trim().slice(-180),
+          });
+        }
+      }
+      const staticKnown = [
+        ...DEFAULT_TIER1_CLICHES,
+        ...DEFAULT_TIER2_CLICHES,
+        ...config.style.antiRepetition.extraBannedPhrases,
+      ];
+      rollingBanlist = buildDynamicRollingBanlist(
+        recentChapters.map((c) => c.body),
+        whitelist,
+        config.style.antiRepetition.rollingBanTopK,
+        staticKnown,
+      );
     } else {
       body = await fs.readFile(targetPath, "utf8");
     }
@@ -373,8 +522,11 @@ program
     const report = lintChapter({
       body,
       styleConfig,
+      beatCount,
       whitelistEntities: whitelist,
+      rollingBanlist,
       recentChapters,
+      recentChapterEndings,
     });
 
     const badge =
@@ -433,17 +585,22 @@ program
     }
 
     if (opts.add) {
-      const scope =
-        opts.scope === "global" || opts.scope === "volume" ? opts.scope : "chapter";
+      const scope = parseEnumArg(opts.scope, "--scope", [
+        "global",
+        "volume",
+        "chapter",
+      ] as const);
       const runState = await repo.readRunState();
       const targetChapter =
         scope === "chapter"
-          ? opts.chapter
-            ? Number.parseInt(opts.chapter, 10)
+          ? opts.chapter !== undefined
+            ? parseIntArg(opts.chapter, "--chapter", 1, 2000)
             : runState.completedChapters + 1
           : undefined;
       const targetVolume =
-        scope === "volume" && opts.volume ? Number.parseInt(opts.volume, 10) : undefined;
+        scope === "volume" && opts.volume !== undefined
+          ? parseIntArg(opts.volume, "--volume", 1, 200)
+          : undefined;
       const id = `dir_${Date.now().toString(36)}`;
       notes.push({
         id,
@@ -485,8 +642,13 @@ program
   .option("--mode <mode>", "修订模式（polish | rewrite）", "polish")
   .option("--no-resync", "修订后不自动重同步状态账本")
   .option("-v, --verbose", "打印每次 LLM 调用明细", false)
-  .action(async (projectDirArg: string, opts) => {
+  .action(async (projectDirArg: string, opts, cmd: Command) => {
     const projectDir = path.resolve(projectDirArg);
+    const chapterNumber = parseIntArg(opts.chapter, "--chapter", 1, 2000);
+    const mode = parseEnumArg(opts.mode, "--mode", ["polish", "rewrite"] as const);
+    const explicitResyncSource = cmd.getOptionValueSource("resync");
+    const resyncState =
+      explicitResyncSource === "cli" ? Boolean(opts.resync) : undefined;
     const repo = new FileSystemNovelRepository(projectDir);
     if (!(await repo.exists())) {
       console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
@@ -499,10 +661,10 @@ program
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
 
     const res = await orchestrator.reviseCommittedChapter({
-      chapterNumber: Number.parseInt(opts.chapter, 10),
+      chapterNumber,
       instruction: String(opts.note),
-      mode: opts.mode === "rewrite" ? "rewrite" : "polish",
-      resyncState: Boolean(opts.resync),
+      mode,
+      resyncState,
       onEvent: renderer,
     });
     console.log(
@@ -528,7 +690,10 @@ program
     }
     const config = await repo.readConfig();
     const runState = await repo.readRunState();
-    const chNum = opts.chapter ? Number.parseInt(opts.chapter, 10) : runState.completedChapters;
+    const chNum =
+      opts.chapter !== undefined
+        ? parseIntArg(opts.chapter, "--chapter", 1, 2000)
+        : runState.completedChapters;
     if (!chNum || chNum < 1) {
       console.error(pc.red("项目中尚无已提交章节。"));
       process.exitCode = 1;

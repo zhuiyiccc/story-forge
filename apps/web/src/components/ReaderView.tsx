@@ -202,6 +202,15 @@ export function ReaderView({
   } | null>(null);
   const detailRef = useRef<ChapterDetail | null>(null);
   detailRef.current = detail;
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const selectedChapterRef = useRef(selectedChapter);
+  selectedChapterRef.current = selectedChapter;
+  const hasChapters = chapters.length > 0;
+  const isEditDirty =
+    editing &&
+    detail !== null &&
+    (editBody !== detail.body || editTitle.trim() !== detail.title);
   const palette = THEME_CLASSES[theme];
 
   const reloadChapter = useCallback(() => {
@@ -221,7 +230,7 @@ export function ReaderView({
   }, []);
 
   useEffect(() => {
-    if (!selectedChapter || chapters.length === 0) {
+    if (!selectedChapter || !hasChapters) {
       setDetail(null);
       return;
     }
@@ -248,7 +257,7 @@ export function ReaderView({
     return () => {
       cancelled = true;
     };
-  }, [slug, selectedChapter, chapters.length, reloadNonce]);
+  }, [slug, selectedChapter, hasChapters, reloadNonce]);
 
   // Global shortcuts: Cmd+K / Ctrl+K for cross-chapter search, Cmd+\ / Ctrl+\ for TOC sidebar
   useEffect(() => {
@@ -353,13 +362,27 @@ export function ReaderView({
         serverSyncTimerRef.current = null;
       }
 
+      const syncToServer = (
+        bodyPayload: Parameters<typeof api.saveReadingProgress>[1],
+        keepalive?: boolean,
+      ) => {
+        void api
+          .saveReadingProgress(slug, bodyPayload, { keepalive })
+          .then((res) => {
+            if (res?.readingProgress?.updatedAt) {
+              saveLocalReadingProgress(slug, res.readingProgress);
+            }
+          })
+          .catch(() => {});
+      };
+
       if (options?.immediateServer) {
-        void api.saveReadingProgress(slug, reqBody, { keepalive: options.keepalive }).catch(() => {});
+        syncToServer(reqBody, options.keepalive);
       } else {
         serverSyncTimerRef.current = window.setTimeout(() => {
           serverSyncTimerRef.current = null;
           if (latestProgressPayloadRef.current) {
-            void api.saveReadingProgress(slug, latestProgressPayloadRef.current).catch(() => {});
+            syncToServer(latestProgressPayloadRef.current);
           }
         }, 650);
       }
@@ -369,6 +392,13 @@ export function ReaderView({
 
   const navigateToChapter = useCallback(
     (num: number, nextTitle?: string) => {
+      if (
+        num !== selectedChapter &&
+        isEditDirty &&
+        !window.confirm("当前章节有未保存的手改内容，确定放弃修改并切换章节吗？")
+      ) {
+        return;
+      }
       shouldRestoreRef.current = false;
       if (num !== selectedChapter) {
         readyToTrackRef.current = false;
@@ -524,6 +554,15 @@ export function ReaderView({
         setScrollPercent(pos.scrollPercent);
         if (!readyToTrackRef.current) return;
 
+        // Stage latest verified in-DOM reading position immediately so rapid tab switches within 220ms can flush it
+        latestProgressPayloadRef.current = {
+          chapterNumber: currentDetail.chapterNumber,
+          chapterTitle: currentDetail.title,
+          scrollPercent: pos.scrollPercent,
+          paragraphIndex: pos.paragraphIndex,
+          maxChapterRead: Math.max(maxChapterRead, currentDetail.chapterNumber),
+        };
+
         if (localSaveTimer !== null) {
           window.clearTimeout(localSaveTimer);
         }
@@ -554,6 +593,12 @@ export function ReaderView({
       if (localSaveTimer !== null) {
         window.clearTimeout(localSaveTimer);
         localSaveTimer = null;
+        if (latestProgressPayloadRef.current) {
+          saveLocalReadingProgress(slug, latestProgressPayloadRef.current);
+          void api
+            .saveReadingProgress(slug, latestProgressPayloadRef.current, { keepalive: true })
+            .catch(() => {});
+        }
       }
       const currentDetail = detailRef.current;
       if (!readyToTrackRef.current || !currentDetail || currentDetail.chapterNumber !== selectedChapter || editing) {
@@ -589,6 +634,12 @@ export function ReaderView({
       if (localSaveTimer !== null) {
         window.clearTimeout(localSaveTimer);
         localSaveTimer = null;
+        if (latestProgressPayloadRef.current) {
+          saveLocalReadingProgress(slug, latestProgressPayloadRef.current);
+          void api
+            .saveReadingProgress(slug, latestProgressPayloadRef.current, { keepalive: true })
+            .catch(() => {});
+        }
       }
       if (restoredBannerTimerRef.current !== null) {
         window.clearTimeout(restoredBannerTimerRef.current);
@@ -671,21 +722,30 @@ export function ReaderView({
 
   const handleSaveEdit = async () => {
     if (!detail) return;
+    const targetSlug = slug;
+    const targetChapterNum = detail.chapterNumber;
+    const nextTitle = editTitle.trim();
+    const nextBody = editBody;
     setSaving(true);
     setSaveMessage(null);
     try {
-      const res = await api.saveChapter(slug, detail.chapterNumber, {
-        title: editTitle.trim(),
-        body: editBody,
+      const res = await api.saveChapter(targetSlug, targetChapterNum, {
+        title: nextTitle,
+        body: nextBody,
       });
-      setDetail({ ...detail, title: editTitle.trim(), body: editBody, hasDiff: true });
+      if (slugRef.current !== targetSlug || selectedChapterRef.current !== targetChapterNum) {
+        return;
+      }
+      setDetail({ ...detail, title: nextTitle, body: nextBody, hasDiff: true });
       setEditLint(res.lintReport);
       setEditing(false);
       setJustManualSaved(true);
       setSaveMessage(`已保存，实时双向 Linter 得分：${res.lintReport.score}/100 (${res.lintReport.verdict})`);
       onChapterEdited();
     } catch (err) {
-      setSaveMessage(err instanceof Error ? err.message : String(err));
+      if (slugRef.current === targetSlug && selectedChapterRef.current === targetChapterNum) {
+        setSaveMessage(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setSaving(false);
     }

@@ -1,16 +1,19 @@
 const CACHE_PREFIX = "story-forge-shell-";
 const CACHE_VERSION = "__SW_CACHE_VERSION__";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
+const PRECACHE_URLS = [
+  "/",
+  "/manifest.webmanifest",
+  "/icon.svg",
+  "/icon-192.png",
+  "/icon-512.png"/*__SW_PRECACHE_ASSETS__*/,
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) =>
-        cache
-          .addAll(["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"])
-          .catch(() => {}),
-      )
+      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
       .then(() => {
         // First install takes control immediately; upgrades wait for user/app confirmation
         if (!self.registration.active) {

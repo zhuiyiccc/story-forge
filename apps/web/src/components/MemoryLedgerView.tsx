@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   Clock,
@@ -78,28 +78,42 @@ export function MemoryLedgerView({
   const [ledgerDraft, setLedgerDraft] = useState<WorldLedgerData | null>(null);
   const [savingLedger, setSavingLedger] = useState(false);
   const [ledgerMsg, setLedgerMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const ledgerDirtyRef = useRef(false);
+  const lastSlugRef = useRef(slug);
 
-  const loadMemory = () => {
+  const loadMemory = (forceResetDraft = false) => {
+    setLoadError(null);
     api
       .getMemory(slug)
       .then((res) => {
         setMemory(res);
-        setLedgerDraft(
-          res.worldLedger ?? {
-            currentStage: "",
-            protagonistTier: "",
-            powerLadderSummary: "",
-            factions: [],
-            regions: [],
-            updatedAtVolume: 0,
-          },
-        );
+        if (forceResetDraft || !ledgerDirtyRef.current) {
+          setLedgerDraft(
+            res.worldLedger ?? {
+              currentStage: "",
+              protagonistTier: "",
+              powerLadderSummary: "",
+              factions: [],
+              regions: [],
+              updatedAtVolume: 0,
+            },
+          );
+          ledgerDirtyRef.current = false;
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : String(err));
+      });
   };
 
   useEffect(() => {
-    loadMemory();
+    const slugChanged = lastSlugRef.current !== slug;
+    lastSlugRef.current = slug;
+    if (slugChanged) {
+      ledgerDirtyRef.current = false;
+    }
+    loadMemory(slugChanged);
   }, [slug, chapters.length]);
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -173,12 +187,18 @@ export function MemoryLedgerView({
     setMemory({ ...memory, canonicalFacts: nextFacts });
   };
 
+  const updateLedgerDraft = (next: WorldLedgerData) => {
+    ledgerDirtyRef.current = true;
+    setLedgerDraft(next);
+  };
+
   const handleSaveWorldLedger = async () => {
     if (!ledgerDraft || !memory) return;
     setSavingLedger(true);
     setLedgerMsg(null);
     try {
       const res = await api.saveWorldLedger(slug, ledgerDraft);
+      ledgerDirtyRef.current = false;
       setMemory({ ...memory, worldLedger: res.worldLedger });
       setLedgerDraft(res.worldLedger);
       setLedgerMsg("已保存活世界与势力版图账本，下一卷规划与写作即刻生效。");
@@ -205,6 +225,24 @@ export function MemoryLedgerView({
   };
 
   if (!memory) {
+    if (loadError) {
+      return (
+        <div className="mx-auto max-w-lg px-4 py-16 text-center">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-xs text-rose-800">
+            <p className="font-semibold">加载记忆账本失败</p>
+            <p className="mt-1 text-rose-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => loadMemory(true)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              重试加载
+            </button>
+          </div>
+        </div>
+      );
+    }
     return <div className="py-16 text-center text-sm text-stone-500">正在加载记忆账本...</div>;
   }
 
@@ -302,7 +340,9 @@ export function MemoryLedgerView({
                 </label>
                 <input
                   value={ledgerDraft.currentStage}
-                  onChange={(e) => setLedgerDraft({ ...ledgerDraft, currentStage: e.target.value })}
+                  onChange={(e) =>
+                    updateLedgerDraft({ ...ledgerDraft, currentStage: e.target.value })
+                  }
                   placeholder="例如：北境裂谷 → 帝都议会"
                   className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
                 />
@@ -314,7 +354,7 @@ export function MemoryLedgerView({
                 <input
                   value={ledgerDraft.protagonistTier}
                   onChange={(e) =>
-                    setLedgerDraft({ ...ledgerDraft, protagonistTier: e.target.value })
+                    updateLedgerDraft({ ...ledgerDraft, protagonistTier: e.target.value })
                   }
                   placeholder="例如：三阶烙印使 · 灰盾边境领主"
                   className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
@@ -327,7 +367,7 @@ export function MemoryLedgerView({
                 <input
                   value={ledgerDraft.powerLadderSummary}
                   onChange={(e) =>
-                    setLedgerDraft({ ...ledgerDraft, powerLadderSummary: e.target.value })
+                    updateLedgerDraft({ ...ledgerDraft, powerLadderSummary: e.target.value })
                   }
                   placeholder="例如：微光 → 烙印 → 圣座 → 伪神"
                   className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
@@ -343,7 +383,7 @@ export function MemoryLedgerView({
                 <button
                   type="button"
                   onClick={() =>
-                    setLedgerDraft({
+                    updateLedgerDraft({
                       ...ledgerDraft,
                       factions: [
                         ...ledgerDraft.factions,
@@ -382,7 +422,7 @@ export function MemoryLedgerView({
                           onChange={(e) => {
                             const next = [...ledgerDraft.factions];
                             next[idx] = { ...fac, name: e.target.value };
-                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                            updateLedgerDraft({ ...ledgerDraft, factions: next });
                           }}
                           className="min-w-0 flex-1 rounded border border-stone-200 bg-white px-2 py-1 font-semibold"
                         />
@@ -394,7 +434,7 @@ export function MemoryLedgerView({
                               ...fac,
                               stance: e.target.value as WorldLedgerData["factions"][number]["stance"],
                             };
-                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                            updateLedgerDraft({ ...ledgerDraft, factions: next });
                           }}
                           className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
                         >
@@ -411,7 +451,7 @@ export function MemoryLedgerView({
                           onChange={(e) => {
                             const next = [...ledgerDraft.factions];
                             next[idx] = { ...fac, territory: e.target.value };
-                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                            updateLedgerDraft({ ...ledgerDraft, factions: next });
                           }}
                           className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
                         />
@@ -421,7 +461,7 @@ export function MemoryLedgerView({
                           onChange={(e) => {
                             const next = [...ledgerDraft.factions];
                             next[idx] = { ...fac, powerLevel: e.target.value };
-                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                            updateLedgerDraft({ ...ledgerDraft, factions: next });
                           }}
                           className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
                         />
@@ -432,7 +472,7 @@ export function MemoryLedgerView({
                         onChange={(e) => {
                           const next = [...ledgerDraft.factions];
                           next[idx] = { ...fac, notes: e.target.value };
-                          setLedgerDraft({ ...ledgerDraft, factions: next });
+                          updateLedgerDraft({ ...ledgerDraft, factions: next });
                         }}
                         className="w-full rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
                       />

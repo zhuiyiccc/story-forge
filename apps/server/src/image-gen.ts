@@ -1,6 +1,66 @@
 import { z } from "zod";
 
 const IMAGE_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+const MAX_GENERATED_IMAGE_BYTES = 25 * 1024 * 1024;
+
+function isPrivateOrMetadataHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    h === "localhost" ||
+    h === "0.0.0.0" ||
+    h === "::1" ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) {
+    return true;
+  }
+  const m172 = h.match(/^172\.(\d{1,3})\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  const m100 = h.match(/^100\.(\d{1,3})\./);
+  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
+  if (/^(?:fc|fd|fe80:)/i.test(h)) return true;
+  return false;
+}
+
+function assertSafeSecondaryImageUrl(rawUrl: string, allowLoopbackHttp: boolean): void {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new Error("生图接口返回的图片下载 URL 格式非法");
+  }
+  const host = u.hostname.toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (allowLoopbackHttp && isLoopback && (u.protocol === "http:" || u.protocol === "https:")) {
+    return;
+  }
+  if (u.protocol !== "https:") {
+    throw new Error("安全拦截：远程生图结果 URL 必须使用 HTTPS 协议");
+  }
+  if (isPrivateOrMetadataHost(host)) {
+    throw new Error("安全拦截：已拒绝访问内网或云元数据地址的图片 URL");
+  }
+}
+
+export function isRecognizedImageMagic(buf: Buffer): boolean {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return true;
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return true;
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function isHttpOrHttpsUrl(raw: string): boolean {
   try {
@@ -131,6 +191,9 @@ export function parseUploadedDataUrl(dataUrl: string): {
   if (data.length === 0 || data.length > 8 * 1024 * 1024) {
     throw new Error("图片大小需在 1B ~ 8MB 之间");
   }
+  if (!isRecognizedImageMagic(data)) {
+    throw new Error("上传图片文件头校验失败：仅支持真实的 PNG / JPG / WebP 图像");
+  }
   const detected = detectImageFormat(data, match[1]!.toLowerCase());
   return { data, ...detected };
 }
@@ -242,16 +305,33 @@ export async function generateImageAsset(options: {
 
     if (item.b64_json) {
       const buf = Buffer.from(item.b64_json, "base64");
+      if (buf.length === 0 || buf.length > MAX_GENERATED_IMAGE_BYTES) {
+        throw new Error("生图接口返回图片大小异常（超出 25MB 上限或为空）");
+      }
+      if (!isRecognizedImageMagic(buf)) {
+        throw new Error("生图接口返回的数据不是有效的 PNG / JPG / WebP 图像");
+      }
       const fmt = detectImageFormat(buf);
       return { data: buf, ...fmt, revisedPrompt };
     }
 
     if (item.url) {
-      const imgRes = await fetchImpl(item.url, { signal: controller.signal });
+      assertSafeSecondaryImageUrl(item.url, isLocal);
+      const imgRes = await fetchImpl(item.url, { signal: controller.signal, redirect: "error" });
       if (!imgRes.ok) {
         throw new Error(`拉取生成图片失败（HTTP ${imgRes.status}）`);
       }
+      const declaredLen = Number.parseInt(imgRes.headers.get("content-length") ?? "0", 10);
+      if (declaredLen > MAX_GENERATED_IMAGE_BYTES) {
+        throw new Error("拉取的生成图片超过 25MB 安全上限");
+      }
       const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (buf.length === 0 || buf.length > MAX_GENERATED_IMAGE_BYTES) {
+        throw new Error("拉取的生成图片大小异常（超出 25MB 上限或为空）");
+      }
+      if (!isRecognizedImageMagic(buf)) {
+        throw new Error("拉取的图片文件头不是有效的 PNG / JPG / WebP 图像");
+      }
       const fmt = detectImageFormat(buf, imgRes.headers.get("content-type") ?? undefined);
       return { data: buf, ...fmt, revisedPrompt };
     }

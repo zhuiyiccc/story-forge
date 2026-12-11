@@ -215,6 +215,10 @@ export function RunConsoleView({
   }, [slug, overview.config.style.narrativeMode]);
 
   useEffect(() => {
+    setMaxBudgetUsd(overview.config.limits.maxBudgetUsd);
+  }, [slug, overview.config.limits.maxBudgetUsd]);
+
+  useEffect(() => {
     setExtendTargetChapters(
       Math.min(2000, overview.config.targetTotalChapters + overview.config.chaptersPerVolume * 2),
     );

@@ -4,6 +4,7 @@ import {
   buildDynamicRollingBanlist,
   extractEntityWhitelist,
   lintChapter,
+  splitParagraphs,
 } from "../src/index.js";
 
 function makeCleanLivelyParagraphs(): string {
@@ -318,5 +319,45 @@ describe("Bidirectional StyleLinter & Rolling Banlist", () => {
     });
     expect(report.issues.some((i) => i.snippet.includes("塞德里克"))).toBe(false);
     expect(report.issues.some((i) => i.snippet.includes("德里克"))).toBe(false);
+  });
+
+  it("enforces tier1HardBanLimit > 0, preserves nested quotes inside dialogue, and strips H1-H6 headings", () => {
+    expect(splitParagraphs("## 第1章 雾港\n\n### 节一\n\n正文第一段。")).toEqual([
+      "正文第一段。",
+    ]);
+
+    const strictStyle = StyleConfigSchema.parse({
+      targetWords: { min: 1200, ideal: 1800, max: 3000 },
+      antiRepetition: { tier1HardBanLimit: 1 },
+    });
+
+    // Nested quotes inside dialogue must NOT leak into narration tier1 scanner
+    const nestedDialogueBody =
+      makeCleanLivelyParagraphs() +
+      "\n\n“老王刚才还跟我说“空气仿佛凝固，嘴角勾起一抹不易察觉的弧度”，听得我直犯困。”陈砚把杯子推开。";
+    const nestedReport = lintChapter({
+      body: nestedDialogueBody,
+      styleConfig: strictStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "老王", "三号泊位", "仁济医院"],
+    });
+    expect(nestedReport.metrics.tier1Count).toBe(0);
+    expect(nestedReport.verdict).toBe("CLEAN");
+
+    // 2 Tier-1 clichés in narration exceed tier1HardBanLimit = 1 -> escalates to HARD_FAIL
+    const narrationTier1Body =
+      makeCleanLivelyParagraphs() +
+      "\n\n屋里空气仿佛凝固，他嘴角勾起一抹不易察觉的弧度。";
+    const hardBanReport = lintChapter({
+      body: narrationTier1Body,
+      styleConfig: strictStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "三号泊位", "仁济医院"],
+    });
+    expect(hardBanReport.metrics.tier1Count).toBeGreaterThanOrEqual(2);
+    expect(
+      hardBanReport.issues.some((i) => i.code === "tier1_cliche" && i.severity === "hard"),
+    ).toBe(true);
+    expect(hardBanReport.verdict).toBe("HARD_FAIL");
   });
 });

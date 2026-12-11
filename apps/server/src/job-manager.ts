@@ -40,6 +40,7 @@ type Subscriber = (item: BufferedEvent) => void;
 interface InternalJobState {
   snapshot: NovelJobSnapshot;
   controller: AbortController;
+  forceController: AbortController;
   events: BufferedEvent[];
   subscribers: Set<Subscriber>;
   nextSeq: number;
@@ -83,6 +84,7 @@ export class JobManager {
     kind: JobKind,
     runner: (ctx: {
       signal: AbortSignal;
+      forceSignal: AbortSignal;
       emit: (event: EngineEvent) => void;
     }) => Promise<{ stoppedEarly?: boolean; message?: string } | void>,
     targetChapters?: number,
@@ -106,6 +108,7 @@ export class JobManager {
         stopRequested: false,
       },
       controller: new AbortController(),
+      forceController: new AbortController(),
       events: [],
       subscribers: existingSubs,
       nextSeq: this.slugNextSeq.get(slug) ?? 1,
@@ -124,10 +127,13 @@ export class JobManager {
       try {
         const res = await runner({
           signal: state.controller.signal,
+          forceSignal: state.forceController.signal,
           emit: (event) => this.pushEvent(state, event),
         });
         const finalStatus: Exclude<JobStatus, "running"> =
-          res?.stoppedEarly || state.controller.signal.aborted ? "stopped" : "completed";
+          res?.stoppedEarly || state.controller.signal.aborted || state.forceController.signal.aborted
+            ? "stopped"
+            : "completed";
         state.snapshot.status = finalStatus;
         state.snapshot.finishedAt = new Date().toISOString();
         this.pushEvent(state, {
@@ -139,6 +145,19 @@ export class JobManager {
           message: res?.message,
         });
       } catch (err) {
+        if (state.forceController.signal.aborted) {
+          state.snapshot.status = "stopped";
+          state.snapshot.finishedAt = new Date().toISOString();
+          this.pushEvent(state, {
+            type: "job_finished",
+            jobId,
+            slug,
+            kind,
+            status: "stopped",
+            message: "已强制中断当前模型调用并安全暂停（已完成阶段可断点续跑）。",
+          });
+          return;
+        }
         const errMsg = err instanceof Error ? err.message : String(err);
         state.snapshot.status = "failed";
         state.snapshot.error = errMsg;
@@ -157,10 +176,11 @@ export class JobManager {
     return { ...state.snapshot };
   }
 
-  requestStop(slug: string): boolean {
+  requestStop(slug: string, force = false): boolean {
     const state = this.jobs.get(slug);
     if (!state || state.snapshot.status !== "running") return false;
-    if (!state.snapshot.stopRequested) {
+    const wasAlreadyRequested = state.snapshot.stopRequested;
+    if (!wasAlreadyRequested) {
       state.snapshot.stopRequested = true;
       state.controller.abort();
       this.pushEvent(state, {
@@ -168,6 +188,9 @@ export class JobManager {
         jobId: state.snapshot.jobId,
         slug,
       });
+    }
+    if (force || wasAlreadyRequested) {
+      state.forceController.abort();
     }
     return true;
   }
@@ -186,6 +209,7 @@ export class JobManager {
           stopRequested: false,
         },
         controller: new AbortController(),
+        forceController: new AbortController(),
         events: [],
         subscribers: new Set<Subscriber>(),
         nextSeq: 1,

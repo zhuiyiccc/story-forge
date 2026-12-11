@@ -16,7 +16,7 @@ import {
 } from "electron";
 import { serve, type ServerType } from "@hono/node-server";
 import dotenv from "dotenv";
-import { createServerApp } from "@story-forge/server/app";
+import { createServerApp, JobManager } from "@story-forge/server/app";
 import { isSafeExternalHttpUrl } from "./self-replace.js";
 import { DesktopUpdater } from "./updater.js";
 
@@ -29,7 +29,9 @@ let httpServer: ServerType | null = null;
 let activePort = 3456;
 let currentNovelsRootDir = "";
 let desktopIpcRegistered = false;
+let confirmedQuitWithActiveJob = false;
 const approvedHostPaths = new Set<string>();
+const desktopJobManager = new JobManager();
 let rebindChain: Promise<void> = Promise.resolve();
 const desktopUpdater = new DesktopUpdater(() => mainWindow);
 
@@ -101,6 +103,7 @@ function startEmbeddedServer(
     env: process.env,
     envFilePath: paths.envFile,
     settingsFilePath: path.join(path.dirname(paths.envFile), "providers.json"),
+    jobManager: desktopJobManager,
     appVersion: app.getVersion(),
     lanEnabled: initialLanEnabled,
     requireApprovedHostPaths: true,
@@ -405,10 +408,37 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  const runningJobs = desktopJobManager
+    .listSnapshots()
+    .filter((j) => j.status === "running");
+  if (runningJobs.length > 0 && !confirmedQuitWithActiveJob) {
+    event.preventDefault();
+    void dialog
+      .showMessageBox({
+        type: "warning",
+        buttons: ["安全中断并退出", "继续运行"],
+        defaultId: 1,
+        cancelId: 1,
+        title: "创作任务正在运行",
+        message: `当前有 ${runningJobs.length} 个小说生成/修订任务正在运行。`,
+        detail: "退出前将中断当前模型请求并保留已原子提交的章节与阶段检查点，下次打开可断点续跑。",
+      })
+      .then(({ response }) => {
+        if (response === 0) {
+          confirmedQuitWithActiveJob = true;
+          for (const job of runningJobs) {
+            desktopJobManager.requestStop(job.slug, true);
+          }
+          app.quit();
+        }
+      });
+    return;
+  }
+
   desktopUpdater.dispose();
   if (httpServer) {
-    httpServer.close();
+    void closeHttpServer(httpServer);
     httpServer = null;
   }
 });

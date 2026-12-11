@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -47,8 +47,22 @@ function storyForgePwaVersionPlugin(version: string, buildId: string, builtAt: s
 
       const swPath = path.join(outDir, "sw.js");
       if (existsSync(swPath)) {
+        const assetsDir = path.join(outDir, "assets");
+        let assetListLiteral = "";
+        if (existsSync(assetsDir)) {
+          const assetFiles = readdirSync(assetsDir)
+            .filter((name) => /\.(?:js|css)$/i.test(name))
+            .sort();
+          if (assetFiles.length > 0) {
+            assetListLiteral = assetFiles
+              .map((name) => `, ${JSON.stringify(`/assets/${name}`)}`)
+              .join("");
+          }
+        }
         const raw = readFileSync(swPath, "utf8");
-        const stamped = raw.replace(/__SW_CACHE_VERSION__/g, buildId);
+        const stamped = raw
+          .replace(/__SW_CACHE_VERSION__/g, buildId)
+          .replace("/*__SW_PRECACHE_ASSETS__*/", assetListLiteral);
         writeFileSync(swPath, stamped, "utf8");
       }
     },

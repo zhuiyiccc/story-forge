@@ -19,6 +19,7 @@ export interface LLMCallRequest {
   maxTokensOverride?: number;
   temperatureOverride?: number;
   label?: string;
+  signal?: AbortSignal;
 }
 
 export interface LLMCallResult {
@@ -38,6 +39,7 @@ export interface LLMGateway {
   getUsage(): UsageStats;
   loadUsage(usage: UsageStats): void;
   setEventListener(listener?: EngineEventListener): void;
+  setAbortSignal?(signal?: AbortSignal): void;
 }
 
 export class BudgetExceededError extends Error {
@@ -168,8 +170,21 @@ function isRetryableError(err: unknown): boolean {
   return false;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error("LLM request aborted"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("LLM request aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export class OpenAICompatibleGateway implements LLMGateway {
@@ -181,6 +196,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
     estimatedCostUsd: 0,
   };
   private listener?: EngineEventListener;
+  private abortSignal?: AbortSignal;
 
   constructor(
     private readonly config: NovelConfig,
@@ -192,6 +208,10 @@ export class OpenAICompatibleGateway implements LLMGateway {
 
   setEventListener(listener?: EngineEventListener): void {
     this.listener = listener;
+  }
+
+  setAbortSignal(signal?: AbortSignal): void {
+    this.abortSignal = signal;
   }
 
   getUsage(): UsageStats {
@@ -302,13 +322,18 @@ export class OpenAICompatibleGateway implements LLMGateway {
       ? Math.max(this.config.limits.requestTimeoutMs, 300_000)
       : this.config.limits.requestTimeoutMs;
 
+    const effectiveSignal = request.signal ?? this.abortSignal;
     let droppedJsonResponseFormat = false;
     let lastError: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (effectiveSignal?.aborted) {
+        throw new Error("LLM request aborted");
+      }
       const startedAt = Date.now();
       try {
         const response = await client.chat.completions.create(body, {
           timeout: effectiveTimeoutMs,
+          signal: effectiveSignal,
         });
         const durationMs = Date.now() - startedAt;
         const choice = response.choices[0];
@@ -376,6 +401,9 @@ export class OpenAICompatibleGateway implements LLMGateway {
         };
       } catch (err) {
         lastError = err;
+        if (effectiveSignal?.aborted) {
+          throw err;
+        }
         if (
           request.jsonMode &&
           !droppedJsonResponseFormat &&
@@ -395,7 +423,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
               err instanceof Error ? err.message : String(err)
             }`,
           });
-          await sleep(delayMs);
+          await abortableSleep(delayMs, effectiveSignal);
           continue;
         }
         throw err;

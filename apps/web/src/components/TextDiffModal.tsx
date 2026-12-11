@@ -11,6 +11,8 @@ interface TextDiffModalProps {
   onClose: () => void;
 }
 
+type InlineSpan = { kind: "same" | "del" | "ins"; text: string };
+
 type ParagraphDiffRow =
   | { kind: "same"; text: string; beforeIdx: number; afterIdx: number }
   | { kind: "removed"; beforeText: string; beforeIdx: number }
@@ -21,9 +23,8 @@ type ParagraphDiffRow =
       afterText: string;
       beforeIdx: number;
       afterIdx: number;
+      spans: InlineSpan[];
     };
-
-type InlineSpan = { kind: "same" | "del" | "ins"; text: string };
 
 const SOURCE_LABELS: Record<ChapterDiffRecord["source"], { label: string; color: string }> = {
   line_editor: { label: "LineEditor 自动精修", color: "bg-amber-500/15 text-amber-800 border-amber-300" },
@@ -43,23 +44,132 @@ function countChars(text: string): number {
   return text.replace(/\s+/g, "").length;
 }
 
-/**
- * Pure-TS LCS paragraph alignment, then pairs consecutive removed+added paragraphs
- * into side-by-side / inline "modified" entries for easy reading.
- */
-function computeParagraphDiff(before: string[], after: string[]): ParagraphDiffRow[] {
-  const n = before.length;
-  const m = after.length;
-  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+function paragraphSimilarity(a: string, b: string): number {
+  const charsA = Array.from(a.replace(/\s+/g, ""));
+  const charsB = Array.from(b.replace(/\s+/g, ""));
+  const maxLen = Math.max(charsA.length, charsB.length);
+  if (maxLen === 0) return 1;
+  const counts = new Map<string, number>();
+  for (const ch of charsA) {
+    counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  }
+  let shared = 0;
+  for (const ch of charsB) {
+    const cur = counts.get(ch) ?? 0;
+    if (cur > 0) {
+      shared++;
+      counts.set(ch, cur - 1);
+    }
+  }
+  return shared / maxLen;
+}
 
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      if (before[i] === after[j]) {
-        dp[i]![j] = (dp[i + 1]![j + 1] ?? 0) + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
+/**
+ * Character-level LCS diff for a modified paragraph (strips common prefix/suffix and bounds DP).
+ */
+function computeInlineDiff(beforeText: string, afterText: string): InlineSpan[] {
+  if (beforeText === afterText) {
+    return beforeText ? [{ kind: "same", text: beforeText }] : [];
+  }
+  const a = Array.from(beforeText);
+  const b = Array.from(afterText);
+
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const midA = a.slice(prefix, a.length - suffix);
+  const midB = b.slice(prefix, b.length - suffix);
+  const spans: InlineSpan[] = [];
+  const pushSpan = (kind: InlineSpan["kind"], text: string) => {
+    if (!text) return;
+    const last = spans[spans.length - 1];
+    if (last && last.kind === kind) {
+      last.text += text;
+    } else {
+      spans.push({ kind, text });
+    }
+  };
+
+  if (prefix > 0) {
+    pushSpan("same", a.slice(0, prefix).join(""));
+  }
+
+  const n = midA.length;
+  const m = midB.length;
+  if (n === 0) {
+    pushSpan("ins", midB.join(""));
+  } else if (m === 0) {
+    pushSpan("del", midA.join(""));
+  } else if (n > 650 || m > 650 || n * m > 260_000) {
+    pushSpan("del", midA.join(""));
+    pushSpan("ins", midB.join(""));
+  } else {
+    const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        if (midA[i] === midB[j]) {
+          dp[i]![j] = (dp[i + 1]![j + 1] ?? 0) + 1;
+        } else {
+          dp[i]![j] = Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
+        }
       }
     }
+
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (midA[i] === midB[j]) {
+        pushSpan("same", midA[i]!);
+        i++;
+        j++;
+      } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
+        pushSpan("del", midA[i]!);
+        i++;
+      } else {
+        pushSpan("ins", midB[j]!);
+        j++;
+      }
+    }
+    while (i < n) pushSpan("del", midA[i++]!);
+    while (j < m) pushSpan("ins", midB[j++]!);
+  }
+
+  if (suffix > 0) {
+    pushSpan("same", a.slice(a.length - suffix).join(""));
+  }
+
+  return spans;
+}
+
+/**
+ * Pure-TS LCS paragraph alignment (with prefix/suffix trimming & size guard),
+ * then pairs similar removed+added paragraphs into "modified" entries with precomputed inline spans.
+ */
+function computeParagraphDiff(before: string[], after: string[]): ParagraphDiffRow[] {
+  const totalN = before.length;
+  const totalM = after.length;
+
+  let prefix = 0;
+  while (prefix < totalN && prefix < totalM && before[prefix] === after[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < totalN - prefix &&
+    suffix < totalM - prefix &&
+    before[totalN - 1 - suffix] === after[totalM - 1 - suffix]
+  ) {
+    suffix++;
   }
 
   type RawOp =
@@ -68,31 +178,73 @@ function computeParagraphDiff(before: string[], after: string[]): ParagraphDiffR
     | { kind: "added"; afterIdx: number; text: string };
 
   const ops: RawOp[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (before[i] === after[j]) {
-      ops.push({ kind: "same", beforeIdx: i + 1, afterIdx: j + 1, text: before[i]! });
-      i++;
-      j++;
-    } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
-      ops.push({ kind: "removed", beforeIdx: i + 1, text: before[i]! });
-      i++;
-    } else {
-      ops.push({ kind: "added", afterIdx: j + 1, text: after[j]! });
-      j++;
-    }
-  }
-  while (i < n) {
-    ops.push({ kind: "removed", beforeIdx: i + 1, text: before[i]! });
-    i++;
-  }
-  while (j < m) {
-    ops.push({ kind: "added", afterIdx: j + 1, text: after[j]! });
-    j++;
+  for (let p = 0; p < prefix; p++) {
+    ops.push({ kind: "same", beforeIdx: p + 1, afterIdx: p + 1, text: before[p]! });
   }
 
-  // Pair adjacent removed + added blocks into modified rows
+  const midBefore = before.slice(prefix, totalN - suffix);
+  const midAfter = after.slice(prefix, totalM - suffix);
+  const n = midBefore.length;
+  const m = midAfter.length;
+
+  if (n > 0 || m > 0) {
+    if (n > 400 || m > 400 || n * m > 160_000) {
+      for (let i = 0; i < n; i++) {
+        ops.push({ kind: "removed", beforeIdx: prefix + i + 1, text: midBefore[i]! });
+      }
+      for (let j = 0; j < m; j++) {
+        ops.push({ kind: "added", afterIdx: prefix + j + 1, text: midAfter[j]! });
+      }
+    } else {
+      const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+          if (midBefore[i] === midAfter[j]) {
+            dp[i]![j] = (dp[i + 1]![j + 1] ?? 0) + 1;
+          } else {
+            dp[i]![j] = Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
+          }
+        }
+      }
+
+      let i = 0;
+      let j = 0;
+      while (i < n && j < m) {
+        if (midBefore[i] === midAfter[j]) {
+          ops.push({
+            kind: "same",
+            beforeIdx: prefix + i + 1,
+            afterIdx: prefix + j + 1,
+            text: midBefore[i]!,
+          });
+          i++;
+          j++;
+        } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
+          ops.push({ kind: "removed", beforeIdx: prefix + i + 1, text: midBefore[i]! });
+          i++;
+        } else {
+          ops.push({ kind: "added", afterIdx: prefix + j + 1, text: midAfter[j]! });
+          j++;
+        }
+      }
+      while (i < n) {
+        ops.push({ kind: "removed", beforeIdx: prefix + i + 1, text: midBefore[i]! });
+        i++;
+      }
+      while (j < m) {
+        ops.push({ kind: "added", afterIdx: prefix + j + 1, text: midAfter[j]! });
+        j++;
+      }
+    }
+  }
+
+  for (let s = 0; s < suffix; s++) {
+    const bIdx = totalN - suffix + s;
+    const aIdx = totalM - suffix + s;
+    ops.push({ kind: "same", beforeIdx: bIdx + 1, afterIdx: aIdx + 1, text: before[bIdx]! });
+  }
+
+  // Pair adjacent removed + added blocks by monotonic similarity so inserted paragraphs don't mis-pair
   const rows: ParagraphDiffRow[] = [];
   let idx = 0;
   while (idx < ops.length) {
@@ -117,91 +269,64 @@ function computeParagraphDiff(before: string[], after: string[]): ParagraphDiffR
       idx++;
     }
 
-    const pairCount = Math.min(removedBatch.length, addedBatch.length);
-    for (let k = 0; k < pairCount; k++) {
+    let rCursor = 0;
+    let aCursor = 0;
+    while (rCursor < removedBatch.length && aCursor < addedBatch.length) {
+      // Find best match starting from (rCursor, aCursor) within a small lookahead window
+      let bestR = -1;
+      let bestA = -1;
+      let bestSim = 0;
+      const rEnd = Math.min(removedBatch.length, rCursor + 6);
+      const aEnd = Math.min(addedBatch.length, aCursor + 6);
+      for (let r = rCursor; r < rEnd; r++) {
+        for (let a = aCursor; a < aEnd; a++) {
+          const sim = paragraphSimilarity(removedBatch[r]!.text, addedBatch[a]!.text);
+          if (sim > bestSim) {
+            bestSim = sim;
+            bestR = r;
+            bestA = a;
+          }
+        }
+      }
+
+      const singleOneToOne =
+        removedBatch.length === 1 && addedBatch.length === 1 && bestSim >= 0.12;
+      if (bestR === -1 || bestA === -1 || (!singleOneToOne && bestSim < 0.25)) {
+        break;
+      }
+
+      while (rCursor < bestR) {
+        const rem = removedBatch[rCursor++]!;
+        rows.push({ kind: "removed", beforeIdx: rem.beforeIdx, beforeText: rem.text });
+      }
+      while (aCursor < bestA) {
+        const add = addedBatch[aCursor++]!;
+        rows.push({ kind: "added", afterIdx: add.afterIdx, afterText: add.text });
+      }
+
+      const rem = removedBatch[rCursor++]!;
+      const add = addedBatch[aCursor++]!;
       rows.push({
         kind: "modified",
-        beforeIdx: removedBatch[k]!.beforeIdx,
-        afterIdx: addedBatch[k]!.afterIdx,
-        beforeText: removedBatch[k]!.text,
-        afterText: addedBatch[k]!.text,
+        beforeIdx: rem.beforeIdx,
+        afterIdx: add.afterIdx,
+        beforeText: rem.text,
+        afterText: add.text,
+        spans: computeInlineDiff(rem.text, add.text),
       });
     }
-    for (let k = pairCount; k < removedBatch.length; k++) {
-      rows.push({
-        kind: "removed",
-        beforeIdx: removedBatch[k]!.beforeIdx,
-        beforeText: removedBatch[k]!.text,
-      });
+
+    while (rCursor < removedBatch.length) {
+      const rem = removedBatch[rCursor++]!;
+      rows.push({ kind: "removed", beforeIdx: rem.beforeIdx, beforeText: rem.text });
     }
-    for (let k = pairCount; k < addedBatch.length; k++) {
-      rows.push({
-        kind: "added",
-        afterIdx: addedBatch[k]!.afterIdx,
-        afterText: addedBatch[k]!.text,
-      });
+    while (aCursor < addedBatch.length) {
+      const add = addedBatch[aCursor++]!;
+      rows.push({ kind: "added", afterIdx: add.afterIdx, afterText: add.text });
     }
   }
 
   return rows;
-}
-
-/**
- * Character-level LCS diff for a modified paragraph (bounded to avoid O(N*M) slowdown on huge blocks).
- */
-function computeInlineDiff(beforeText: string, afterText: string): InlineSpan[] {
-  const a = Array.from(beforeText);
-  const b = Array.from(afterText);
-  if (a.length * b.length > 260_000) {
-    return [
-      { kind: "del", text: beforeText },
-      { kind: "ins", text: afterText },
-    ];
-  }
-
-  const n = a.length;
-  const m = b.length;
-  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      if (a[i] === b[j]) {
-        dp[i]![j] = (dp[i + 1]![j + 1] ?? 0) + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
-      }
-    }
-  }
-
-  const spans: InlineSpan[] = [];
-  const pushSpan = (kind: InlineSpan["kind"], ch: string) => {
-    const last = spans[spans.length - 1];
-    if (last && last.kind === kind) {
-      last.text += ch;
-    } else {
-      spans.push({ kind, text: ch });
-    }
-  };
-
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      pushSpan("same", a[i]!);
-      i++;
-      j++;
-    } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
-      pushSpan("del", a[i]!);
-      i++;
-    } else {
-      pushSpan("ins", b[j]!);
-      j++;
-    }
-  }
-  while (i < n) pushSpan("del", a[i++]!);
-  while (j < m) pushSpan("ins", b[j++]!);
-
-  return spans;
 }
 
 export function TextDiffModal({
@@ -413,7 +538,7 @@ export function TextDiffModal({
                   );
                 }
 
-                const spans = computeInlineDiff(row.beforeText, row.afterText);
+                const spans = row.spans;
                 return (
                   <div
                     key={`mod-${idx}`}

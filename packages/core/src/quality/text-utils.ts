@@ -7,34 +7,76 @@ export interface SplitChannels {
   dialogueText: string;
 }
 
-const DIALOGUE_REGEX = /(?:“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』|"([^"\n]+)")/g;
+const DIALOGUE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["“", "”"],
+  ["「", "」"],
+  ["『", "』"],
+  ['"', '"'],
+];
 
 export function splitParagraphs(text: string): string[] {
   return text
     .replace(/\r\n/g, "\n")
     .split(/\n+/)
     .map((p) => p.trim())
-    .filter((p) => p.length > 0 && !p.startsWith("# "));
+    .filter((p) => p.length > 0 && !/^#{1,6}\s/.test(p));
 }
 
 export function splitNarrationAndDialogue(paragraph: string): SplitChannels {
   const narrationParts: string[] = [];
   const dialogueParts: string[] = [];
 
-  let lastIndex = 0;
-  for (const match of paragraph.matchAll(DIALOGUE_REGEX)) {
-    const idx = match.index ?? 0;
-    if (idx > lastIndex) {
-      const narr = paragraph.slice(lastIndex, idx).trim();
+  let cursor = 0;
+  let narrStart = 0;
+  const len = paragraph.length;
+
+  while (cursor < len) {
+    const ch = paragraph[cursor]!;
+    const pair = DIALOGUE_PAIRS.find(([open]) => open === ch);
+    if (!pair) {
+      cursor += 1;
+      continue;
+    }
+
+    const [openChar, closeChar] = pair;
+    let scan = cursor + 1;
+    let depth = 1;
+    let foundClose = -1;
+
+    while (scan < len) {
+      const c = paragraph[scan]!;
+      if (c === "\n") break;
+      if (openChar !== closeChar && c === openChar) {
+        depth += 1;
+      } else if (c === closeChar) {
+        depth -= 1;
+        if (depth === 0) {
+          foundClose = scan;
+          break;
+        }
+      }
+      scan += 1;
+    }
+
+    if (foundClose === -1) {
+      // Unclosed quote: treat remaining text on this character as narration and advance
+      cursor += 1;
+      continue;
+    }
+
+    if (cursor > narrStart) {
+      const narr = paragraph.slice(narrStart, cursor).trim();
       if (narr) narrationParts.push(narr);
     }
-    const inner = (match[1] ?? match[2] ?? match[3] ?? match[4] ?? "").trim();
+    const inner = paragraph.slice(cursor + 1, foundClose).trim();
     if (inner) dialogueParts.push(inner);
-    lastIndex = idx + match[0].length;
+
+    cursor = foundClose + 1;
+    narrStart = cursor;
   }
 
-  if (lastIndex < paragraph.length) {
-    const tail = paragraph.slice(lastIndex).trim();
+  if (narrStart < len) {
+    const tail = paragraph.slice(narrStart).trim();
     if (tail) narrationParts.push(tail);
   }
 

@@ -1523,7 +1523,16 @@ export class StoryOrchestrator {
             recentChapters: recentChapterObjs,
             recentChapterEndings,
           });
-          if (cleanedLint.score > candidateLint.score) {
+          const cleanedGuard = evaluateLineEditorGuard({
+            beforeLint: lintReport,
+            candidateLint: cleanedLint,
+            wordCountBefore: wordCountBeforePolish,
+            wordCountAfter: cleanedWords,
+            maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
+            maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
+            maxScoreDrop,
+          });
+          if (cleanedGuard.allow && cleanedLint.score > candidateLint.score) {
             candidateBody = cleaned.body;
             candidateWords = cleanedWords;
             candidateLint = cleanedLint;

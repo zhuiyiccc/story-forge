@@ -1626,5 +1626,75 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(seenEvents.some((e) => e.type === "job_stop_requested" && e.jobId === job2.jobId)).toBe(
       true,
     );
+
+    // 7. JobManager second stop / force stop aborts forceSignal and settles status as "stopped" (not "failed")
+    const job3 = jm.startJob(
+      "guard-book",
+      "run",
+      async (ctx) => {
+        await new Promise<void>((_resolve, reject) => {
+          ctx.forceSignal.addEventListener("abort", () => reject(new Error("LLM request aborted")), {
+            once: true,
+          });
+        });
+      },
+      1,
+    );
+    expect(jm.requestStop("guard-book")).toBe(true); // 1st click: graceful chapter-boundary stop
+    expect(jm.isRunning("guard-book")).toBe(true);
+    expect(jm.requestStop("guard-book")).toBe(true); // 2nd click: escalates to forceSignal abort
+    await new Promise((r) => setTimeout(r, 30));
+    expect(jm.getSnapshot("guard-book")?.jobId).toBe(job3.jobId);
+    expect(jm.getSnapshot("guard-book")?.status).toBe("stopped");
+
+    // 8. Secondary download URL SSRF protection (blocks cloud metadata / private HTTP URLs in image & TTS)
+    const ssrfApp = createServerApp({
+      novelsRootDir: novelsDir,
+      env: { SILICONFLOW_API_KEY: "sk-ssrf-test-key", DASHSCOPE_API_KEY: "sk-dash-test-key" },
+      imageFetcher: async (url) => {
+        if (String(url).includes("/images/generations")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ url: "http://169.254.169.254/latest/meta-data/iam/security-credentials/" }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error("SSRF secondary fetch must NEVER be executed!");
+      },
+      ttsFetcher: async (url) => {
+        if (String(url).includes("/generation")) {
+          return new Response(
+            JSON.stringify({
+              output: { audio: { url: "http://169.254.169.254/latest/meta-data/" } },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error("SSRF secondary audio fetch must NEVER be executed!");
+      },
+    });
+
+    const blockedImgRes = await ssrfApp.request("/api/novels/guard-book/media/cover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "ai", prompt: "test cover" }),
+    });
+    expect(blockedImgRes.status).toBe(400);
+    expect(((await blockedImgRes.json()) as { error: string }).error).toContain("安全拦截");
+
+    const blockedTtsRes = await ssrfApp.request("/api/tts/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "测试百炼二次音频下载链接防护",
+        protocol: "dashscope",
+        baseURL: "https://dashscope.aliyuncs.com/api/v1",
+        apiKeyEnv: "DASHSCOPE_API_KEY",
+        model: "qwen3-tts-flash",
+      }),
+    });
+    expect(blockedTtsRes.status).toBe(400);
+    expect(((await blockedTtsRes.json()) as { error: string }).error).toContain("安全拦截");
   });
 });

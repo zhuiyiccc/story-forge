@@ -277,20 +277,9 @@ export function useAppUpdater(): AppUpdaterController {
     setPwaUpdating(true);
     try {
       const reg = swRegRef.current;
-      const targetSw = reg?.waiting ?? reg?.active ?? navigator.serviceWorker?.controller;
-      if (targetSw) {
-        // Ask SW to clear stale shell caches before reloading
-        await new Promise<void>((resolve) => {
-          const channel = new MessageChannel();
-          const timeout = setTimeout(resolve, 400);
-          channel.port1.onmessage = () => {
-            clearTimeout(timeout);
-            resolve();
-          };
-          targetSw.postMessage({ type: "CLEAR_CACHES" }, [channel.port2]);
-        });
-      }
       if (reg?.waiting) {
+        // Activate the waiting SW directly; its activate event deletes older story-forge-shell-* caches
+        // while keeping the newly installed precache intact!
         reg.waiting.postMessage({ type: "SKIP_WAITING" });
         // Fallback reload in case controllerchange doesn't fire within 900ms
         setTimeout(() => {
@@ -300,6 +289,19 @@ export function useAppUpdater(): AppUpdaterController {
           }
         }, 900);
         return;
+      }
+
+      const activeSw = reg?.active ?? navigator.serviceWorker?.controller;
+      if (activeSw) {
+        await new Promise<void>((resolve) => {
+          const channel = new MessageChannel();
+          const timeout = setTimeout(resolve, 400);
+          channel.port1.onmessage = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+          activeSw.postMessage({ type: "CLEAR_CACHES" }, [channel.port2]);
+        });
       }
       // Clear Cache Storage directly as belt-and-suspenders (covers HTTP LAN without SW)
       if ("caches" in window) {

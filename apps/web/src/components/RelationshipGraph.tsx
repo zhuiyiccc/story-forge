@@ -132,6 +132,17 @@ function computeInitialPositions(characters: CharacterItem[]): Record<string, No
 
 export function RelationshipGraph({ characters }: RelationshipGraphProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const [activeOnly, setActiveOnly] = useState(false);
+
+  const visibleCharacters = useMemo(() => {
+    if (!activeOnly) return characters;
+    const filtered = characters.filter((c) => {
+      const act = c.activityState ?? (c.status === "dead" ? "retired" : "active");
+      return act === "active";
+    });
+    return filtered.length > 0 ? filtered : characters;
+  }, [characters, activeOnly]);
+
   const [positions, setPositions] = useState<Record<string, NodePos>>(() =>
     computeInitialPositions(characters),
   );
@@ -141,30 +152,50 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
   useEffect(() => {
-    setPositions(computeInitialPositions(characters));
+    setPositions(computeInitialPositions(visibleCharacters));
     setSelectedId((prev) =>
-      prev && characters.some((c) => c.id === prev)
+      prev && visibleCharacters.some((c) => c.id === prev)
         ? prev
-        : (characters.find((c) => c.role === "protagonist")?.id ?? characters[0]?.id ?? null),
+        : (visibleCharacters.find((c) => c.role === "protagonist")?.id ??
+            visibleCharacters[0]?.id ??
+            null),
     );
-  }, [characters]);
+  }, [visibleCharacters]);
 
-  const charById = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
-
-  const edges = useMemo<GraphEdge[]>(() => {
-    const byIdOrName = new Map<string, string>();
+  const allCharById = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
+  const allIdByRef = useMemo(() => {
+    const map = new Map<string, string>();
     for (const c of characters) {
-      byIdOrName.set(c.id, c.id);
-      byIdOrName.set(c.name, c.id);
+      map.set(c.id, c.id);
+      map.set(c.name, c.id);
       for (const alias of c.aliases) {
-        byIdOrName.set(alias, c.id);
+        map.set(alias, c.id);
       }
     }
+    return map;
+  }, [characters]);
 
+  const charById = useMemo(
+    () => new Map(visibleCharacters.map((c) => [c.id, c])),
+    [visibleCharacters],
+  );
+  const idByRef = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of visibleCharacters) {
+      map.set(c.id, c.id);
+      map.set(c.name, c.id);
+      for (const alias of c.aliases) {
+        map.set(alias, c.id);
+      }
+    }
+    return map;
+  }, [visibleCharacters]);
+
+  const edges = useMemo<GraphEdge[]>(() => {
     const directed = new Map<string, { fromId: string; toId: string; label: string }>();
-    for (const c of characters) {
+    for (const c of visibleCharacters) {
       for (const [targetKey, rel] of Object.entries(c.relationships ?? {})) {
-        const toId = byIdOrName.get(targetKey);
+        const toId = idByRef.get(targetKey);
         if (!toId || toId === c.id) continue;
         directed.set(`${c.id}->${toId}`, { fromId: c.id, toId, label: rel });
       }
@@ -187,7 +218,7 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
       });
     }
     return merged;
-  }, [characters]);
+  }, [visibleCharacters, idByRef]);
 
   const selectedChar = selectedId ? charById.get(selectedId) ?? null : null;
 
@@ -230,20 +261,35 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-stone-900">
-              交互式人物关系图谱（{characters.length} 人 · {edges.length} 条关系）
+              交互式人物关系图谱（{visibleCharacters.length} 人 · {edges.length} 条关系）
             </h3>
             <p className="text-[11px] text-stone-500">
               点击任意人物节点高亮其关系网并查看详情，支持拖拽节点自由排布
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setPositions(computeInitialPositions(characters))}
-            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-100"
-          >
-            <RotateCcw className="h-3 w-3" />
-            重置布局
-          </button>
+          <div className="flex items-center gap-2">
+            {characters.length > 20 && (
+              <button
+                type="button"
+                onClick={() => setActiveOnly((v) => !v)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                  activeOnly
+                    ? "border-stone-900 bg-stone-900 text-white"
+                    : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                }`}
+              >
+                仅看活跃角色
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPositions(computeInitialPositions(visibleCharacters))}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-100"
+            >
+              <RotateCcw className="h-3 w-3" />
+              重置布局
+            </button>
+          </div>
         </div>
 
         <svg
@@ -312,7 +358,7 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
           })}
 
           {/* Nodes */}
-          {characters.map((char) => {
+          {visibleCharacters.map((char) => {
             const pos = positions[char.id];
             if (!pos) return null;
             const st = roleStyle(char);
@@ -446,11 +492,18 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
               ) : (
                 <div className="mt-1.5 space-y-1.5">
                   {Object.entries(selectedChar.relationships).map(([targetKey, desc]) => {
-                    const target = charById.get(targetKey);
+                    const resolvedId = allIdByRef.get(targetKey);
+                    const target = resolvedId ? allCharById.get(resolvedId) : undefined;
                     return (
                       <div
                         key={targetKey}
-                        onClick={() => target && setSelectedId(target.id)}
+                        onClick={() => {
+                          if (!target) return;
+                          if (activeOnly && !charById.has(target.id)) {
+                            setActiveOnly(false);
+                          }
+                          setSelectedId(target.id);
+                        }}
                         className={`rounded-lg border border-stone-200 bg-stone-50/70 px-2.5 py-2 ${
                           target ? "cursor-pointer hover:border-amber-300 hover:bg-amber-50/40" : ""
                         }`}

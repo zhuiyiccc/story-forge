@@ -39,16 +39,69 @@ import type {
   WorldLedgerData,
 } from "./types";
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    ...init,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error ?? `请求失败 (${res.status})`);
+export class ApiError extends Error {
+  readonly status: number;
+  readonly requiresPairing: boolean;
+  readonly lanDisabled: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    flags?: { requiresPairing?: boolean; lanDisabled?: boolean },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.requiresPairing = Boolean(flags?.requiresPairing);
+    this.lanDisabled = Boolean(flags?.lanDisabled);
   }
-  return data as T;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const mergedHeaders: Record<string, string> = {
+    ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+  };
+  if (init?.headers) {
+    const extra = new Headers(init.headers);
+    extra.forEach((v, k) => {
+      mergedHeaders[k] = v;
+    });
+  }
+  const res = await fetch(url, {
+    ...init,
+    headers: mergedHeaders,
+  });
+  const rawText = await res.text();
+  let parsed: unknown = null;
+  let jsonValid = false;
+  if (rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+      jsonValid = true;
+    } catch {
+      jsonValid = false;
+    }
+  }
+  if (!res.ok) {
+    const errObj = (jsonValid && parsed && typeof parsed === "object" ? parsed : {}) as {
+      error?: string;
+      requiresPairing?: boolean;
+      lanDisabled?: boolean;
+    };
+    const fallbackSnippet = !jsonValid && rawText.trim() ? `：${rawText.trim().slice(0, 120)}` : "";
+    throw new ApiError(
+      errObj.error ?? `请求失败 (${res.status})${fallbackSnippet}`,
+      res.status,
+      {
+        requiresPairing: errObj.requiresPairing,
+        lanDisabled: errObj.lanDisabled,
+      },
+    );
+  }
+  if (!jsonValid) {
+    throw new ApiError("服务端返回了非 JSON 响应，请检查本地服务或网络连接。", res.status);
+  }
+  return parsed as T;
 }
 
 export const api = {
@@ -230,6 +283,23 @@ export const api = {
     requestJson<NetworkQrInfo>(
       `/api/network/info${url ? `?url=${encodeURIComponent(url)}` : ""}`,
     ),
+
+  setLanSharing: (payload: { enabled: boolean; rotateCode?: boolean; url?: string }) =>
+    requestJson<NetworkQrInfo>("/api/network/lan", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  getAuthStatus: () =>
+    requestJson<{ authenticated: boolean; isLoopback: boolean; lanEnabled: boolean }>(
+      "/api/auth/status",
+    ),
+
+  pairLanDevice: (payload: { token?: string; code?: string }) =>
+    requestJson<{ ok: boolean; authenticated: boolean }>("/api/auth/pair", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   previewImportDraft: (rawText: string) =>
     requestJson<{

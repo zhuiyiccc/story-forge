@@ -134,6 +134,8 @@ export interface HealthInfo {
   arch?: string;
   novelsRootDir: string;
   envFilePath?: string;
+  lanEnabled?: boolean;
+  isLoopback?: boolean;
   hasDeepSeekKey: boolean;
   hasAnyProviderKey?: boolean;
   configuredRemoteProviders?: string[];
@@ -216,9 +218,12 @@ export interface NovelListItem {
 
 export interface NetworkQrInfo {
   port: number;
+  lanEnabled?: boolean;
   localUrl: string;
   lanUrls: string[];
   preferredUrl: string;
+  pairingUrl?: string;
+  pairingCode?: string;
   qrSvg: string;
 }
 
@@ -686,6 +691,7 @@ export interface MemoryPayload {
 
 export interface StreamBufferedEvent {
   seq: number;
+  jobId?: string;
   timestamp: string;
   event: Record<string, unknown> & { type: string };
 }

@@ -1,18 +1,237 @@
 import { execFile, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import {
   accessSync,
   chmodSync,
   constants as fsConstants,
+  createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+
+export function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function isTrustedGithubReleaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "github.com" ||
+      host === "api.github.com" ||
+      host === "objects.githubusercontent.com" ||
+      host === "release-assets.githubusercontent.com" ||
+      host === "codeload.github.com" ||
+      host.endsWith(".githubusercontent.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely extracts a clean filename from a download URL by decoding percent-encoding
+ * BEFORE `path.basename`, preventing `%2F..%2F` path traversal attacks.
+ */
+export function resolveSafeDownloadFileName(downloadUrl: string, fallbackName: string): string {
+  let candidate = "";
+  try {
+    const pathname = new URL(downloadUrl).pathname;
+    let decoded = pathname;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch {
+      decoded = pathname;
+    }
+    const normalized = decoded.replace(/\\/g, "/");
+    candidate = path.posix.basename(normalized);
+  } catch {
+    candidate = "";
+  }
+  const sanitized = candidate.replace(/[^A-Za-z0-9._ -]/g, "-").trim();
+  if (!sanitized || sanitized === "." || sanitized === ".." || sanitized.startsWith(".")) {
+    return fallbackName.replace(/[^A-Za-z0-9._ -]/g, "-");
+  }
+  return sanitized;
+}
+
+/**
+ * Parses `electron-builder`'s `latest-mac.yml` manifest and extracts the expected SHA-512
+ * digest (and optional byte size) for the given release `.zip` filename.
+ */
+export function parseLatestMacYmlSha512(
+  ymlContent: string,
+  targetAssetName: string,
+): { sha512: string; size?: number } | null {
+  const cleanTarget = path.posix.basename(targetAssetName.trim()).toLowerCase();
+  if (!cleanTarget) return null;
+
+  const lines = ymlContent.replace(/\r\n/g, "\n").split("\n");
+  interface EntryCandidate {
+    url?: string;
+    sha512?: string;
+    size?: number;
+  }
+  const entries: EntryCandidate[] = [];
+  let current: EntryCandidate | null = null;
+  let topPath: string | undefined;
+  let topSha512: string | undefined;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+
+    const listUrlMatch = rawLine.match(/^\s*-\s*url:\s*(.+)$/i);
+    if (listUrlMatch?.[1]) {
+      if (current) entries.push(current);
+      current = { url: listUrlMatch[1].trim().replace(/^['"]|['"]$/g, "") };
+      continue;
+    }
+
+    if (current && /^\s+/.test(rawLine)) {
+      const shaMatch = trimmed.match(/^sha512:\s*(.+)$/i);
+      if (shaMatch?.[1]) {
+        current.sha512 = shaMatch[1].trim().replace(/^['"]|['"]$/g, "");
+        continue;
+      }
+      const sizeMatch = trimmed.match(/^size:\s*(\d+)$/i);
+      if (sizeMatch?.[1]) {
+        current.size = Number.parseInt(sizeMatch[1], 10);
+        continue;
+      }
+      const urlMatch = trimmed.match(/^url:\s*(.+)$/i);
+      if (urlMatch?.[1]) {
+        current.url = urlMatch[1].trim().replace(/^['"]|['"]$/g, "");
+        continue;
+      }
+    } else if (current) {
+      entries.push(current);
+      current = null;
+    }
+
+    const topPathMatch = rawLine.match(/^path:\s*(.+)$/i);
+    if (topPathMatch?.[1]) {
+      topPath = topPathMatch[1].trim().replace(/^['"]|['"]$/g, "");
+      continue;
+    }
+    const topShaMatch = rawLine.match(/^sha512:\s*(.+)$/i);
+    if (topShaMatch?.[1]) {
+      topSha512 = topShaMatch[1].trim().replace(/^['"]|['"]$/g, "");
+    }
+  }
+  if (current) entries.push(current);
+
+  const matchesTarget = (rawUrl?: string): boolean => {
+    if (!rawUrl) return false;
+    let decoded = rawUrl;
+    try {
+      decoded = decodeURIComponent(rawUrl);
+    } catch {
+      decoded = rawUrl;
+    }
+    return path.posix.basename(decoded.replace(/\\/g, "/")).toLowerCase() === cleanTarget;
+  };
+
+  for (const item of entries) {
+    if (matchesTarget(item.url) && item.sha512) {
+      return { sha512: item.sha512, ...(item.size !== undefined ? { size: item.size } : {}) };
+    }
+  }
+  if (matchesTarget(topPath) && topSha512) {
+    return { sha512: topSha512 };
+  }
+  return null;
+}
+
+/**
+ * Computes the streaming SHA-512 hash of `filePath` and compares it in constant time
+ * against an expected base64 or hex SHA-512 string from `latest-mac.yml`.
+ */
+export async function verifyFileSha512(
+  filePath: string,
+  expectedSha512: string,
+): Promise<boolean> {
+  const expectedTrimmed = expectedSha512.trim();
+  if (!expectedTrimmed) return false;
+
+  const hash = crypto.createHash("sha512");
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve());
+    stream.on("error", (err) => reject(err));
+  });
+  const actualDigest = hash.digest();
+
+  const isHex = /^[0-9a-fA-F]{128}$/.test(expectedTrimmed);
+  const expectedBuf = isHex
+    ? Buffer.from(expectedTrimmed, "hex")
+    : Buffer.from(expectedTrimmed, "base64");
+
+  if (expectedBuf.length !== actualDigest.length) return false;
+  return crypto.timingSafeEqual(actualDigest, expectedBuf);
+}
+
+/**
+ * Verifies that an extracted `.app` bundle contains no symlinks escaping `extractRoot`
+ * and (if `expectedBundleId` is present in `Info.plist`) matches the expected bundle ID.
+ */
+export async function assertSafeExtractedMacBundle(
+  appPath: string,
+  extractRoot: string,
+  expectedBundleId?: string,
+): Promise<void> {
+  const resolvedRoot = path.resolve(extractRoot);
+
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir);
+    for (const name of entries) {
+      const fullPath = path.join(dir, name);
+      const st = await lstat(fullPath);
+      if (st.isSymbolicLink()) {
+        const linkTarget = await readlink(fullPath);
+        const resolvedTarget = path.resolve(path.dirname(fullPath), linkTarget);
+        if (
+          resolvedTarget !== resolvedRoot &&
+          !resolvedTarget.startsWith(resolvedRoot + path.sep)
+        ) {
+          throw new Error(`更新包包含指向解压目录外部的非法符号链接：${name} -> ${linkTarget}`);
+        }
+      } else if (st.isDirectory()) {
+        await walk(fullPath);
+      }
+    }
+  };
+
+  await walk(appPath);
+
+  if (expectedBundleId) {
+    const plistPath = path.join(appPath, "Contents", "Info.plist");
+    const plistRaw = await readFile(plistPath, "utf8");
+    const idMatch = plistRaw.match(
+      /<key>\s*CFBundleIdentifier\s*<\/key>\s*<string>\s*([^<\s]+)\s*<\/string>/i,
+    );
+    if (!idMatch?.[1] || idMatch[1].trim() !== expectedBundleId) {
+      throw new Error(
+        `更新包应用标识校验失败（期望 ${expectedBundleId}，实际 ${idMatch?.[1] ?? "缺失"}）`,
+      );
+    }
+  }
+}
 
 /**
  * Resolve the enclosing `*.app` bundle directory from a macOS executable path
@@ -121,10 +340,18 @@ export function findExtractedAppBundle(extractDir: string): string | null {
 export async function extractMacZipAndStripQuarantine(
   zipPath: string,
   extractDir: string,
+  options?: { expectedSha512?: string; expectedBundleId?: string },
 ): Promise<string> {
   const validZip = await verifyZipHeader(zipPath);
   if (!validZip) {
     throw new Error("下载的更新包格式校验失败（非有效 ZIP 文件）");
+  }
+
+  if (options?.expectedSha512) {
+    const hashOk = await verifyFileSha512(zipPath, options.expectedSha512);
+    if (!hashOk) {
+      throw new Error("下载的更新包 SHA-512 完整性校验不匹配，已拒绝安装更新");
+    }
   }
 
   mkdirSync(extractDir, { recursive: true });
@@ -136,6 +363,8 @@ export async function extractMacZipAndStripQuarantine(
   if (!appPath) {
     throw new Error("更新包解压后未找到有效的 .app 应用目录");
   }
+
+  await assertSafeExtractedMacBundle(appPath, extractDir, options?.expectedBundleId);
 
   // Strip any quarantine attributes ahead of swap so relaunched app opens cleanly
   try {
@@ -158,6 +387,7 @@ export function buildMacSelfReplaceScript(): string {
   return [
     "#!/bin/sh",
     "set -u",
+    'export PATH="/usr/bin:/bin:/usr/sbin:/sbin"',
     'OLD_PID="$1"',
     'TARGET_APP="$2"',
     'NEW_APP="$3"',

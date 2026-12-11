@@ -25,6 +25,125 @@ const SKIP_COPY_NAMES = new Set([
   "index.sqlite-wal",
 ]);
 
+export const ALLOWED_PROJECT_ROOT_ENTRIES = new Set([
+  "novel.config.yaml",
+  "bible",
+  "outlines",
+  "chapters",
+  "state",
+  "summaries",
+  "logs",
+  "assets",
+]);
+
+export const SAFE_ASSET_FILE_REGEX = /^[A-Za-z0-9._-]+\.(?:png|jpg|jpeg|webp|json)$/i;
+
+/**
+ * Checks whether a resolved host filesystem path points to an OS root, user home root,
+ * or sensitive credential/system directory that must never be used for library or folder scan/import.
+ */
+export function checkForbiddenHostDirectory(rawOrResolvedPath: string): string | null {
+  const resolved = path.resolve(expandUserPath(rawOrResolvedPath));
+  const home = path.resolve(os.homedir());
+  const tmp = path.resolve(os.tmpdir());
+  const lower = resolved.toLowerCase();
+
+  if (path.dirname(resolved) === resolved) {
+    return "禁止使用磁盘根目录作为书库或导入路径";
+  }
+  if (resolved === home) {
+    return "禁止直接使用用户主目录（~）作为书库路径，请选择专门的子文件夹（如 ~/Documents/StoryForgeNovels）";
+  }
+
+  // Allow subdirectories inside os.tmpdir() (used by automated tests and staging)
+  if (
+    resolved === tmp ||
+    resolved.startsWith(tmp + path.sep) ||
+    lower.startsWith("/private" + tmp.toLowerCase() + path.sep)
+  ) {
+    return null;
+  }
+
+  const isUnder = (base: string) => {
+    const norm = path.resolve(base).toLowerCase();
+    return lower === norm || lower.startsWith(norm + path.sep);
+  };
+
+  const unixSystemRoots = [
+    "/etc",
+    "/private/etc",
+    "/bin",
+    "/sbin",
+    "/usr",
+    "/system",
+    "/library",
+    "/applications",
+    "/var",
+    "/private/var",
+    "/proc",
+    "/sys",
+    "/dev",
+  ];
+  for (const sysDir of unixSystemRoots) {
+    if (lower === sysDir || lower.startsWith(`${sysDir}/`)) {
+      return `安全限制：禁止访问系统目录 "${resolved}"`;
+    }
+  }
+
+  if (
+    /^[a-z]:\\(?:windows|program files|program files \(x86\)|programdata)(?:\\|$)/i.test(resolved)
+  ) {
+    return `安全限制：禁止访问系统目录 "${resolved}"`;
+  }
+
+  const sensitiveHomeSubdirs = [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".config",
+    ".local",
+    ".npm",
+    ".gemini",
+    ".cursor",
+    ".claude",
+    ".codex",
+    "Library",
+    "AppData",
+  ];
+  for (const sub of sensitiveHomeSubdirs) {
+    if (isUnder(path.join(home, sub))) {
+      return `安全限制：禁止访问敏感配置或密钥目录 "${resolved}"`;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Ensures `destDir` is either non-existent, an empty folder, or an authentic Story Forge novel project
+ * (containing a regular `novel.config.yaml` file). Prevents writing into, zipping, or deleting unrelated user folders.
+ */
+export async function assertSafeNovelTargetDir(destDir: string): Promise<void> {
+  const st = await fs.lstat(destDir).catch(() => null);
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`目标路径 "${path.basename(destDir)}" 不是有效文件夹（拒绝符号链接或普通文件）`);
+  }
+  const cfgStat = await fs.lstat(path.join(destDir, "novel.config.yaml")).catch(() => null);
+  if (cfgStat && !cfgStat.isSymbolicLink() && cfgStat.isFile()) {
+    return;
+  }
+  const entries = await fs.readdir(destDir);
+  const meaningful = entries.filter((e) => e !== ".DS_Store" && e !== "Thumbs.db");
+  if (meaningful.length > 0) {
+    throw new Error(
+      `目标目录 "${path.basename(destDir)}" 已存在且包含非墨工坊文件，为保护本地数据安全已拒绝写入或覆盖。`,
+    );
+  }
+}
+
 export type FolderConflictPolicy = "skip" | "rename" | "overwrite";
 
 export interface ScannedProjectItem {
@@ -239,6 +358,10 @@ export async function scanLocalFolder(
   targetNovelsRootDir: string,
 ): Promise<FolderScanResult> {
   const folderPath = path.resolve(expandUserPath(rawFolderPath));
+  const forbiddenReason = checkForbiddenHostDirectory(folderPath);
+  if (forbiddenReason) {
+    throw new Error(forbiddenReason);
+  }
   const stat = await fs.stat(folderPath).catch(() => null);
   if (!stat || !stat.isDirectory()) {
     throw new Error(`文件夹不存在或无法访问：${folderPath}`);
@@ -321,15 +444,26 @@ export async function scanLocalFolder(
   };
 }
 
-async function copyDirectoryRecursive(srcDir: string, destDir: string): Promise<void> {
+async function copyDirectoryRecursive(
+  srcDir: string,
+  destDir: string,
+  relDepth = 0,
+  topSegment = "",
+): Promise<void> {
   await fs.mkdir(destDir, { recursive: true });
   const entries = await fs.readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
     if (SKIP_COPY_NAMES.has(entry.name) || entry.name.startsWith("index.sqlite")) continue;
+    if (relDepth === 0 && !ALLOWED_PROJECT_ROOT_ENTRIES.has(entry.name)) continue;
+    const currentTop = relDepth === 0 ? entry.name : topSegment;
+    if (currentTop === "assets" && entry.isFile() && !SAFE_ASSET_FILE_REGEX.test(entry.name)) {
+      continue;
+    }
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
-      await copyDirectoryRecursive(srcPath, destPath);
+      await copyDirectoryRecursive(srcPath, destPath, relDepth + 1, currentTop);
     } else if (entry.isFile()) {
       await fs.copyFile(srcPath, destPath);
     }
@@ -342,23 +476,38 @@ async function pickAvailableSlug(
 ): Promise<string> {
   let candidate = normalizeSlug(desiredSlug);
   let suffix = 2;
-  while (await fileExists(path.join(targetNovelsRootDir, candidate, "novel.config.yaml"))) {
+  while (await fileExists(path.join(targetNovelsRootDir, candidate))) {
     candidate = `${normalizeSlug(desiredSlug)}-${suffix}`;
     suffix++;
   }
   return candidate;
 }
 
-async function finalizeCopiedProject(destDir: string, finalSlug: string): Promise<{
+async function finalizeCopiedProject(
+  destDir: string,
+  finalSlug: string,
+  sanitizeConfig?: (cfg: NovelConfig) => Promise<NovelConfig>,
+): Promise<{
   title: string;
   chaptersCount: number;
   totalWords: number;
 }> {
   const repo = new FileSystemNovelRepository(destDir);
   await repo.initStructure();
-  const cfg = await repo.readConfig();
+  let cfg = await repo.readConfig();
+  let changed = false;
   if (cfg.slug !== finalSlug) {
-    cfg.slug = finalSlug;
+    cfg = { ...cfg, slug: finalSlug };
+    changed = true;
+  }
+  if (sanitizeConfig) {
+    const sanitized = await sanitizeConfig(cfg);
+    if (JSON.stringify(sanitized.providers) !== JSON.stringify(cfg.providers)) {
+      cfg = sanitized;
+      changed = true;
+    }
+  }
+  if (changed) {
     await repo.writeConfig(cfg);
   }
   await repo.rebuildSearchIndex();
@@ -390,6 +539,7 @@ export async function importLocalFolder(options: {
   pov?: "third_limited" | "first_person";
   maxBudgetUsd?: number;
   configureConfig?: (base: NovelConfig) => Promise<NovelConfig>;
+  sanitizeImportedConfig?: (cfg: NovelConfig) => Promise<NovelConfig>;
 }): Promise<{
   kind: FolderScanResult["kind"];
   imported: ImportedNovelResult[];
@@ -434,6 +584,7 @@ export async function importLocalFolder(options: {
         continue;
       }
 
+      await assertSafeNovelTargetDir(destDir);
       const exists = await fileExists(path.join(destDir, "novel.config.yaml"));
       if (exists) {
         if (policy === "skip") {
@@ -452,13 +603,14 @@ export async function importLocalFolder(options: {
         if (policy === "rename") {
           finalSlug = await pickAvailableSlug(finalSlug, targetRoot);
           destDir = path.join(targetRoot, finalSlug);
+          await assertSafeNovelTargetDir(destDir);
         } else if (policy === "overwrite") {
           await fs.rm(destDir, { recursive: true, force: true });
         }
       }
 
       await copyDirectoryRecursive(proj.sourceDir, destDir);
-      const summary = await finalizeCopiedProject(destDir, finalSlug);
+      const summary = await finalizeCopiedProject(destDir, finalSlug, options.sanitizeImportedConfig);
       imported.push({
         slug: finalSlug,
         title: summary.title,
@@ -485,10 +637,12 @@ export async function importLocalFolder(options: {
     }
 
     let finalSlug = normalizeSlug(options.looseSlug || scan.suggestedSlug || "import");
+    await assertSafeNovelTargetDir(path.join(targetRoot, finalSlug));
     const destExists = await fileExists(path.join(targetRoot, finalSlug, "novel.config.yaml"));
     if (destExists) {
       if (policy === "rename") {
         finalSlug = await pickAvailableSlug(finalSlug, targetRoot);
+        await assertSafeNovelTargetDir(path.join(targetRoot, finalSlug));
       } else if (policy === "overwrite") {
         await fs.rm(path.join(targetRoot, finalSlug), { recursive: true, force: true });
       } else {
@@ -552,6 +706,7 @@ export async function importUploadedFolderFiles(options: {
   pov?: "third_limited" | "first_person";
   maxBudgetUsd?: number;
   configureConfig?: (base: NovelConfig) => Promise<NovelConfig>;
+  sanitizeImportedConfig?: (cfg: NovelConfig) => Promise<NovelConfig>;
 }): Promise<{
   kind: FolderScanResult["kind"];
   imported: ImportedNovelResult[];
@@ -602,6 +757,7 @@ export async function importUploadedFolderFiles(options: {
       pov: options.pov,
       maxBudgetUsd: options.maxBudgetUsd,
       configureConfig: options.configureConfig,
+      sanitizeImportedConfig: options.sanitizeImportedConfig,
     });
   } finally {
     await fs.rm(tmpStage, { recursive: true, force: true });

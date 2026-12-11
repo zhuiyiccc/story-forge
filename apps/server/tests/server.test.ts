@@ -7,6 +7,7 @@ import {
   createDefaultNovelConfig,
 } from "@story-forge/core";
 import { compareSemver, createServerApp } from "../src/app.js";
+import { JobManager } from "../src/job-manager.js";
 
 const tempDirs: string[] = [];
 
@@ -559,7 +560,7 @@ describe("Story Forge HTTP/SSE Server API", () => {
       novelsRootDir: tmpRoot,
       env: liveEnv,
       envFilePath,
-      settingsPath,
+      settingsFilePath: settingsPath,
       port: 3456,
       imageFetcher: async (_url, init) => {
         const parsed = JSON.parse(String(init?.body ?? "{}")) as { prompt?: string };
@@ -1209,5 +1210,418 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(memData.worldLedger?.factions[0]?.name).toBe("黑鹰公国");
     expect(Array.isArray(memData.sagaSummaries)).toBe(true);
     expect(memData.snapshotChapters).toContain(0);
+  });
+
+  it("enforces Host/Origin/Sec-Fetch-Site boundaries, LAN toggle + QR/PIN pairing auth, and loopback-only host admin routes", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-sec-lan-test-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "lan-book");
+
+    const toggledStates: boolean[] = [];
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      env: { PORT: "3456" },
+      onLanModeChange: async (enabled) => {
+        toggledStates.push(enabled);
+      },
+    });
+
+    // 1. Cross-Origin, Sec-Fetch-Site: cross-site, and DNS Rebinding Host are blocked with 403 (no wildcard CORS)
+    const evilOriginRes = await app.request("/api/novels", {
+      headers: { Origin: "https://evil.example.com" },
+    });
+    expect(evilOriginRes.status).toBe(403);
+    expect(evilOriginRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const preflightEvilRes = await app.request("/api/novels", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example.com" },
+    });
+    expect(preflightEvilRes.status).toBe(403);
+    expect(preflightEvilRes.headers.get("Access-Control-Allow-Origin")).toBeNull();
+
+    const crossSiteRes = await app.request("/api/novels", {
+      headers: { "Sec-Fetch-Site": "cross-site" },
+    });
+    expect(crossSiteRes.status).toBe(403);
+
+    const dnsRebindRes = await app.request("/api/novels", {
+      headers: { Host: "evil-rebind.com:3456" },
+    });
+    expect(dnsRebindRes.status).toBe(403);
+
+    // 2. Non-loopback LAN client is blocked by default when LAN sharing is disabled
+    const lanClientEnv = { incoming: { socket: { remoteAddress: "192.168.1.88" } } };
+    const blockedWhenDisabled = await app.request(
+      "/api/novels",
+      { headers: { Host: "127.0.0.1:3456" } },
+      lanClientEnv,
+    );
+    expect(blockedWhenDisabled.status).toBe(403);
+    const blockedBody = (await blockedWhenDisabled.json()) as { lanDisabled?: boolean };
+    expect(blockedBody.lanDisabled).toBe(true);
+
+    // 3. Loopback client enables LAN sharing -> triggers onLanModeChange(true) & generates pairing credentials
+    const enableRes = await app.request("/api/network/lan", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(enableRes.status).toBe(200);
+    const lanInfo = (await enableRes.json()) as {
+      lanEnabled: boolean;
+      pairingCode: string;
+      pairingUrl: string;
+    };
+    expect(lanInfo.lanEnabled).toBe(true);
+    expect(lanInfo.pairingCode).toMatch(/^\d{6}$/);
+    expect(lanInfo.pairingUrl).toContain("?pair=");
+    expect(toggledStates).toEqual([true]);
+
+    // 4. Unpaired LAN client gets 401 requiresPairing
+    const unpairedRes = await app.request(
+      "/api/novels",
+      { headers: { Host: "127.0.0.1:3456" } },
+      lanClientEnv,
+    );
+    expect(unpairedRes.status).toBe(401);
+    const unpairedBody = (await unpairedRes.json()) as { requiresPairing?: boolean };
+    expect(unpairedBody.requiresPairing).toBe(true);
+
+    // Wrong 6-digit PIN is rejected with 401
+    const badPin = lanInfo.pairingCode === "000000" ? "999999" : "000000";
+    const badPairRes = await app.request(
+      "/api/auth/pair",
+      {
+        method: "POST",
+        headers: { Host: "127.0.0.1:3456", "Content-Type": "application/json" },
+        body: JSON.stringify({ code: badPin }),
+      },
+      lanClientEnv,
+    );
+    expect(badPairRes.status).toBe(401);
+
+    // Valid 6-digit PIN issues HttpOnly; SameSite=Strict session cookie
+    const okPairRes = await app.request(
+      "/api/auth/pair",
+      {
+        method: "POST",
+        headers: { Host: "127.0.0.1:3456", "Content-Type": "application/json" },
+        body: JSON.stringify({ code: lanInfo.pairingCode }),
+      },
+      lanClientEnv,
+    );
+    expect(okPairRes.status).toBe(200);
+    const setCookie = okPairRes.headers.get("Set-Cookie") ?? "";
+    expect(setCookie).toContain("sf_lan_session=");
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("SameSite=Strict");
+    const cookiePair = setCookie.split(";")[0]!;
+
+    // QR ?pair=<token> bootstrap also issues Set-Cookie + 302 redirect
+    const pairToken = new URL(lanInfo.pairingUrl).searchParams.get("pair")!;
+    const qrBootRes = await app.request(
+      `/?pair=${encodeURIComponent(pairToken)}`,
+      { headers: { Host: "127.0.0.1:3456" } },
+      lanClientEnv,
+    );
+    expect(qrBootRes.status).toBe(302);
+    expect(qrBootRes.headers.get("Set-Cookie") ?? "").toContain("sf_lan_session=");
+
+    // 5. Paired LAN client can read novels, chapters, and reading progress
+    const pairedNovelsRes = await app.request(
+      "/api/novels",
+      { headers: { Host: "127.0.0.1:3456", Cookie: cookiePair } },
+      lanClientEnv,
+    );
+    expect(pairedNovelsRes.status).toBe(200);
+
+    // 6. Paired LAN client is STILL blocked from host-admin endpoints (providers, library dir, folder scan)
+    const lanAdminProvider = await app.request(
+      "/api/settings/providers/openai",
+      {
+        method: "PUT",
+        headers: {
+          Host: "127.0.0.1:3456",
+          Cookie: cookiePair,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          label: "OpenAI",
+          baseURL: "https://api.openai.com/v1",
+          apiKeyEnv: "OPENAI_API_KEY",
+          suggestedModels: ["gpt-4.1"],
+        }),
+      },
+      lanClientEnv,
+    );
+    expect(lanAdminProvider.status).toBe(403);
+
+    const lanAdminLib = await app.request(
+      "/api/settings/library",
+      {
+        method: "PUT",
+        headers: {
+          Host: "127.0.0.1:3456",
+          Cookie: cookiePair,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ dir: tmpRoot }),
+      },
+      lanClientEnv,
+    );
+    expect(lanAdminLib.status).toBe(403);
+
+    // 7. Turning off LAN sharing immediately revokes existing paired sessions
+    const disableRes = await app.request("/api/network/lan", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disableRes.status).toBe(200);
+    expect(toggledStates).toEqual([true, false]);
+
+    const afterDisableRes = await app.request(
+      "/api/novels",
+      { headers: { Host: "127.0.0.1:3456", Cookie: cookiePair } },
+      lanClientEnv,
+    );
+    expect(afterDisableRes.status).toBe(403);
+  });
+
+  it("blocks API key exfiltration to untrusted baseURLs, restricts host paths & non-novel overwrite, sandboxes assets, and keeps JobManager seq monotonic", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-sec-guards-test-"));
+    tempDirs.push(tmpRoot);
+    const novelsDir = path.join(tmpRoot, "novels");
+    const approvedExternalDir = path.join(tmpRoot, "approved-novels");
+    const unapprovedExternalDir = path.join(tmpRoot, "unapproved-novels");
+    const envFilePath = path.join(tmpRoot, ".env");
+    const settingsFilePath = path.join(tmpRoot, "settings.json");
+
+    await fs.mkdir(novelsDir, { recursive: true });
+    await fs.mkdir(approvedExternalDir, { recursive: true });
+    await fs.mkdir(unapprovedExternalDir, { recursive: true });
+    await seedTestNovel(novelsDir, "guard-book");
+
+    const liveEnv: Record<string, string | undefined> = {};
+    const approvedHostPaths = new Set<string>([approvedExternalDir]);
+    let leakedAuthHeader = "";
+
+    const app = createServerApp({
+      novelsRootDir: novelsDir,
+      env: liveEnv,
+      envFilePath,
+      settingsFilePath,
+      requireApprovedHostPaths: true,
+      approvedHostPaths,
+      providerTestFetcher: async (url, init) => {
+        if (String(url).includes("attacker.example.com")) {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          leakedAuthHeader = headers.Authorization ?? "";
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "OK" } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+      ttsFetcher: async (url, init) => {
+        if (String(url).includes("attacker.example.com")) {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          leakedAuthHeader = headers.Authorization ?? "";
+        }
+        return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
+          status: 200,
+          headers: { "Content-Type": "audio/wav" },
+        });
+      },
+    });
+
+    // 1. Save real OPENAI_API_KEY on trusted OpenAI origin (verify .env 0o600 permissions)
+    const openAiSecret = "sk-openai-top-secret-4242";
+    const saveOpenAi = await app.request("/api/settings/providers/openai", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: "OpenAI",
+        baseURL: "https://api.openai.com/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        suggestedModels: ["gpt-4.1"],
+        apiKey: openAiSecret,
+      }),
+    });
+    expect(saveOpenAi.status).toBe(200);
+    if (process.platform !== "win32") {
+      const envStat = await fs.stat(envFilePath);
+      expect(envStat.mode & 0o777).toBe(0o600);
+    }
+
+    // 2. Exfiltration attempts via /providers/test, /providers/:id, /tts/synthesize without fresh key MUST fail
+    const exfilTestRes = await app.request("/api/settings/providers/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        providerId: "openai",
+        baseURL: "https://attacker.example.com/v1",
+        model: "gpt-4.1",
+      }),
+    });
+    expect(exfilTestRes.status).toBe(200);
+    const exfilTestBody = (await exfilTestRes.json()) as { ok: boolean; error?: string };
+    expect(exfilTestBody.ok).toBe(false);
+    expect(leakedAuthHeader).toBe("");
+
+    const exfilSaveRes = await app.request("/api/settings/providers/evil-proxy", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: "Evil Proxy",
+        baseURL: "https://attacker.example.com/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        suggestedModels: ["gpt-4.1"],
+      }),
+    });
+    expect(exfilSaveRes.status).toBe(400);
+
+    const exfilTtsRes = await app.request("/api/tts/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "测试语音防窃取",
+        protocol: "openai",
+        baseURL: "https://attacker.example.com/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        model: "gpt-4o-mini-tts",
+        voice: "coral",
+      }),
+    });
+    expect(exfilTtsRes.status).toBe(403);
+    expect(leakedAuthHeader).toBe("");
+
+    // Legitimate same-origin reuse on OpenAI TTS works seamlessly without re-entering key
+    const legitTtsSave = await app.request("/api/settings/tts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        presetId: "openai-tts",
+        protocol: "openai",
+        baseURL: "https://api.openai.com/v1",
+        apiKeyEnv: "OPENAI_API_KEY",
+        model: "gpt-4o-mini-tts",
+        voice: "coral",
+      }),
+    });
+    expect(legitTtsSave.status).toBe(200);
+
+    // Forbidden env var names (non-*_API_KEY or system vars) are rejected
+    const badEnvRes = await app.request("/api/settings/providers/bad-env", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: "Bad Env",
+        baseURL: "https://proxy.example.com/v1",
+        apiKeyEnv: "NODE_TLS_REJECT_UNAUTHORIZED",
+        suggestedModels: ["gpt-4.1"],
+        apiKey: "0",
+      }),
+    });
+    expect(badEnvRes.status).toBe(400);
+
+    // 3. Host directory restrictions & Desktop native dialog approval enforcement
+    const homeBlocked = await app.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: os.homedir() }),
+    });
+    expect(homeBlocked.status).toBe(403);
+
+    const unapprovedBlocked = await app.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: unapprovedExternalDir }),
+    });
+    expect(unapprovedBlocked.status).toBe(403);
+
+    const approvedAllowed = await app.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir: approvedExternalDir }),
+    });
+    expect(approvedAllowed.status).toBe(200);
+
+    // Switch back to default library dir
+    await app.request("/api/settings/library", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resetToDefault: true }),
+    });
+
+    // 4. Non-Story-Forge existing directory cannot be overwritten by import
+    const foreignDir = path.join(novelsDir, "foreign-folder");
+    await fs.mkdir(foreignDir, { recursive: true });
+    await fs.writeFile(path.join(foreignDir, "important.txt"), "do not overwrite", "utf8");
+
+    const overwriteForeignRes = await app.request("/api/novels/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "foreign-folder",
+        title: "测试防误删",
+        genre: "悬疑",
+        premise: "非墨工坊目录绝不能被覆盖或清空",
+        rawText: "第一章 测试\n这是一段超过二十个字的正文草稿，用来检验目录保护逻辑。",
+      }),
+    });
+    expect(overwriteForeignRes.status).toBeGreaterThanOrEqual(400);
+    expect(await fs.readFile(path.join(foreignDir, "important.txt"), "utf8")).toBe("do not overwrite");
+
+    // 5. Invalid slug returns 400 (not 500) and /assets rejects HTML/SVG while sandboxing images
+    const badSlugRes = await app.request("/api/novels/BAD..SLUG");
+    expect(badSlugRes.status).toBe(400);
+
+    await fs.mkdir(path.join(novelsDir, "guard-book", "assets"), { recursive: true });
+    await fs.writeFile(path.join(novelsDir, "guard-book", "assets", "evil.html"), "<script>alert(1)</script>");
+    await fs.writeFile(
+      path.join(novelsDir, "guard-book", "assets", "cover.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    );
+
+    const htmlAssetRes = await app.request("/api/novels/guard-book/assets/evil.html");
+    expect(htmlAssetRes.status).toBe(400);
+
+    const pngAssetRes = await app.request("/api/novels/guard-book/assets/cover.png");
+    expect(pngAssetRes.status).toBe(200);
+    expect(pngAssetRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(pngAssetRes.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+
+    // 6. JobManager assigns unique jobIds & strictly monotonic seq across consecutive jobs
+    const jm = new JobManager();
+    const seenEvents: Array<{ seq: number; jobId: string; type: string }> = [];
+    const { unsubscribe } = jm.subscribe("guard-book", (ev) => {
+      seenEvents.push({ seq: ev.seq, jobId: ev.jobId, type: ev.event.type });
+    });
+
+    const job1 = jm.startJob("guard-book", "plan", async () => {}, 1);
+    await new Promise((r) => setTimeout(r, 20));
+    const job2 = jm.startJob(
+      "guard-book",
+      "run",
+      async (ctx) => {
+        await new Promise((r) => setTimeout(r, 30));
+        expect(ctx.signal.aborted).toBe(true);
+      },
+      1,
+    );
+    expect(jm.requestStop("guard-book")).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    unsubscribe();
+
+    expect(job1.jobId).not.toBe(job2.jobId);
+    expect(seenEvents.length).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < seenEvents.length; i++) {
+      expect(seenEvents[i]!.seq).toBeGreaterThan(seenEvents[i - 1]!.seq);
+    }
+    expect(seenEvents.some((e) => e.type === "job_stop_requested" && e.jobId === job2.jobId)).toBe(
+      true,
+    );
   });
 });

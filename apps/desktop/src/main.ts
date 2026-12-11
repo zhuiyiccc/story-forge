@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,7 @@ import {
 import { serve, type ServerType } from "@hono/node-server";
 import dotenv from "dotenv";
 import { createServerApp } from "@story-forge/server/app";
+import { isSafeExternalHttpUrl } from "./self-replace.js";
 import { DesktopUpdater } from "./updater.js";
 
 const currentDir =
@@ -27,7 +29,24 @@ let httpServer: ServerType | null = null;
 let activePort = 3456;
 let currentNovelsRootDir = "";
 let desktopIpcRegistered = false;
+const approvedHostPaths = new Set<string>();
+let rebindChain: Promise<void> = Promise.resolve();
 const desktopUpdater = new DesktopUpdater(() => mainWindow);
+
+function closeHttpServer(srv: ServerType | null): Promise<void> {
+  if (!srv) return Promise.resolve();
+  return new Promise((resolve) => {
+    const httpSrv = srv as unknown as Partial<Server>;
+    httpSrv.closeAllConnections?.();
+    srv.close(() => resolve());
+  });
+}
+
+function openSafeExternal(rawUrl: string): void {
+  if (isSafeExternalHttpUrl(rawUrl)) {
+    void shell.openExternal(rawUrl);
+  }
+}
 
 function getLanIp(): string | null {
   const nets = os.networkInterfaces();
@@ -71,6 +90,11 @@ function startEmbeddedServer(
   preferredPort: number,
 ): Promise<number> {
   currentNovelsRootDir = paths.novelsRootDir;
+  approvedHostPaths.add(path.resolve(paths.novelsRootDir));
+  const initialLanEnabled =
+    process.env.HOST === "0.0.0.0" || process.env.STORY_FORGE_ALLOW_LAN === "1";
+  const initialHostname = process.env.HOST ?? (initialLanEnabled ? "0.0.0.0" : "127.0.0.1");
+
   const honoApp = createServerApp({
     novelsRootDir: paths.novelsRootDir,
     webDistDir: paths.webDistDir,
@@ -78,33 +102,61 @@ function startEmbeddedServer(
     envFilePath: paths.envFile,
     settingsFilePath: path.join(path.dirname(paths.envFile), "providers.json"),
     appVersion: app.getVersion(),
+    lanEnabled: initialLanEnabled,
+    requireApprovedHostPaths: true,
+    approvedHostPaths,
     onLibraryDirChanged: (newDir) => {
       currentNovelsRootDir = newDir;
+      approvedHostPaths.add(path.resolve(newDir));
+    },
+    onLanModeChange: async (enabled) => {
+      const targetHost = enabled ? "0.0.0.0" : "127.0.0.1";
+      const task = rebindChain.then(async () => {
+        const prev = httpServer;
+        httpServer = null;
+        await closeHttpServer(prev);
+        await new Promise<void>((resolve, reject) => {
+          const srv = serve(
+            { fetch: honoApp.fetch, port: activePort, hostname: targetHost },
+            () => {
+              httpServer = srv;
+              resolve();
+            },
+          );
+          srv.once("error", (err) => reject(err));
+        });
+      });
+      rebindChain = task.catch(() => {});
+      return task;
     },
   });
 
   return new Promise((resolve, reject) => {
-    const tryListen = (port: number, allowFallback: boolean) => {
-      const server = serve({ fetch: honoApp.fetch, port, hostname: "0.0.0.0" }, (info: AddressInfo) => {
-        httpServer = server;
-        resolve(info.port);
-      });
+    const tryListen = (port: number, fallbackStep: number) => {
+      const server = serve(
+        { fetch: honoApp.fetch, port, hostname: initialHostname },
+        (info: AddressInfo) => {
+          httpServer = server;
+          resolve(info.port);
+        },
+      );
 
       server.on("error", (err: NodeJS.ErrnoException) => {
-        if (allowFallback && err.code === "EADDRINUSE") {
-          tryListen(0, false);
+        if (err.code === "EADDRINUSE" && fallbackStep < 10) {
+          const nextPort = fallbackStep < 9 ? preferredPort + fallbackStep + 1 : 0;
+          tryListen(nextPort, fallbackStep + 1);
         } else {
           reject(err);
         }
       });
     };
 
-    tryListen(preferredPort, true);
+    tryListen(preferredPort, 0);
   });
 }
 
 function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, port: number) {
-  const localUrl = `http://localhost:${port}`;
+  const localUrl = `http://127.0.0.1:${port}`;
   const lanIp = getLanIp();
   const lanUrl = lanIp ? `http://${lanIp}:${port}` : localUrl;
 
@@ -143,11 +195,13 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
               properties: ["openDirectory", "createDirectory"],
             });
             if (picked.canceled || !picked.filePaths[0]) return;
+            const resolvedPicked = path.resolve(picked.filePaths[0]);
+            approvedHostPaths.add(resolvedPicked);
             try {
               const res = await fetch(`http://127.0.0.1:${port}/api/settings/library`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ dir: picked.filePaths[0] }),
+                body: JSON.stringify({ dir: resolvedPicked }),
               });
               const data = (await res.json()) as { ok?: boolean; error?: string; novelCount?: number };
               if (!res.ok) {
@@ -177,7 +231,7 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
               writeFileSync(
                 paths.envFile,
                 "DEEPSEEK_API_KEY=sk-replace-with-your-key\n",
-                "utf8",
+                { encoding: "utf8", mode: 0o600 },
               );
             }
             void shell.openPath(paths.envFile);
@@ -199,7 +253,7 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
         },
         {
           label: "在系统浏览器中打开",
-          click: () => void shell.openExternal(localUrl),
+          click: () => openSafeExternal(localUrl),
         },
         { type: "separator" },
         {
@@ -272,12 +326,29 @@ async function createMainWindow() {
       preload: path.join(currentDir, "..", "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
   });
 
+  const embeddedOrigin = `http://127.0.0.1:${activePort}`;
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    openSafeExternal(url);
     return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("will-navigate", (event, navigationUrl) => {
+    try {
+      const parsed = new URL(navigationUrl);
+      if (parsed.origin === embeddedOrigin && !parsed.pathname.startsWith("/api/")) {
+        return;
+      }
+    } catch {
+      // block malformed URLs below
+    }
+    event.preventDefault();
+    openSafeExternal(navigationUrl);
   });
 
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
@@ -305,7 +376,9 @@ app.whenReady().then(() => {
           properties: ["openDirectory", "createDirectory"],
         });
         if (result.canceled || !result.filePaths[0]) return null;
-        return result.filePaths[0];
+        const resolvedPicked = path.resolve(result.filePaths[0]);
+        approvedHostPaths.add(resolvedPicked);
+        return resolvedPicked;
       },
     );
   }

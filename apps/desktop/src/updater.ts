@@ -16,8 +16,12 @@ import {
 import {
   canSelfReplaceMacBundle,
   extractMacZipAndStripQuarantine,
+  isSafeExternalHttpUrl,
+  isTrustedGithubReleaseUrl,
   launchMacSelfReplaceHelper,
+  parseLatestMacYmlSha512,
   resolveMacAppBundlePath,
+  resolveSafeDownloadFileName,
 } from "./self-replace.js";
 
 const { autoUpdater } = electronUpdater;
@@ -54,6 +58,13 @@ export interface DesktopUpdateState {
 
 const DEFAULT_RELEASE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const EXPECTED_MAC_BUNDLE_ID = "ai.storyforge.desktop";
+const SAFE_INSTALLER_EXTS = new Set([".dmg", ".zip", ".exe", ".appimage", ".deb"]);
+
+async function openExternalSafely(rawUrl: string): Promise<void> {
+  const target = isSafeExternalHttpUrl(rawUrl) ? rawUrl : DEFAULT_RELEASE_URL;
+  await shell.openExternal(target);
+}
 
 function extractReleaseNotesText(notes: UpdateInfo["releaseNotes"]): string {
   if (!notes) return "";
@@ -137,6 +148,8 @@ export class DesktopUpdater {
   private macSelfReplaceEligible: boolean;
   private preparedMacAppPath: string | null = null;
   private preparedStagingDir: string | null = null;
+  private latestMacYmlUrl: string | null = null;
+  private matchedAssetName: string | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private ipcRegistered = false;
@@ -192,7 +205,7 @@ export class DesktopUpdater {
       return this.getState();
     });
     ipcMain.handle("sf:updater:open-release", async () => {
-      await shell.openExternal(this.state.releaseUrl || DEFAULT_RELEASE_URL);
+      await openExternalSafely(this.state.releaseUrl || DEFAULT_RELEASE_URL);
       return true;
     });
   }
@@ -397,10 +410,16 @@ export class DesktopUpdater {
       isPortableWin: Boolean(process.env.PORTABLE_EXECUTABLE_DIR),
       preferZip: this.macSelfReplaceEligible,
     });
+    const latestMacYmlAsset = remote.assets.find(
+      (a) => a.name.toLowerCase() === "latest-mac.yml",
+    );
+    this.latestMacYmlUrl = latestMacYmlAsset?.downloadUrl ?? null;
+    this.matchedAssetName = matchedAsset?.name ?? null;
 
     const canSelfReplaceThisRelease =
       this.macSelfReplaceEligible &&
-      Boolean(matchedAsset?.name.toLowerCase().endsWith(".zip"));
+      Boolean(matchedAsset?.name.toLowerCase().endsWith(".zip")) &&
+      Boolean(this.latestMacYmlUrl);
     const resolvedMode: DesktopUpdateMode = canSelfReplaceThisRelease ? "self_replace" : "installer";
 
     if (hasUpdate) {
@@ -535,11 +554,19 @@ export class DesktopUpdater {
 
     const downloadUrl = this.state.downloadUrl;
     if (!downloadUrl) {
-      await shell.openExternal(this.state.releaseUrl || DEFAULT_RELEASE_URL);
+      await openExternalSafely(this.state.releaseUrl || DEFAULT_RELEASE_URL);
+      return this.getState();
+    }
+    if (!isTrustedGithubReleaseUrl(downloadUrl)) {
+      this.setState({
+        status: "error",
+        detail: undefined,
+        error: "拒绝从非授信域名下载更新包，请前往官方 GitHub Releases 页面查看。",
+      });
       return this.getState();
     }
 
-    // Mode 1: macOS Self-Replace In-App Update (download .zip -> ditto extract -> xattr -cr -> ready to atomic swap!)
+    // Mode 1: macOS Self-Replace In-App Update (verify latest-mac.yml SHA-512 -> download .zip -> verify hash -> ditto extract -> xattr -cr)
     if (this.state.mode === "self_replace" && this.macAppBundlePath) {
       const updatesRoot = path.join(app.getPath("userData"), "updates");
       const versionTag = `v${this.state.latestVersion ?? "latest"}`;
@@ -552,11 +579,29 @@ export class DesktopUpdater {
         percent: 0,
         transferred: 0,
         total: 0,
-        detail: "正在后台下载更新包…",
+        detail: "正在校验发布清单并后台下载更新包…",
         error: undefined,
       });
 
       try {
+        if (!this.latestMacYmlUrl || !isTrustedGithubReleaseUrl(this.latestMacYmlUrl)) {
+          throw new Error("未找到官方 latest-mac.yml 完整性签名清单");
+        }
+        const ymlRes = await fetch(this.latestMacYmlUrl, {
+          headers: { "User-Agent": `Story-Forge/${this.state.currentVersion}` },
+        });
+        if (!ymlRes.ok) {
+          throw new Error(`获取 latest-mac.yml 校验清单失败（HTTP ${ymlRes.status}）`);
+        }
+        const ymlText = await ymlRes.text();
+        const assetFileName =
+          this.matchedAssetName ||
+          resolveSafeDownloadFileName(downloadUrl, "Story-Forge-mac.zip");
+        const expectedDigest = parseLatestMacYmlSha512(ymlText, assetFileName);
+        if (!expectedDigest?.sha512) {
+          throw new Error(`latest-mac.yml 中未找到 ${assetFileName} 的 SHA-512 校验值`);
+        }
+
         // Remove stale staging directories from older attempts
         if (existsSync(updatesRoot)) {
           rmSync(updatesRoot, { recursive: true, force: true });
@@ -564,6 +609,11 @@ export class DesktopUpdater {
         mkdirSync(stagingDir, { recursive: true });
 
         const { transferred, total } = await this.streamDownloadFile(downloadUrl, zipPath, 92);
+        if (expectedDigest.size && transferred !== expectedDigest.size) {
+          throw new Error(
+            `更新包字节大小不匹配（期望 ${expectedDigest.size}，实际 ${transferred}）`,
+          );
+        }
 
         this.setState({
           status: "downloading",
@@ -571,11 +621,14 @@ export class DesktopUpdater {
           transferred,
           total,
           bytesPerSecond: undefined,
-          detail: "正在解压并校验新版应用…",
+          detail: "正在执行 SHA-512 完整性校验并解压新版应用…",
           error: undefined,
         });
 
-        const extractedAppPath = await extractMacZipAndStripQuarantine(zipPath, extractDir);
+        const extractedAppPath = await extractMacZipAndStripQuarantine(zipPath, extractDir, {
+          expectedSha512: expectedDigest.sha512,
+          expectedBundleId: EXPECTED_MAC_BUNDLE_ID,
+        });
 
         // Remove the downloaded zip now that the extracted .app is verified
         rmSync(zipPath, { force: true });
@@ -623,12 +676,20 @@ export class DesktopUpdater {
       error: undefined,
     });
     try {
-      const downloadsDir = app.getPath("downloads");
+      const downloadsDir = path.resolve(app.getPath("downloads"));
       mkdirSync(downloadsDir, { recursive: true });
-      const rawFileName =
-        path.basename(new URL(downloadUrl).pathname) ||
-        `Story-Forge-${this.state.latestVersion ?? "latest"}`;
-      const targetPath = path.join(downloadsDir, decodeURIComponent(rawFileName));
+      const safeFileName = resolveSafeDownloadFileName(
+        downloadUrl,
+        `Story-Forge-${this.state.latestVersion ?? "latest"}.dmg`,
+      );
+      const ext = path.extname(safeFileName).toLowerCase();
+      if (!SAFE_INSTALLER_EXTS.has(ext)) {
+        throw new Error(`不支持的安装包扩展名 "${ext || "无"}"`);
+      }
+      const targetPath = path.resolve(downloadsDir, safeFileName);
+      if (!targetPath.startsWith(downloadsDir + path.sep)) {
+        throw new Error("安装包目标保存路径非法");
+      }
 
       const { transferred, total } = await this.streamDownloadFile(downloadUrl, targetPath, 99);
 
@@ -709,7 +770,7 @@ export class DesktopUpdater {
       return true;
     }
 
-    await shell.openExternal(this.state.releaseUrl || DEFAULT_RELEASE_URL);
+    await openExternalSafely(this.state.releaseUrl || DEFAULT_RELEASE_URL);
     return true;
   }
 }

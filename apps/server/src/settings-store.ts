@@ -118,13 +118,68 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 export const PROVIDER_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-export const ENV_VAR_NAME_REGEX = /^[A-Z][A-Z0-9_]{1,63}$/;
+export const ENV_VAR_NAME_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+
+const DENIED_ENV_VARS = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "SHELL",
+  "PWD",
+  "HOST",
+  "PORT",
+  "NOVELS_DIR",
+  "WEB_DIST_DIR",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "ELECTRON_RUN_AS_NODE",
+  "STORY_FORGE_SIGNED_MAC",
+  "STORY_FORGE_ALLOW_LAN",
+]);
+
+export function isHttpOrHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function getUrlOrigin(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return u.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isAllowedApiKeyEnv(raw: string): boolean {
+  const clean = raw.trim().toUpperCase();
+  if (!clean || DENIED_ENV_VARS.has(clean)) return false;
+  if (clean.startsWith("NODE_") || clean.startsWith("ELECTRON_") || clean.startsWith("NPM_")) {
+    return false;
+  }
+  return ENV_VAR_NAME_REGEX.test(clean);
+}
+
+export const HttpUrlSchema = z
+  .string()
+  .url()
+  .refine(isHttpOrHttpsUrl, "仅支持 http:// 或 https:// 接口地址");
 
 export const SavedProviderOverrideSchema = z.object({
   id: z.string().regex(PROVIDER_ID_REGEX),
   label: z.string().min(1).max(60),
-  baseURL: z.string().url(),
-  apiKeyEnv: z.string().regex(ENV_VAR_NAME_REGEX),
+  baseURL: HttpUrlSchema,
+  apiKeyEnv: z.string().regex(ENV_VAR_NAME_REGEX, "环境变量名必须以 _API_KEY 结尾"),
   suggestedModels: z.array(z.string().min(1)).default([]),
   pricingPer1M: z
     .object({
@@ -202,11 +257,18 @@ export function isUsableApiKey(raw: string | undefined): boolean {
 }
 
 export function isLocalBaseURL(baseURL: string): boolean {
-  return (
-    baseURL.includes("127.0.0.1") ||
-    baseURL.includes("localhost") ||
-    baseURL.includes("[::1]")
-  );
+  try {
+    const u = new URL(baseURL);
+    const host = u.hostname.toLowerCase();
+    return (
+      host === "127.0.0.1" ||
+      host === "localhost" ||
+      host === "::1" ||
+      host === "[::1]"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -217,8 +279,10 @@ export async function upsertEnvFileVar(
   key: string,
   value: string | null,
 ): Promise<void> {
-  if (!ENV_VAR_NAME_REGEX.test(key)) {
-    throw new Error(`非法环境变量名 "${key}"（仅支持大写字母、数字与下划线，如 OPENAI_API_KEY）`);
+  if (!isAllowedApiKeyEnv(key)) {
+    throw new Error(
+      `非法环境变量名 "${key}"（必须为大写字母、数字与下划线且以 _API_KEY 结尾，如 OPENAI_API_KEY）`,
+    );
   }
 
   let existing = "";
@@ -263,7 +327,7 @@ export async function upsertEnvFileVar(
 
   await fs.mkdir(path.dirname(envFilePath), { recursive: true });
   const content = nextLines.length > 0 ? `${nextLines.join("\n")}\n` : "";
-  const tmpPath = `${envFilePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${envFilePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await fs.writeFile(tmpPath, content, { encoding: "utf8", mode: 0o600 });
   await fs.rename(tmpPath, envFilePath);
   try {
@@ -296,9 +360,95 @@ export class GlobalSettingsStore {
   private async writeRaw(data: GlobalSettingsFile): Promise<void> {
     const validated = GlobalSettingsFileSchema.parse(data);
     await fs.mkdir(path.dirname(this.settingsFilePath), { recursive: true });
-    const tmpPath = `${this.settingsFilePath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, "utf8");
+    const tmpPath = `${this.settingsFilePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    await fs.writeFile(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     await fs.rename(tmpPath, this.settingsFilePath);
+    try {
+      await fs.chmod(this.settingsFilePath, 0o600);
+    } catch {
+      // Windows does not enforce POSIX chmod; ignore cleanly
+    }
+  }
+
+  /**
+   * Collects all HTTP(S) origins currently trusted to receive the secret stored in `apiKeyEnv`.
+   * Prevents redirecting an existing stored API key to an attacker-controlled `baseURL` without re-entering the key.
+   */
+  async getTrustedOriginsForEnv(
+    apiKeyEnv: string,
+    savedOverride?: GlobalSettingsFile,
+  ): Promise<Set<string>> {
+    const cleanEnv = apiKeyEnv.trim().toUpperCase();
+    const saved = savedOverride ?? (await this.readRaw());
+    const origins = new Set<string>();
+    const addOrigin = (urlStr?: string) => {
+      if (!urlStr) return;
+      const origin = getUrlOrigin(urlStr);
+      if (origin) origins.add(origin);
+    };
+
+    for (const preset of BUILTIN_PROVIDER_PRESETS) {
+      const ov = saved.providers[preset.id];
+      const effectiveEnv = ov?.apiKeyEnv ?? preset.apiKeyEnv;
+      const effectiveUrl = ov?.baseURL ?? preset.baseURL;
+      if (effectiveEnv === cleanEnv) addOrigin(effectiveUrl);
+    }
+    for (const custom of Object.values(saved.providers)) {
+      if (custom.apiKeyEnv === cleanEnv) addOrigin(custom.baseURL);
+    }
+    for (const imgPreset of BUILTIN_IMAGE_PRESETS) {
+      if (imgPreset.id !== "custom-img" && imgPreset.apiKeyEnv === cleanEnv) {
+        addOrigin(imgPreset.baseURL);
+      }
+    }
+    if (saved.image?.apiKeyEnv === cleanEnv) {
+      addOrigin(saved.image.baseURL);
+    }
+    for (const ttsPreset of BUILTIN_TTS_PRESETS) {
+      if (ttsPreset.id !== "custom-tts" && ttsPreset.apiKeyEnv === cleanEnv) {
+        addOrigin(ttsPreset.baseURL);
+      }
+    }
+    if (saved.tts?.apiKeyEnv === cleanEnv) {
+      addOrigin(saved.tts.baseURL);
+    }
+    return origins;
+  }
+
+  async isBaseUrlTrustedForStoredKey(baseURL: string, apiKeyEnv: string): Promise<boolean> {
+    if (isLocalBaseURL(baseURL)) return true;
+    const cleanEnv = apiKeyEnv.trim().toUpperCase();
+    if (!isAllowedApiKeyEnv(cleanEnv)) return false;
+    const targetOrigin = getUrlOrigin(baseURL);
+    if (!targetOrigin) return false;
+    const trusted = await this.getTrustedOriginsForEnv(cleanEnv);
+    return trusted.has(targetOrigin);
+  }
+
+  private async assertSafeKeyBindingOnSave(options: {
+    saved: GlobalSettingsFile;
+    nextBaseURL: string;
+    apiKeyEnv: string;
+    providedNewKey: boolean;
+    clearKey: boolean;
+  }): Promise<void> {
+    if (options.clearKey || options.providedNewKey || isLocalBaseURL(options.nextBaseURL)) {
+      return;
+    }
+    const existingSecret = this.env[options.apiKeyEnv];
+    if (!isUsableApiKey(existingSecret)) {
+      return;
+    }
+    const targetOrigin = getUrlOrigin(options.nextBaseURL);
+    const trusted = await this.getTrustedOriginsForEnv(options.apiKeyEnv, options.saved);
+    if (!targetOrigin || (trusted.size > 0 && !trusted.has(targetOrigin)) || trusted.size === 0) {
+      throw new Error(
+        `修改了接口域名（Base URL），为防止已保存的 ${options.apiKeyEnv} 密钥泄漏到新地址，请重新输入 API Key（或先清除旧密钥）。`,
+      );
+    }
   }
 
   async listProviders(): Promise<{
@@ -378,11 +528,16 @@ export class GlobalSettingsStore {
       throw new Error(`厂商标识 "${input.id}" 仅支持小写字母、数字、连字符和下划线`);
     }
     const apiKeyEnv = input.apiKeyEnv.trim().toUpperCase();
-    if (!ENV_VAR_NAME_REGEX.test(apiKeyEnv)) {
-      throw new Error(`环境变量名 "${input.apiKeyEnv}" 仅支持大写字母、数字与下划线`);
+    if (!isAllowedApiKeyEnv(apiKeyEnv)) {
+      throw new Error(
+        `环境变量名 "${input.apiKeyEnv}" 必须以 _API_KEY 结尾且仅支持大写字母、数字与下划线`,
+      );
     }
 
     const baseURL = input.baseURL.trim().replace(/\/+$/, "");
+    if (!isHttpOrHttpsUrl(baseURL)) {
+      throw new Error("Base URL 仅支持 http:// 或 https:// 接口地址");
+    }
     const parsed = SavedProviderOverrideSchema.parse({
       id,
       label: input.label.trim(),
@@ -396,6 +551,14 @@ export class GlobalSettingsStore {
     });
 
     const saved = await this.readRaw();
+    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+    await this.assertSafeKeyBindingOnSave({
+      saved,
+      nextBaseURL: baseURL,
+      apiKeyEnv,
+      providedNewKey,
+      clearKey: Boolean(input.clearKey),
+    });
     saved.providers[id] = parsed;
     await this.writeRaw(saved);
 
@@ -471,6 +634,17 @@ export class GlobalSettingsStore {
       ...input,
       baseURL: (input.baseURL ?? saved.image.baseURL).trim().replace(/\/+$/, ""),
       apiKeyEnv: (input.apiKeyEnv ?? saved.image.apiKeyEnv).trim().toUpperCase(),
+    });
+    if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
+      throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
+    }
+    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+    await this.assertSafeKeyBindingOnSave({
+      saved,
+      nextBaseURL: merged.baseURL,
+      apiKeyEnv: merged.apiKeyEnv,
+      providedNewKey,
+      clearKey: Boolean(input.clearKey),
     });
     saved.image = merged;
     await this.writeRaw(saved);
@@ -556,6 +730,17 @@ export class GlobalSettingsStore {
       model: (input.model ?? current.model).trim(),
       voice: (input.voice ?? current.voice).trim(),
     });
+    if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
+      throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
+    }
+    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+    await this.assertSafeKeyBindingOnSave({
+      saved,
+      nextBaseURL: merged.baseURL,
+      apiKeyEnv: merged.apiKeyEnv,
+      providedNewKey,
+      clearKey: Boolean(input.clearKey),
+    });
     saved.tts = merged;
     await this.writeRaw(saved);
 
@@ -576,7 +761,81 @@ export class GlobalSettingsStore {
   }
 
   resolveEnvValue(envName: string): string | undefined {
-    return this.env[envName];
+    const clean = envName.trim().toUpperCase();
+    if (!isAllowedApiKeyEnv(clean)) return undefined;
+    return this.env[clean];
+  }
+
+  /**
+   * Validates or sanitizes a NovelConfig's `providers` map against host-configured trusted origins
+   * so an imported or edited `novel.config.yaml` cannot exfiltrate stored host API keys to an untrusted URL.
+   */
+  async validateOrSanitizeNovelProviders(
+    config: NovelConfig,
+    mode: "reject" | "sanitize",
+  ): Promise<NovelConfig> {
+    const saved = await this.readRaw();
+    const { providers } = await this.listProviders();
+    const knownById = new Map(providers.map((p) => [p.id, p]));
+    const nextProviders: Record<string, ProviderConfig> = {};
+
+    for (const [pid, pcfg] of Object.entries(config.providers)) {
+      const cleanEnv = pcfg.apiKeyEnv.trim().toUpperCase();
+      if (!isAllowedApiKeyEnv(cleanEnv) || !isHttpOrHttpsUrl(pcfg.baseURL)) {
+        if (mode === "reject") {
+          throw new Error(
+            `Provider "${pid}" 配置了不安全的 baseURL 或环境变量名 "${pcfg.apiKeyEnv}"（仅允许 http/https 与 *_API_KEY）`,
+          );
+        }
+        const fallback = knownById.get(pid) ?? knownById.get("deepseek")!;
+        nextProviders[pid] = {
+          baseURL: fallback.baseURL,
+          apiKeyEnv: fallback.apiKeyEnv,
+          ...(fallback.pricingPer1M ? { pricingPer1M: fallback.pricingPer1M } : {}),
+        };
+        continue;
+      }
+
+      const hasHostSecret = isUsableApiKey(this.env[cleanEnv]);
+      if (hasHostSecret && !isLocalBaseURL(pcfg.baseURL)) {
+        const targetOrigin = getUrlOrigin(pcfg.baseURL);
+        const trusted = await this.getTrustedOriginsForEnv(cleanEnv, saved);
+        if (!targetOrigin || !trusted.has(targetOrigin)) {
+          if (mode === "reject") {
+            throw new Error(
+              `Provider "${pid}" 的接口地址（${pcfg.baseURL}）与本机已配置密钥 ${cleanEnv} 的授信域名不匹配；请先在「模型与 API」中心配置该接口后再引用。`,
+            );
+          }
+          const matchingKnown =
+            knownById.get(pid) ?? providers.find((p) => p.apiKeyEnv === cleanEnv);
+          if (matchingKnown) {
+            nextProviders[pid] = {
+              baseURL: matchingKnown.baseURL,
+              apiKeyEnv: matchingKnown.apiKeyEnv,
+              ...(matchingKnown.pricingPer1M
+                ? { pricingPer1M: matchingKnown.pricingPer1M }
+                : {}),
+            };
+          } else {
+            nextProviders[pid] = {
+              ...pcfg,
+              apiKeyEnv: "UNTRUSTED_IMPORTED_API_KEY",
+            };
+          }
+          continue;
+        }
+      }
+
+      nextProviders[pid] = {
+        ...pcfg,
+        apiKeyEnv: cleanEnv,
+      };
+    }
+
+    return {
+      ...config,
+      providers: nextProviders,
+    };
   }
 
   async getProviderConfig(id: string): Promise<ProviderConfig | null> {
@@ -695,20 +954,45 @@ export class GlobalSettingsStore {
       : undefined;
 
     const baseURL = (input.baseURL ?? matched?.baseURL ?? "").trim().replace(/\/+$/, "");
-    const apiKeyEnv = (input.apiKeyEnv ?? matched?.apiKeyEnv ?? "").trim();
+    const apiKeyEnv = (input.apiKeyEnv ?? matched?.apiKeyEnv ?? "").trim().toUpperCase();
     const model = input.model.trim();
 
     if (!baseURL) {
       return { ok: false, latencyMs: 0, model, error: "缺少 Base URL" };
     }
+    if (!isHttpOrHttpsUrl(baseURL)) {
+      return { ok: false, latencyMs: 0, model, error: "Base URL 仅支持 http:// 或 https:// 协议" };
+    }
+    if (apiKeyEnv && !isAllowedApiKeyEnv(apiKeyEnv)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        model,
+        error: `非法环境变量名 "${apiKeyEnv}"（必须以 _API_KEY 结尾）`,
+      };
+    }
     if (!model) {
       return { ok: false, latencyMs: 0, model, error: "请先填写要测试的模型名称" };
     }
 
-    const isLocal = Boolean(matched?.isLocal || isLocalBaseURL(baseURL));
+    const isLocal = Boolean(isLocalBaseURL(baseURL));
+    const hasExplicitKey = Boolean(input.apiKey && input.apiKey.trim());
+    if (!hasExplicitKey && !isLocal && apiKeyEnv) {
+      const trusted = await this.isBaseUrlTrustedForStoredKey(baseURL, apiKeyEnv);
+      if (!trusted) {
+        return {
+          ok: false,
+          latencyMs: Date.now() - startedAt,
+          model,
+          error:
+            "修改或自定义了接口域名（Base URL），为防止已保存密钥泄漏，请在密钥输入框填入要测试的 API Key。",
+        };
+      }
+    }
+
     const resolvedKey =
-      (input.apiKey && input.apiKey.trim()) ||
-      (apiKeyEnv ? this.env[apiKeyEnv]?.trim() : undefined) ||
+      (hasExplicitKey ? input.apiKey!.trim() : undefined) ||
+      (apiKeyEnv ? this.resolveEnvValue(apiKeyEnv)?.trim() : undefined) ||
       (isLocal ? "local-ollama" : "");
 
     if (!resolvedKey || resolvedKey.startsWith("sk-replace-")) {

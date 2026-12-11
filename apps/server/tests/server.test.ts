@@ -1033,8 +1033,8 @@ describe("Story Forge HTTP/SSE Server API", () => {
               architectInitPrompt = req.messages.map((m) => m.content).join("\n");
               return {
                 content: JSON.stringify({
-                  worldMarkdown: "# 碎冠大陆\n\n公国割据、教廷裂变，幕后神明从不下场，只向凡人投下诡谲能力，深层反噬在中后期逐步浮现。",
-                  styleGuideMarkdown: "# 文风\n\n冷硬利落、动作驱动、剧情清晰直给，人物各有声线。",
+                  worldMarkdown: "# 碎冠大陆\n\n公国割据、教廷裂变，幕后神明从不下场，只向凡人投下诡谲能力，深层反噬在中后期逐步浮现，各方领主围绕边境要塞展开铁血角逐。",
+                  styleGuideMarkdown: "# 本书文风规范\n\n冷硬利落、动作驱动、剧情清晰直给，人物各有鲜明声线，战场与权谋正面写透，绝不拖泥带水堆砌空洞意象。",
                   bookOutline: {
                     premise: "战乱大陆上无名佣兵掀翻公国",
                     theme: "野心与代价",
@@ -1151,5 +1151,63 @@ describe("Story Forge HTTP/SSE Server API", () => {
     }
     expect(architectInitPrompt).toContain("铁血争霸流");
     expect(architectInitPrompt).toContain("战乱大陆上无名佣兵得赐雷枪掀翻公国");
+
+    // Verify ultra-long extend endpoint (1000 chapters + ongoing serialMode) & worldLedger persistence
+    const extRes = await app.request("/api/novels/shattered-crown/extend", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        newTargetTotalChapters: 1000,
+        serialMode: "ongoing",
+        planNextSagaNow: false,
+      }),
+    });
+    expect(extRes.status).toBe(200);
+    const extData = (await extRes.json()) as {
+      ok: boolean;
+      targetTotalChapters: number;
+      serialMode: string;
+    };
+    expect(extData.ok).toBe(true);
+    expect(extData.targetTotalChapters).toBe(1000);
+    expect(extData.serialMode).toBe("ongoing");
+
+    const ledgerRes = await app.request("/api/novels/shattered-crown/world-ledger", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        worldLedger: {
+          currentStage: "帝国北境战区",
+          protagonistTier: "二阶雷枪使",
+          powerLadderSummary: "一阶 → 三阶 → 圣座",
+          factions: [
+            {
+              id: "fac_1",
+              name: "黑鹰公国",
+              stance: "hostile",
+              territory: "断桥堡以北",
+              powerLevel: "强盛",
+              notes: "正在集结骑士团",
+              lastUpdatedVolume: 1,
+            },
+          ],
+          regions: [],
+          updatedAtVolume: 1,
+        },
+      }),
+    });
+    expect(ledgerRes.status).toBe(200);
+
+    const memRes = await app.request("/api/novels/shattered-crown/memory");
+    expect(memRes.status).toBe(200);
+    const memData = (await memRes.json()) as {
+      worldLedger?: { currentStage: string; factions: Array<{ name: string }> };
+      sagaSummaries?: unknown[];
+      snapshotChapters?: number[];
+    };
+    expect(memData.worldLedger?.currentStage).toBe("帝国北境战区");
+    expect(memData.worldLedger?.factions[0]?.name).toBe("黑鹰公国");
+    expect(Array.isArray(memData.sagaSummaries)).toBe(true);
+    expect(memData.snapshotChapters).toContain(0);
   });
 });

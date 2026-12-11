@@ -6,12 +6,16 @@ import type {
   CharacterState,
   ForeshadowingItem,
   NarrativeMode,
+  SagaSummary,
   TimelineState,
   VolumeOutline,
   VolumeSummary,
+  WorldLedger,
 } from "../schemas/index.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
 import { formatNarrativeModeSystemDirective } from "./narrative-mode.js";
+import { selectRelevantCanonicalFacts } from "./memory-selector.js";
+import { formatWorldLedgerForPrompt } from "./world-ledger.js";
 
 /**
  * Strictly static prefix shared across chapters AND across roles (Outliner / Writer / Critic).
@@ -26,11 +30,16 @@ export function buildStaticSystemPrefix(input: {
   bookOutline: BookOutline;
   narrativeMode?: NarrativeMode;
 }): string {
-  const volumeOverview = input.bookOutline.volumes
-    .map(
-      (v) =>
-        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`,
-    )
+  const volumes = input.bookOutline.volumes;
+  const volumeOverview = volumes
+    .map((v, idx) => {
+      // For ultra-long serials (> 8 planned volumes), keep older archived volumes ultra-compact
+      // and render the latest 6 volumes in full detail so the static prefix stays lean & cacheable.
+      if (volumes.length > 8 && idx < volumes.length - 6) {
+        return `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：${v.goal}`;
+      }
+      return `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`;
+    })
     .join("\n");
 
   return [
@@ -62,12 +71,40 @@ export function buildStaticSystemPrefix(input: {
 export function buildVolumeContextMessage(input: {
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger | null;
 }): string {
   const parts: string[] = [];
 
-  if (input.volumeSummaries.length > 0) {
-    parts.push("【前卷滚动总结】");
-    for (const vs of input.volumeSummaries) {
+  if (input.sagaSummaries && input.sagaSummaries.length > 0) {
+    parts.push("【历史大篇章大事纪（压缩长程记忆）】");
+    for (const s of input.sagaSummaries) {
+      parts.push(
+        `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷 / 第${s.chapterRange[0]}-${s.chapterRange[1]}章）：${s.summary}`,
+      );
+      if (s.permanentWorldChanges.length > 0) {
+        parts.push(`  不可逆格局变化：${s.permanentWorldChanges.join("；")}`);
+      }
+      if (s.keyCharacterArcs.length > 0) {
+        parts.push(`  核心人物命运：${s.keyCharacterArcs.join("；")}`);
+      }
+    }
+    parts.push("");
+  }
+
+  const sagaCoveredEnd = (input.sagaSummaries ?? []).reduce(
+    (max, s) => Math.max(max, s.volumeRange[1]),
+    0,
+  );
+  const recentVolSummaries = input.volumeSummaries.filter(
+    (vs) =>
+      vs.volumeNumber > sagaCoveredEnd ||
+      vs.volumeNumber >= input.volumeOutline.volumeNumber - 2,
+  );
+
+  if (recentVolSummaries.length > 0) {
+    parts.push("【近期前卷滚动总结】");
+    for (const vs of recentVolSummaries) {
       parts.push(
         `- 第${vs.volumeNumber}卷《${vs.title}》（${vs.chapterRange[0]}-${vs.chapterRange[1]}章）：${vs.summary}`,
       );
@@ -75,6 +112,13 @@ export function buildVolumeContextMessage(input: {
         parts.push(`  关键遗留后果：${vs.majorConsequences.join("；")}`);
       }
     }
+    parts.push("");
+  }
+
+  const ledgerText = formatWorldLedgerForPrompt(input.worldLedger);
+  if (ledgerText) {
+    parts.push("【当前活世界与势力版图账本（随卷演进）】");
+    parts.push(ledgerText);
     parts.push("");
   }
 
@@ -119,8 +163,9 @@ export function formatFeaturedCharacters(
     .map((c) => {
       const genderLabel =
         c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未注明";
+      const factionTag = c.faction ? ` | 势力: ${c.faction}` : "";
       const lines = [
-        `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role} | 状态: ${c.status} | 位置: ${c.location})`,
+        `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role}${factionTag} | 状态: ${c.status} | 位置: ${c.location})`,
         `  性格核心：${c.personalityCore}`,
         `  说话声线：${c.speechStyle}`,
         `  台词范例：${c.voiceSamples.map((s) => `「${s}」`).join(" / ")}`,
@@ -178,13 +223,31 @@ export function formatDynamicChapterContext(input: {
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
   );
 
-  const activeCanonical = (input.canonicalFacts ?? []).filter((f) => f.status === "active");
-  if (activeCanonical.length > 0) {
+  const factQueryTexts: string[] = [
+    ...input.featuredNamesOrIds,
+    ...(input.beats
+      ? [
+          input.beats.title,
+          input.beats.coreConflict ?? "",
+          ...input.beats.beats.map((b) => `${b.sceneLocation} ${b.action}`),
+        ]
+      : []),
+    ...input.relevantForeshadowing.slice(0, 6).map((f) => f.summary),
+    ...input.recentSummaries.slice(-2).map((s) => s.summary),
+  ];
+  const selectedCanonical = selectRelevantCanonicalFacts({
+    facts: input.canonicalFacts ?? [],
+    queryTexts: factQueryTexts,
+    maxTotal: 40,
+  });
+  if (selectedCanonical.length > 0) {
     sections.push(
-      "【全书不可变硬事实档案（数字/时间戳/身份/道具归属，严禁前后打架）】\n" +
-        activeCanonical
-          .slice(-35)
-          .map((f) => `- [${f.id}/${f.category}]（第${f.sourceChapter}章确立）：${f.fact}`)
+      "【全书不可变硬事实档案（永驻核心铁律 + 本章关联硬事实，严禁前后打架）】\n" +
+        selectedCanonical
+          .map(
+            (f) =>
+              `- [${f.id}/${f.category}${f.pinned ? "/永驻" : ""}]（第${f.sourceChapter}章确立）：${f.fact}`,
+          )
           .join("\n"),
     );
   }

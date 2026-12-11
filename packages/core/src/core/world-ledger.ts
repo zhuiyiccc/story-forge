@@ -1,0 +1,146 @@
+import type {
+  VolumeWorldProgression,
+  WorldFaction,
+  WorldLedger,
+  WorldRegion,
+} from "../schemas/index.js";
+
+export function createEmptyWorldLedger(): WorldLedger {
+  return {
+    currentStage: "",
+    protagonistTier: "",
+    powerLadderSummary: "",
+    factions: [],
+    regions: [],
+    updatedAtVolume: 0,
+  };
+}
+
+export function mergeWorldLedgerUpdate(
+  current: WorldLedger | null | undefined,
+  update: VolumeWorldProgression | undefined,
+  volumeNumber: number,
+): WorldLedger {
+  const base: WorldLedger = current
+    ? {
+        ...current,
+        factions: current.factions.map((f) => ({ ...f })),
+        regions: current.regions.map((r) => ({ ...r })),
+      }
+    : createEmptyWorldLedger();
+
+  if (!update) return base;
+
+  if (update.currentStage?.trim()) {
+    base.currentStage = update.currentStage.trim();
+  }
+  if (update.protagonistTier?.trim()) {
+    base.protagonistTier = update.protagonistTier.trim();
+  }
+  if (update.powerLadderSummary?.trim()) {
+    base.powerLadderSummary = update.powerLadderSummary.trim();
+  }
+
+  if (update.factionsUpsert && update.factionsUpsert.length > 0) {
+    for (const incoming of update.factionsUpsert) {
+      const idx = base.factions.findIndex(
+        (f) => f.id === incoming.id || f.name.trim() === incoming.name.trim(),
+      );
+      const nextFaction: WorldFaction = {
+        ...incoming,
+        lastUpdatedVolume: volumeNumber,
+      };
+      if (idx >= 0) {
+        const prev = base.factions[idx]!;
+        base.factions[idx] = {
+          ...prev,
+          ...nextFaction,
+          territory: nextFaction.territory || prev.territory,
+          powerLevel: nextFaction.powerLevel || prev.powerLevel,
+          notes: nextFaction.notes || prev.notes,
+        };
+      } else {
+        base.factions.push(nextFaction);
+      }
+    }
+  }
+
+  if (update.regionsUpsert && update.regionsUpsert.length > 0) {
+    for (const incoming of update.regionsUpsert) {
+      const idx = base.regions.findIndex(
+        (r) => r.id === incoming.id || r.name.trim() === incoming.name.trim(),
+      );
+      const nextRegion: WorldRegion = { ...incoming };
+      if (idx >= 0) {
+        const prev = base.regions[idx]!;
+        base.regions[idx] = {
+          ...prev,
+          ...nextRegion,
+          controller: nextRegion.controller || prev.controller,
+          notes: nextRegion.notes || prev.notes,
+        };
+      } else {
+        base.regions.push(nextRegion);
+      }
+    }
+  }
+
+  // Keep active & recently updated factions/regions prioritized and bounded for ultra-long serials
+  if (base.factions.length > 36) {
+    base.factions.sort((a, b) => {
+      const aFallen = a.stance === "fallen" ? 1 : 0;
+      const bFallen = b.stance === "fallen" ? 1 : 0;
+      if (aFallen !== bFallen) return aFallen - bFallen;
+      return b.lastUpdatedVolume - a.lastUpdatedVolume;
+    });
+    base.factions = base.factions.slice(0, 36);
+  }
+  if (base.regions.length > 24) {
+    base.regions = base.regions.slice(-24);
+  }
+
+  base.updatedAtVolume = Math.max(base.updatedAtVolume, volumeNumber);
+  return base;
+}
+
+export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string {
+  if (!ledger) return "";
+  const lines: string[] = [];
+  if (ledger.currentStage) {
+    lines.push(`当前主舞台/阶段：${ledger.currentStage}`);
+  }
+  if (ledger.protagonistTier) {
+    lines.push(`主角当前阶位/实力与资源：${ledger.protagonistTier}`);
+  }
+  if (ledger.powerLadderSummary) {
+    lines.push(`力量/地位阶梯参考：${ledger.powerLadderSummary}`);
+  }
+
+  if (ledger.factions.length > 0) {
+    const activeFactions = [...ledger.factions]
+      .sort((a, b) => {
+        const aFallen = a.stance === "fallen" ? 1 : 0;
+        const bFallen = b.stance === "fallen" ? 1 : 0;
+        if (aFallen !== bFallen) return aFallen - bFallen;
+        return b.lastUpdatedVolume - a.lastUpdatedVolume;
+      })
+      .slice(0, 14);
+    lines.push("核心势力格局：");
+    for (const f of activeFactions) {
+      const meta = [f.stance, f.territory, f.powerLevel].filter(Boolean).join(" / ");
+      lines.push(`- ${f.name} [${meta}]${f.notes ? `：${f.notes}` : ""}`);
+    }
+  }
+
+  if (ledger.regions.length > 0) {
+    lines.push("关键地域/版图状态：");
+    for (const r of ledger.regions.slice(-10)) {
+      const meta = [r.controller ? `控制方:${r.controller}` : "", r.status]
+        .filter(Boolean)
+        .join(" / ");
+      lines.push(`- ${r.name}${meta ? ` [${meta}]` : ""}${r.notes ? `：${r.notes}` : ""}`);
+    }
+  }
+
+  return lines.join("\n");
+}

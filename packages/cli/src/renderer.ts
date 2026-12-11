@@ -121,6 +121,20 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
       case "chapter_resynced":
         console.log(pc.cyan(`↻ 第 ${event.chapterNumber} 章记忆账本重同步：${event.detail}`));
         break;
+      case "saga_extended":
+        console.log(
+          pc.cyan(
+            `✦ 滚动篇章已扩展：新规划第 ${event.fromVolume}–${event.toVolume} 卷（当前目标总章 ${event.newTotalChapters} 章）`,
+          ),
+        );
+        break;
+      case "saga_compressed":
+        console.log(
+          pc.cyan(
+            `✦ 历史篇章压缩归档：第 ${event.sagaNumber} 篇（第 ${event.volumeRange[0]}–${event.volumeRange[1]} 卷）已提炼为长程大事纪`,
+          ),
+        );
+        break;
       case "warning":
         console.log(pc.yellow(`  ⚠ ${event.message}`));
         break;

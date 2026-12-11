@@ -26,7 +26,9 @@ export function resolveVolumeClosingContext(input: {
     ? Math.min(input.config.targetTotalChapters, volMeta.chapterRange[1])
     : fallbackEnd;
   const chaptersRemainingInVolume = Math.max(1, volumeEndChapter - input.chapterNumber + 1);
-  const isFinalVolume = volumeEndChapter >= input.config.targetTotalChapters;
+  const isFinalVolume =
+    input.config.serialMode !== "ongoing" &&
+    volumeEndChapter >= input.config.targetTotalChapters;
 
   let mode: VolumeClosingContext["mode"] = "normal";
   if (chaptersRemainingInVolume <= input.config.volumeClosingWindow) {

@@ -358,8 +358,8 @@ async function main() {
     updateFetcher: async () =>
       new Response(
         JSON.stringify({
-          tag_name: "v0.6.0",
-          html_url: "https://github.com/zhuiyiccc/story-forge/releases/tag/v0.6.0",
+          tag_name: "v0.7.0",
+          html_url: "https://github.com/zhuiyiccc/story-forge/releases/tag/v0.7.0",
           body: "",
           assets: [],
         }),

@@ -9,6 +9,7 @@ import type {
   TimelineState,
 } from "../schemas/index.js";
 import { normalizeInventoryName } from "../quality/text-utils.js";
+import { refreshCharactersActivityStates } from "./memory-selector.js";
 
 export interface MergeStateInput {
   chapterNumber: number;
@@ -21,6 +22,7 @@ export interface MergeStateInput {
   canonicalFacts?: CanonicalFact[];
   timeline: TimelineState;
   forbidNewForeshadowing?: boolean;
+  dormancyWindowChapters?: number;
 }
 
 export interface MergeStateOutput {
@@ -173,6 +175,8 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       target.gender = upd.gender;
     }
     if (upd.status) target.status = upd.status;
+    if (upd.activityState) target.activityState = upd.activityState;
+    if (upd.faction?.trim()) target.faction = upd.faction.trim();
     if (upd.location) target.location = upd.location;
     if (upd.currentGoal) target.currentGoal = upd.currentGoal;
     const archived = [...(target.archivedItems ?? [])];
@@ -262,6 +266,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     const added: CharacterState = {
       ...created,
       gender: inferGenderFromName(created.name, created.gender),
+      activityState: created.status === "dead" ? "retired" : (created.activityState ?? "active"),
       coreFacts: dedupeStrings(created.coreFacts ?? []),
       archivedItems: dedupeStrings(created.archivedItems ?? []),
       lastAppearedChapter: input.chapterNumber,
@@ -362,6 +367,10 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       fact: factText,
       sourceChapter: input.chapterNumber,
       status: "active",
+      ...(created.pinned ? { pinned: true } : {}),
+      ...(created.entities && created.entities.length > 0
+        ? { entities: dedupeStrings(created.entities) }
+        : {}),
     };
     nextCanonicalFacts.push(item);
     cfById.set(id, item);
@@ -412,8 +421,19 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     endingState: input.diff.chapterSummary.endingState,
   };
 
+  const finalCharacters = refreshCharactersActivityStates(
+    nextCharacters,
+    input.chapterNumber,
+    input.dormancyWindowChapters ?? 40,
+    [
+      ...input.beats.featuredCharacters,
+      ...input.diff.characterUpdates.map((u) => u.id),
+      ...input.diff.newCharacters.map((c) => c.id),
+    ],
+  );
+
   return {
-    characters: nextCharacters,
+    characters: finalCharacters,
     foreshadowing: nextForeshadowing,
     canonicalFacts: nextCanonicalFacts,
     timeline: nextTimeline,

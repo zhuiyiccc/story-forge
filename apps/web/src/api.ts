@@ -30,11 +30,13 @@ import type {
   ProviderTestResult,
   ReadingProgress,
   SearchHitItem,
+  SerialMode,
   StoryProposalItem,
   StreamBufferedEvent,
   TtsProtocol,
   TtsSettingsData,
   UpdateCheckResult,
+  WorldLedgerData,
 } from "./types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -391,6 +393,7 @@ export const api = {
     premise: string;
     targetTotalChapters: number;
     chaptersPerVolume: number;
+    serialMode?: SerialMode;
     volumeClosingWindow: number;
     openEnding: boolean;
     pov: "third_limited" | "first_person";
@@ -452,6 +455,37 @@ export const api = {
       {
         method: "PUT",
         body: JSON.stringify(payload),
+      },
+    ),
+
+  extendNovel: (
+    slug: string,
+    payload: {
+      addVolumes?: number;
+      newTargetTotalChapters?: number;
+      serialMode?: SerialMode;
+      directionHint?: string;
+      planNextSagaNow?: boolean;
+    },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      previousTargetTotalChapters: number;
+      targetTotalChapters: number;
+      serialMode: SerialMode;
+      plannedVolumes: number;
+      addedPlannedVolumes: number;
+    }>(`/api/novels/${slug}/extend`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  saveWorldLedger: (slug: string, worldLedger: WorldLedgerData) =>
+    requestJson<{ ok: boolean; worldLedger: WorldLedgerData }>(
+      `/api/novels/${slug}/world-ledger`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ worldLedger }),
       },
     ),
 

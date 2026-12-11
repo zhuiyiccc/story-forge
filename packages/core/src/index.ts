@@ -9,10 +9,13 @@ export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/closing-mode.js";
 export * from "./core/narrative-mode.js";
+export * from "./core/world-ledger.js";
+export * from "./core/memory-selector.js";
 export * from "./core/director-notes.js";
 export * from "./core/state-merger.js";
 export * from "./core/orchestrator.js";
 export {
+  extendBookOutlineSaga,
   formatSelectedProposalDirective,
   generateStoryProposals,
   type GenerateProposalsInput,

@@ -22,7 +22,17 @@ export function AnalyticsDashboard({
   onJumpToChapter,
 }: AnalyticsDashboardProps) {
   const [hoveredCh, setHoveredCh] = useState<ChapterListItem | null>(null);
+  const [windowMode, setWindowMode] = useState<"recent50" | "all" | number>("recent50");
   const chapters = overview.chapters;
+  const distinctVolumes = Array.from(new Set(chapters.map((c) => c.volumeNumber || 1))).sort(
+    (a, b) => a - b,
+  );
+  const chartChapters =
+    chapters.length <= 50 || windowMode === "all"
+      ? chapters
+      : windowMode === "recent50"
+        ? chapters.slice(-50)
+        : chapters.filter((c) => (c.volumeNumber || 1) === windowMode);
 
   const scoredChapters = chapters.filter((c) => typeof c.finalScore === "number");
   const avgFinal =
@@ -75,15 +85,17 @@ export function AnalyticsDashboard({
 
   const buildPath = (getter: (c: ChapterListItem) => number | null) => {
     const pts: string[] = [];
-    chapters.forEach((c, idx) => {
+    chartChapters.forEach((c, idx) => {
       const v = getter(c);
       if (typeof v !== "number") return;
-      pts.push(`${pts.length === 0 ? "M" : "L"} ${xFor(idx, chapters.length).toFixed(1)} ${yFor(v).toFixed(1)}`);
+      pts.push(
+        `${pts.length === 0 ? "M" : "L"} ${xFor(idx, chartChapters.length).toFixed(1)} ${yFor(v).toFixed(1)}`,
+      );
     });
     return pts.join(" ");
   };
 
-  const maxWords = Math.max(3500, ...chapters.map((c) => c.wordCount));
+  const maxWords = Math.max(3500, ...chartChapters.map((c) => c.wordCount));
   const activeBarChars = [...memory.characters]
     .sort((a, b) => b.lastAppearedChapter - a.lastAppearedChapter)
     .slice(0, 8);
@@ -172,7 +184,26 @@ export function AnalyticsDashboard({
                 : "对比全书综合分、0-Token 文风 Linter 与 Critic 人味自然度波动"}
             </p>
           </div>
-          <div className="flex items-center gap-3 text-[11px] text-stone-600">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-600">
+            {chapters.length > 50 && (
+              <select
+                value={String(windowMode)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "recent50" || val === "all") setWindowMode(val);
+                  else setWindowMode(Number(val));
+                }}
+                className="rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-medium text-stone-700"
+              >
+                <option value="recent50">最近 50 章</option>
+                <option value="all">全书（{chapters.length} 章）</option>
+                {distinctVolumes.map((v) => (
+                  <option key={v} value={String(v)}>
+                    第 {v} 卷
+                  </option>
+                ))}
+              </select>
+            )}
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-4 rounded-full bg-stone-900" /> 综合分
             </span>
@@ -228,9 +259,12 @@ export function AnalyticsDashboard({
             />
             <path d={buildPath((c) => c.finalScore)} fill="none" stroke="#1c1917" strokeWidth={2.4} />
 
-            {chapters.map((c, idx) => {
-              const x = xFor(idx, chapters.length);
-              const showLabel = chapters.length <= 20 || idx % Math.ceil(chapters.length / 15) === 0 || idx === chapters.length - 1;
+            {chartChapters.map((c, idx) => {
+              const x = xFor(idx, chartChapters.length);
+              const showLabel =
+                chartChapters.length <= 20 ||
+                idx % Math.ceil(chartChapters.length / 15) === 0 ||
+                idx === chartChapters.length - 1;
               return (
                 <g key={c.chapterNumber}>
                   {showLabel && (
@@ -248,10 +282,16 @@ export function AnalyticsDashboard({
                     <circle
                       cx={x}
                       cy={yFor(c.finalScore)}
-                      r={hoveredCh?.chapterNumber === c.chapterNumber ? 6 : 4}
+                      r={
+                        hoveredCh?.chapterNumber === c.chapterNumber
+                          ? 6
+                          : chartChapters.length > 100
+                            ? 2.5
+                            : 4
+                      }
                       fill="#1c1917"
                       stroke="#ffffff"
-                      strokeWidth={1.5}
+                      strokeWidth={chartChapters.length > 100 ? 0.8 : 1.5}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredCh(c)}
                       onMouseLeave={() => setHoveredCh(null)}
@@ -285,11 +325,11 @@ export function AnalyticsDashboard({
             </div>
           </div>
 
-          {chapters.length === 0 ? (
+          {chartChapters.length === 0 ? (
             <div className="py-10 text-center text-xs text-stone-400">暂无章节字数数据</div>
           ) : (
             <div className="flex h-44 items-end gap-1.5 overflow-x-auto pb-5 pt-4">
-              {chapters.map((c) => {
+              {chartChapters.map((c) => {
                 const hPct = Math.max(8, Math.round((c.wordCount / maxWords) * 100));
                 const emo = EMO_META[c.emotionalBeat ?? "buildup"] ?? EMO_META.buildup!;
                 return (

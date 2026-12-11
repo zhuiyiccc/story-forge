@@ -3,10 +3,13 @@ import {
   BarChart3,
   Clock,
   GitBranch,
+  Globe2,
   History,
   Network,
+  Pin,
   Plus,
   RotateCcw,
+  Save,
   Search,
   ShieldAlert,
   Sparkles,
@@ -19,6 +22,7 @@ import type {
   ForeshadowingItem,
   MemoryPayload,
   NovelOverview,
+  WorldLedgerData,
 } from "../types";
 import { AnalyticsDashboard } from "./AnalyticsDashboard";
 import { RelationshipGraph } from "./RelationshipGraph";
@@ -34,6 +38,7 @@ interface MemoryLedgerViewProps {
 type SubTab =
   | "dashboard"
   | "graph"
+  | "world"
   | "characters"
   | "facts"
   | "foreshadowing"
@@ -67,12 +72,29 @@ export function MemoryLedgerView({
   const [rollbackMsg, setRollbackMsg] = useState<string | null>(null);
   const [newFactCategory, setNewFactCategory] = useState<CanonicalFactItem["category"]>("number");
   const [newFactText, setNewFactText] = useState("");
+  const [newFactPinned, setNewFactPinned] = useState(false);
   const [factBusy, setFactBusy] = useState(false);
+  const [charFilter, setCharFilter] = useState<"all" | "active" | "dormant" | "retired">("all");
+  const [ledgerDraft, setLedgerDraft] = useState<WorldLedgerData | null>(null);
+  const [savingLedger, setSavingLedger] = useState(false);
+  const [ledgerMsg, setLedgerMsg] = useState<string | null>(null);
 
   const loadMemory = () => {
     api
       .getMemory(slug)
-      .then(setMemory)
+      .then((res) => {
+        setMemory(res);
+        setLedgerDraft(
+          res.worldLedger ?? {
+            currentStage: "",
+            protagonistTier: "",
+            powerLadderSummary: "",
+            factions: [],
+            regions: [],
+            updatedAtVolume: 0,
+          },
+        );
+      })
       .catch(() => {});
   };
 
@@ -130,13 +152,40 @@ export function MemoryLedgerView({
           fact: newFactText.trim(),
           sourceChapter: chapters[chapters.length - 1]?.chapterNumber ?? 0,
           status: "active",
+          ...(newFactPinned ? { pinned: true } : {}),
         },
       ];
       await api.saveCanonicalFacts(slug, nextFacts);
       setMemory({ ...memory, canonicalFacts: nextFacts });
       setNewFactText("");
+      setNewFactPinned(false);
     } finally {
       setFactBusy(false);
+    }
+  };
+
+  const handleToggleFactPinned = async (id: string) => {
+    if (!memory) return;
+    const nextFacts: CanonicalFactItem[] = (memory.canonicalFacts ?? []).map((f) =>
+      f.id === id ? { ...f, pinned: !f.pinned } : f,
+    );
+    await api.saveCanonicalFacts(slug, nextFacts);
+    setMemory({ ...memory, canonicalFacts: nextFacts });
+  };
+
+  const handleSaveWorldLedger = async () => {
+    if (!ledgerDraft || !memory) return;
+    setSavingLedger(true);
+    setLedgerMsg(null);
+    try {
+      const res = await api.saveWorldLedger(slug, ledgerDraft);
+      setMemory({ ...memory, worldLedger: res.worldLedger });
+      setLedgerDraft(res.worldLedger);
+      setLedgerMsg("已保存活世界与势力版图账本，下一卷规划与写作即刻生效。");
+    } catch (err) {
+      setLedgerMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingLedger(false);
     }
   };
 
@@ -172,6 +221,11 @@ export function MemoryLedgerView({
         {[
           { id: "dashboard" as const, label: "质量仪表盘", icon: BarChart3 },
           { id: "graph" as const, label: "关系图谱", icon: Network },
+          {
+            id: "world" as const,
+            label: `活世界与篇章 (${(memory.worldLedger?.factions.length ?? 0) + (memory.sagaSummaries?.length ?? 0)})`,
+            icon: Globe2,
+          },
           { id: "characters" as const, label: `人物声线 (${memory.characters.length})`, icon: Users },
           {
             id: "facts" as const,
@@ -212,69 +266,340 @@ export function MemoryLedgerView({
 
       {tab === "graph" && <RelationshipGraph characters={memory.characters} />}
 
-      {tab === "characters" && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {memory.characters.map((c) => (
-            <div key={c.id} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-stone-900">{c.name}</h3>
-                    <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
-                      {c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知"}
-                    </span>
-                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">
-                      {c.role}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 font-mono text-[11px] text-stone-400">
-                    {c.id} · 状态：{c.status} · 位置：{c.location}
-                  </p>
-                </div>
-                <span className="text-[11px] text-stone-400">最近第 {c.lastAppearedChapter} 章</span>
+      {tab === "world" && ledgerDraft && (
+        <div className="space-y-5">
+          <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">
+                  活世界与势力版图账本（随卷演进 · 支持 500–1000+ 章换地图与阶位升级）
+                </h3>
+                <p className="text-[11px] text-stone-500">
+                  每卷收官时由 Archivist 自动提炼更新，也可在此手动微调，自动注入后续分卷规划与正文上下文。
+                </p>
               </div>
+              <button
+                type="button"
+                disabled={savingLedger}
+                onClick={() => void handleSaveWorldLedger()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingLedger ? "保存中…" : "保存世界账本"}
+              </button>
+            </div>
 
-              <div className="mt-3 space-y-2 text-xs leading-relaxed text-stone-700">
-                <div>
-                  <strong className="text-stone-900">性格核心：</strong>
-                  {c.personalityCore}
-                </div>
-                <div>
-                  <strong className="text-stone-900">说话声线：</strong>
-                  {c.speechStyle}
-                </div>
-                {c.voiceSamples.length > 0 && (
-                  <div className="rounded-lg bg-stone-50 p-2 text-stone-600">
-                    {c.voiceSamples.map((s, i) => (
-                      <div key={i}>「{s}」</div>
-                    ))}
-                  </div>
-                )}
-                <div>
-                  <strong className="text-stone-900">当前目标：</strong>
-                  {c.currentGoal}
-                </div>
-                {c.coreFacts && c.coreFacts.length > 0 && (
-                  <div className="rounded-lg bg-amber-50/70 p-2 text-amber-950">
-                    <strong className="text-amber-900">永久核心事实：</strong>
-                    {c.coreFacts.join("；")}
-                  </div>
-                )}
-                {c.inventory.length > 0 && (
-                  <div>
-                    <strong className="text-stone-900">
-                      活跃随身物（{c.inventory.length}
-                      {c.archivedItems && c.archivedItems.length > 0
-                        ? `，已归档 ${c.archivedItems.length}`
-                        : ""}
-                      ）：
-                    </strong>
-                    {c.inventory.slice(-18).join("、")}
-                  </div>
-                )}
+            {ledgerMsg && (
+              <div className="rounded-xl bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800 ring-1 ring-emerald-200">
+                {ledgerMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  当前主舞台 / 地图阶段
+                </label>
+                <input
+                  value={ledgerDraft.currentStage}
+                  onChange={(e) => setLedgerDraft({ ...ledgerDraft, currentStage: e.target.value })}
+                  placeholder="例如：北境裂谷 → 帝都议会"
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  主角当前阶位 / 实力与地位
+                </label>
+                <input
+                  value={ledgerDraft.protagonistTier}
+                  onChange={(e) =>
+                    setLedgerDraft({ ...ledgerDraft, protagonistTier: e.target.value })
+                  }
+                  placeholder="例如：三阶烙印使 · 灰盾边境领主"
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-600">
+                  力量 / 势力阶梯概览
+                </label>
+                <input
+                  value={ledgerDraft.powerLadderSummary}
+                  onChange={(e) =>
+                    setLedgerDraft({ ...ledgerDraft, powerLadderSummary: e.target.value })
+                  }
+                  placeholder="例如：微光 → 烙印 → 圣座 → 伪神"
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+                />
               </div>
             </div>
-          ))}
+
+            <div className="pt-2">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-stone-800">
+                  核心势力格局（{ledgerDraft.factions.length}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLedgerDraft({
+                      ...ledgerDraft,
+                      factions: [
+                        ...ledgerDraft.factions,
+                        {
+                          id: `fac_${Date.now().toString(36)}`,
+                          name: "新势力",
+                          stance: "neutral",
+                          territory: "",
+                          powerLevel: "",
+                          notes: "",
+                          lastUpdatedVolume: ledgerDraft.updatedAtVolume || 1,
+                        },
+                      ],
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] text-stone-700 hover:bg-stone-50"
+                >
+                  <Plus className="h-3 w-3" />
+                  新增势力
+                </button>
+              </div>
+              {ledgerDraft.factions.length === 0 ? (
+                <div className="rounded-xl bg-stone-50 p-4 text-center text-xs text-stone-400">
+                  暂无势力记录（新书初始化或卷末总结时将自动沉淀，也可点击右上角手动新增）。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {ledgerDraft.factions.map((fac, idx) => (
+                    <div
+                      key={fac.id}
+                      className="space-y-1.5 rounded-xl border border-stone-200 bg-stone-50/60 p-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          value={fac.name}
+                          onChange={(e) => {
+                            const next = [...ledgerDraft.factions];
+                            next[idx] = { ...fac, name: e.target.value };
+                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                          }}
+                          className="min-w-0 flex-1 rounded border border-stone-200 bg-white px-2 py-1 font-semibold"
+                        />
+                        <select
+                          value={fac.stance}
+                          onChange={(e) => {
+                            const next = [...ledgerDraft.factions];
+                            next[idx] = {
+                              ...fac,
+                              stance: e.target.value as WorldLedgerData["factions"][number]["stance"],
+                            };
+                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                          }}
+                          className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                        >
+                          <option value="ally">盟友</option>
+                          <option value="hostile">敌对</option>
+                          <option value="neutral">中立</option>
+                          <option value="fallen">覆灭</option>
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          value={fac.territory}
+                          placeholder="地盘/据点"
+                          onChange={(e) => {
+                            const next = [...ledgerDraft.factions];
+                            next[idx] = { ...fac, territory: e.target.value };
+                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                          }}
+                          className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                        />
+                        <input
+                          value={fac.powerLevel}
+                          placeholder="实力评级"
+                          onChange={(e) => {
+                            const next = [...ledgerDraft.factions];
+                            next[idx] = { ...fac, powerLevel: e.target.value };
+                            setLedgerDraft({ ...ledgerDraft, factions: next });
+                          }}
+                          className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                        />
+                      </div>
+                      <input
+                        value={fac.notes}
+                        placeholder="当前局势与动向备注"
+                        onChange={(e) => {
+                          const next = [...ledgerDraft.factions];
+                          next[idx] = { ...fac, notes: e.target.value };
+                          setLedgerDraft({ ...ledgerDraft, factions: next });
+                        }}
+                        className="w-full rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-stone-200 bg-white p-5">
+            <h3 className="text-sm font-bold text-stone-900">
+              历史大篇章压缩大事纪（{memory.sagaSummaries?.length ?? 0} 篇）
+            </h3>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              超长篇每完结一个大篇章（默认每 4 卷），引擎会自动将其压缩归档为高密度大事纪，防止长程上下文无限膨胀。
+            </p>
+            {(memory.sagaSummaries?.length ?? 0) === 0 ? (
+              <div className="mt-3 rounded-xl bg-stone-50 p-4 text-center text-xs text-stone-400">
+                当前尚未达到首次大篇章压缩节点（完结第 4 卷后自动归档第 1 篇）。
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {(memory.sagaSummaries ?? []).map((s) => (
+                  <div
+                    key={s.sagaNumber}
+                    className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-stone-900">
+                        第 {s.sagaNumber} 篇《{s.title}》
+                      </span>
+                      <span className="text-[11px] text-stone-500">
+                        第 {s.volumeRange[0]}–{s.volumeRange[1]} 卷 · 第 {s.chapterRange[0]}–
+                        {s.chapterRange[1]} 章
+                      </span>
+                    </div>
+                    <p className="mt-1.5 leading-relaxed text-stone-700">{s.summary}</p>
+                    {s.permanentWorldChanges.length > 0 && (
+                      <div className="mt-2 text-[11px] text-amber-950">
+                        <strong>永久格局变化：</strong>
+                        {s.permanentWorldChanges.join("；")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {tab === "characters" && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "all", label: `全部 (${memory.characters.length})` },
+                {
+                  id: "active",
+                  label: `活跃 (${memory.characters.filter((c) => (c.activityState ?? (c.status === "dead" ? "retired" : "active")) === "active").length})`,
+                },
+                {
+                  id: "dormant",
+                  label: `暂离休眠 (${memory.characters.filter((c) => c.activityState === "dormant").length})`,
+                },
+                {
+                  id: "retired",
+                  label: `已退场 (${memory.characters.filter((c) => c.activityState === "retired" || c.status === "dead").length})`,
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setCharFilter(opt.id)}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${
+                  charFilter === opt.id
+                    ? "bg-stone-900 text-white"
+                    : "bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-100"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {memory.characters
+              .filter((c) => {
+                const act = c.activityState ?? (c.status === "dead" ? "retired" : "active");
+                return charFilter === "all" || act === charFilter;
+              })
+              .map((c) => {
+                const act = c.activityState ?? (c.status === "dead" ? "retired" : "active");
+                return (
+                  <div key={c.id} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="text-base font-bold text-stone-900">{c.name}</h3>
+                          <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
+                            {c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知"}
+                          </span>
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">
+                            {c.role}
+                          </span>
+                          {c.faction && (
+                            <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] text-sky-700">
+                              {c.faction}
+                            </span>
+                          )}
+                          {act !== "active" && (
+                            <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-500">
+                              {act === "dormant" ? "休眠" : "已退场"}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 font-mono text-[11px] text-stone-400">
+                          {c.id} · 状态：{c.status} · 位置：{c.location}
+                        </p>
+                      </div>
+                      <span className="text-[11px] text-stone-400">最近第 {c.lastAppearedChapter} 章</span>
+                    </div>
+
+                    <div className="mt-3 space-y-2 text-xs leading-relaxed text-stone-700">
+                      <div>
+                        <strong className="text-stone-900">性格核心：</strong>
+                        {c.personalityCore}
+                      </div>
+                      <div>
+                        <strong className="text-stone-900">说话声线：</strong>
+                        {c.speechStyle}
+                      </div>
+                      {c.voiceSamples.length > 0 && (
+                        <div className="rounded-lg bg-stone-50 p-2 text-stone-600">
+                          {c.voiceSamples.map((s, i) => (
+                            <div key={i}>「{s}」</div>
+                          ))}
+                        </div>
+                      )}
+                      <div>
+                        <strong className="text-stone-900">当前目标：</strong>
+                        {c.currentGoal}
+                      </div>
+                      {c.coreFacts && c.coreFacts.length > 0 && (
+                        <div className="rounded-lg bg-amber-50/70 p-2 text-amber-950">
+                          <strong className="text-amber-900">永久核心事实：</strong>
+                          {c.coreFacts.join("；")}
+                        </div>
+                      )}
+                      {c.inventory.length > 0 && (
+                        <div>
+                          <strong className="text-stone-900">
+                            活跃随身物（{c.inventory.length}
+                            {c.archivedItems && c.archivedItems.length > 0
+                              ? `，已归档 ${c.archivedItems.length}`
+                              : ""}
+                            ）：
+                          </strong>
+                          {c.inventory.slice(-18).join("、")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
         </div>
       )}
 
@@ -300,9 +625,17 @@ export function MemoryLedgerView({
             <input
               value={newFactText}
               onChange={(e) => setNewFactText(e.target.value)}
-              placeholder="手动补充一条硬事实，例如：温雨棠儿子6岁，就读幼儿园大班（非小学）..."
+              placeholder="手动补充一条硬事实，例如：主角左肩烙印在满月时会失效..."
               className="min-w-[220px] flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
             />
+            <label className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs text-stone-700">
+              <input
+                type="checkbox"
+                checked={newFactPinned}
+                onChange={(e) => setNewFactPinned(e.target.checked)}
+              />
+              永驻铁律
+            </label>
             <button
               type="submit"
               disabled={factBusy || !newFactText.trim()}
@@ -324,16 +657,24 @@ export function MemoryLedgerView({
                   key={f.id}
                   className={`flex items-start justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
                     f.status === "active"
-                      ? "border-stone-200 bg-white text-stone-800"
+                      ? f.pinned
+                        ? "border-amber-300 bg-amber-50/40 text-stone-900"
+                        : "border-stone-200 bg-white text-stone-800"
                       : "border-stone-100 bg-stone-50 text-stone-400"
                   }`}
                 >
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-stone-700">{f.id}</span>
                       <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">
                         {f.category}
                       </span>
+                      {f.pinned && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                          <Pin className="h-2.5 w-2.5" />
+                          永驻铁律（永不挤出上下文）
+                        </span>
+                      )}
                       <span className="text-[11px] text-stone-400">第 {f.sourceChapter} 章确立</span>
                     </div>
                     <p className="mt-1 text-sm font-medium">{f.fact}</p>
@@ -341,13 +682,28 @@ export function MemoryLedgerView({
                       <p className="mt-0.5 text-[11px] text-stone-400">变更说明：{f.supersededNote}</p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleFactStatus(f.id)}
-                    className="shrink-0 rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] hover:bg-stone-100"
-                  >
-                    {f.status === "active" ? "标记过期" : "恢复生效"}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {f.status === "active" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleFactPinned(f.id)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] ${
+                          f.pinned
+                            ? "border-amber-300 bg-amber-100 text-amber-900"
+                            : "border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {f.pinned ? "取消永驻" : "设为永驻"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFactStatus(f.id)}
+                      className="rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] hover:bg-stone-100"
+                    >
+                      {f.status === "active" ? "标记过期" : "恢复生效"}
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -514,7 +870,7 @@ export function MemoryLedgerView({
       {tab === "rollback" && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-            每次章节提交都会自动保存完整快照（包含当时的人物状态、伏笔账本、时间线与摘要）。若对某章剧情走向或大结局不满意，可以安全回滚到任意历史节点，微调设定/大纲后重新续跑。
+            采用**分层快照保留策略**：保留最近 25 章逐章完整快照 + 每卷卷末里程碑快照 + 第 0 章初始快照（兼顾 500–1000+ 章超长篇的磁盘占用与安全回滚）。
           </div>
 
           {rollbackMsg && (
@@ -539,7 +895,15 @@ export function MemoryLedgerView({
                 回滚至此
               </button>
             </div>
-            {[...chapters].reverse().map((ch) => (
+            {[...chapters]
+              .reverse()
+              .filter(
+                (ch) =>
+                  !memory.snapshotChapters ||
+                  memory.snapshotChapters.length === 0 ||
+                  memory.snapshotChapters.includes(ch.chapterNumber),
+              )
+              .map((ch) => (
               <div key={ch.chapterNumber} className="flex items-center justify-between px-4 py-3 text-xs">
                 <div>
                   <span className="font-semibold text-stone-900">

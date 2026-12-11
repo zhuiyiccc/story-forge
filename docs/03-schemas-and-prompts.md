@@ -1,6 +1,6 @@
-# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范
+# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范（v0.7.1）
 
-> 本文档定义系统所有关键数据结构（TypeScript + Zod 规格）、DeepSeek 前缀缓存友好型上下文拼装规范，以及各核心节点的 Prompt 设计原则，作为 Phase 1 编码落地的直接蓝本。
+> 本文档定义系统所有关键数据结构（TypeScript + Zod 规格）、前缀缓存友好型上下文拼装规范，以及各核心节点的 Prompt 设计原则，与 `packages/core/src/schemas/` 当前实现保持同步。
 
 ---
 
@@ -30,9 +30,15 @@ export const NovelConfigSchema = z.object({
   slug: z.string().regex(/^[a-z0-9-]+$/),
   title: z.string().min(1),
   genre: z.string().min(1),                 // 如 "都市悬疑" / "低魔奇幻" / "近未来科幻"
-  targetTotalChapters: z.number().int().min(5).max(500),
-  chaptersPerVolume: z.number().int().min(5).max(50).default(20),
+  premise: z.string().min(1),
+  targetTotalChapters: z.number().int().min(3).max(2000).default(60),
+  chaptersPerVolume: z.number().int().min(3).max(100).default(20),
+  serialMode: z.enum(["fixed", "ongoing"]).default("fixed"),
+  sagaHorizonVolumes: z.number().int().min(2).max(10).default(4),
+  snapshotRetentionChapters: z.number().int().min(5).max(200).default(25),
   auditIntervalChapters: z.number().int().min(3).max(15).default(5),
+  volumeClosingWindow: z.number().int().min(1).max(3).default(1),
+  openEnding: z.boolean().default(false),
 
   providers: z.record(z.object({
     baseURL: z.string().url(),
@@ -64,10 +70,11 @@ export const NovelConfigSchema = z.object({
 
   style: z.object({
     pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
+    narrativeMode: z.enum(["engaging_plot", "high_payoff", "literary_suspense"]).default("engaging_plot"),
     targetWords: z.object({
-      min: z.number().int().default(2200),
-      ideal: z.number().int().default(2800),
-      max: z.number().int().default(3400),
+      min: z.number().int().min(800).default(2000),
+      ideal: z.number().int().min(1000).default(2600),
+      max: z.number().int().min(1200).default(3400),
     }),
     antiRepetition: z.object({
       lineEditorMode: z.enum(["surgical", "always", "off"]).default("surgical"),
@@ -81,11 +88,13 @@ export const NovelConfigSchema = z.object({
       maxExpositionWallChars: z.number().int().default(260),
       tier1HardBanLimit: z.number().int().default(0),
       tier2BudgetPerChapter: z.number().int().default(3),
+      microTicBudgetPerChapter: z.number().int().default(6),
+      endingEchoWindowChapters: z.number().int().default(10),
       extraBannedPhrases: z.array(z.string()).default([]),
       customWhitelistEntities: z.array(z.string()).default([]),
     }),
     antiDryness: z.object({
-      minWordsPerBeat: z.number().int().default(450),
+      minWordsPerBeat: z.number().int().default(380),
       maxConsecutiveShortSentences: z.number().int().default(8),
       maxSingleLectureDialogueChars: z.number().int().default(200),
     }),
@@ -406,16 +415,13 @@ Message 2 [user] — 动态章节上下文（每章变化，严格按需最小�
 
 ---
 
-## 4. 结构化输出自修复封装（`src/llm/structured.ts`）
+## 4. 结构化输出自修复与思考模型兼容封装（`src/llm/structured.ts` & `gateway.ts`）
 
-所有输出 JSON 的节点（Architect / Outliner / Critic / Archivist / Auditor）不直接手写 `JSON.parse`，统一走 `generateStructured<T>()`：
+所有输出 JSON 的节点（Architect / Outliner / Critic / Archivist / Auditor）统一走 `generateStructured<T>()`：
 
-1. 调用 DeepSeek API 时显式传入 `response_format: { type: "json_object" }`，并在最后一条消息提供极简 JSON 字段骨架。
-2. 剥离可能偶发的 Markdown 代码块包裹后执行 `JSON.parse()` + `schema.safeParse()`。
-3. 若解析或 Schema 校验失败：
-   - 记录失败日志；
-   - 自动构造修复请求，把「不合法的 JSON 文本 + Zod 精确错误路径列表」喂回同一模型（最多重试 2 次），要求**仅修正格式与缺失字段并输出纯 JSON**。
-4. 全部校验通过后才返回强类型对象 `T`，避免脏数据流入状态账本。
+1. **自动剥离内联 `<think>...</think>`**：针对 DeepSeek R1 / QwQ / 硅基流动等将思考过程内联在 `content` 中的模型，`stripInlineThinkBlocks()` 先将思考块提取至 `reasoningContent`（落盘 `logs/reasoning/`），绝不污染 JSON 提取与正文定稿。
+2. **智能 JSON 模式与网关降级**：默认传入 `response_format: { type: "json_object" }`；若第三方兼容网关返回 `400/422` 不支持 `response_format`，自动移除该参数无感重试。
+3. **括号平衡抽取 + Zod 自动修复**：`extractJsonText()` 忽略字符串字面量内的花括号提取顶层 JSON 对象并执行 `schema.safeParse()`；若校验失败，自动将「原始输出 + Zod 错误路径明细」送回同一模型（最多重试 2 次）精准修正后才流入状态账本。
 
 ---
 

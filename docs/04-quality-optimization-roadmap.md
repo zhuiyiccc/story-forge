@@ -1,6 +1,6 @@
-# Story Forge 墨工坊 — 小说生成质量与写作引擎分期优化方案（v0.4）
+# 04. Story Forge 墨工坊 — 生成质量、超长篇架构与安全加固演进记录（v0.4 → v0.7.1）
 
-基于对 `packages/core/src/` 全流水线与 `novels/fog-harbor/`（30 章《雾港暗账》，76,204 字）全部审校日志、周期复盘与状态账本的诊断，本轮优化按以下五期逐步推进，并全链路打通 Core → CLI → Server API → Web Studio，最终在《雾港暗账》痛点章上做实测对比验证。
+本文档记录墨工坊从 `v0.4` 写作质量与导演共创体系，到 `v0.5–v0.7` 跨端视听工作台与百万字超长篇架构，再到 `v0.7.1` 全链路安全与稳定性加固的完整演进脉络。
 
 ---
 
@@ -92,7 +92,15 @@
 
 ---
 
-## 验证计划
+## 验证计划与演进里程碑
 
-1. **自动化回归**：为全部新增模块编写单元测试与集成测试（`style-linter.test.ts`、`structured-and-state.test.ts`、`orchestrator.test.ts`、`server.test.ts`），确保全部测试与全 workspace TypeScript/Vite 构建通过。
-2. **《雾港暗账》实测 A/B 对比**：在不改动原始 `novels/fog-harbor/` 的前提下，复制沙盒副本针对典型痛点章（如第 9 章、第 25 章、第 30 章）运行升级后流水线，对比 Linter 误报率、OOC/Critical 修复率、微动作复读率、自然度得分与成本变化。
+1. **v0.4（已完成）**：上述五期文风去 AI 腔、情绪波浪、分层角色档案、不可变硬事实账本与导演共创闭环全部落地并通过《雾港暗账》30 章实测。
+2. **v0.5–v0.6（已完成）**：
+   - 多厂商模型与 API 密钥可视化中心、AI 封面与章节插画工作室（自动嵌入 EPUB 3）、精修前后逐段/逐字 LCS Diff 视图；
+   - 双引擎语音听书（AI 神经语音 CosyVoice2 / Qwen3-TTS / OpenAI / 本地 Kokoro + 系统语音优化）、跨端阅读进度记忆、智能文件夹导入与可切换本地书库、macOS/Windows/PWA 自动更新；
+   - 三步新建向导（多类别大纲头脑风暴与内联微调）、3 档叙事节奏模式（`engaging_plot` / `high_payoff` / `literary_suspense`）与 Critic 6 维评分（含叙事清晰度与章间硬衔接）。
+3. **v0.7（已完成）**：
+   - 500–2000 章百万字级四层滚动篇章规划（`Saga → Volume → Chapter → Beat`）、大篇章自动压缩大事纪（`SagaSummary`）、随卷演进的活世界与势力版图账本（`WorldLedger`）、永驻铁律（`pinned`）硬事实、角色活跃/休眠/退场生命周期与分层快照保留策略。
+4. **v0.7.1（已完成）**：
+   - **安全与宿主边界加固**：默认仅绑定 `127.0.0.1` + 局域网动态开关与二维码/6 位 PIN 配对鉴权（`HttpOnly; SameSite=Strict`）、`Host`/`Origin`/`Sec-Fetch-Site` 防护、宿主机敏感目录拦截与桌面端原生弹窗授权、防未信任域名密钥外带、生图/语音二次下载防 SSRF 与魔数校验、桌面更新包 SHA-512 与 Bundle 签名校验；
+   - **引擎、检索与前端稳态修复**：跨卷全量快照与孤儿卷纲清理、`COMMIT` 阶段崩溃幂等续跑、扩容自动解锁终局收官态、SQLite FTS5 二字中文词组混合召回、内联 `<think>` 剥离与多模型网关兼容、两段式 `AbortSignal` 任务中断、AI 听书/阅读器/关系图谱/PWA Service Worker 竞态修复，以及 CI 发版版本号与 Git Tag 一致性门禁（`scripts/verify-versions.mjs`）。

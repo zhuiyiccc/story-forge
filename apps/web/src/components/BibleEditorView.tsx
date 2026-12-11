@@ -49,6 +49,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   const [providers, setProviders] = useState<Record<string, ProviderConfigItem>>({});
   const [models, setModels] = useState<Record<RoleKey, ModelRouteItem> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsProviderId, setSettingsProviderId] = useState<string | undefined>();
@@ -59,6 +60,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   };
 
   const loadAll = () => {
+    setLoadError(null);
     Promise.all([api.getBible(slug), api.providerPresets()])
       .then(([res, presetRes]) => {
         setData(res);
@@ -69,7 +71,9 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
         setModels(res.config.models);
         setPresets(presetRes.presets);
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : String(err));
+      });
   };
 
   useEffect(() => {
@@ -138,6 +142,23 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   };
 
   if (!data) {
+    if (loadError) {
+      return (
+        <div className="mx-auto max-w-lg py-16 text-center text-xs">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-rose-800">
+            <p className="font-semibold">加载设定与大纲失败</p>
+            <p className="mt-1 text-rose-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={loadAll}
+              className="mt-3 rounded-lg bg-stone-900 px-3.5 py-1.5 font-medium text-white hover:bg-stone-800"
+            >
+              重试加载
+            </button>
+          </div>
+        </div>
+      );
+    }
     return <div className="py-16 text-center text-sm text-stone-500">正在加载设定与大纲...</div>;
   }
 

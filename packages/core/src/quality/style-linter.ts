@@ -300,6 +300,17 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     });
   }
 
+  // Enforce configured Tier 1 hard-ban threshold when tier1HardBanLimit > 0
+  if (antiRep.tier1HardBanLimit > 0 && tier1Count > antiRep.tier1HardBanLimit) {
+    issues.push({
+      code: "tier1_cliche",
+      severity: "hard",
+      channel: "narration",
+      snippet: `Tier1 严禁套话累计 ${tier1Count} 次`,
+      detail: `单章旁白严禁级 AI 套话累计 ${tier1Count} 次，超出硬拦截上限（${antiRep.tier1HardBanLimit} 次）`,
+    });
+  }
+
   // Check overall Tier 2 budget
   if (tier2Count > antiRep.tier2BudgetPerChapter) {
     issues.push({

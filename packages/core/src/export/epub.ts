@@ -67,13 +67,16 @@ export function packZip(entries: ZipEntry[]): Buffer {
     const method = entry.storeOnly ? 0 : 8;
 
     // Local file header (30 bytes + filename)
+    // Valid MS-DOS epoch date: 1980-01-01 -> ((0 << 9) | (1 << 5) | 1) = 0x0021
+    const DOS_DEFAULT_TIME = 0x0000;
+    const DOS_DEFAULT_DATE = 0x0021;
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0); // signature
     localHeader.writeUInt16LE(20, 4); // version needed
     localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
     localHeader.writeUInt16LE(method, 8);
-    localHeader.writeUInt16LE(0, 10); // mod time
-    localHeader.writeUInt16LE(0, 12); // mod date
+    localHeader.writeUInt16LE(DOS_DEFAULT_TIME, 10); // mod time
+    localHeader.writeUInt16LE(DOS_DEFAULT_DATE, 12); // mod date
     localHeader.writeUInt32LE(crc, 14);
     localHeader.writeUInt32LE(compressed.length, 18);
     localHeader.writeUInt32LE(uncompressed.length, 22);
@@ -89,8 +92,8 @@ export function packZip(entries: ZipEntry[]): Buffer {
     centralHeader.writeUInt16LE(20, 6); // version needed
     centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
     centralHeader.writeUInt16LE(method, 10);
-    centralHeader.writeUInt16LE(0, 12);
-    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt16LE(DOS_DEFAULT_TIME, 12);
+    centralHeader.writeUInt16LE(DOS_DEFAULT_DATE, 14);
     centralHeader.writeUInt32LE(crc, 16);
     centralHeader.writeUInt32LE(compressed.length, 20);
     centralHeader.writeUInt32LE(uncompressed.length, 24);
@@ -120,8 +123,15 @@ export function packZip(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...localParts, centralDirBuf, eocd]);
 }
 
+// Strip XML 1.0 illegal control characters (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F, U+FFFE, U+FFFF)
+const XML_INVALID_CHARS_REGEX = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g;
+
+function stripInvalidXmlChars(str: string): string {
+  return str.replace(XML_INVALID_CHARS_REGEX, "");
+}
+
 function escapeXml(str: string): string {
-  return str
+  return stripInvalidXmlChars(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -129,9 +139,14 @@ function escapeXml(str: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function renderChapterXhtml(ch: EpubChapterInput, imageHref?: string): string {
+function sanitizeImageExt(ext: string): string {
+  const clean = ext.replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return clean || "png";
+}
+
+function renderChapterXhtml(ch: EpubChapterInput, imageHref?: string, safeLang = "zh-CN"): string {
   const heading = `第${ch.chapterNumber}章 ${ch.title}`;
-  const paragraphs = ch.body
+  const paragraphs = stripInvalidXmlChars(ch.body)
     .replace(/\r\n/g, "\n")
     .split(/\n+/)
     .map((p) => p.trim())
@@ -153,7 +168,7 @@ function renderChapterXhtml(ch: EpubChapterInput, imageHref?: string): string {
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN" lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${safeLang}" lang="${safeLang}">
 <head>
   <meta charset="UTF-8" />
   <title>${escapeXml(heading)}</title>
@@ -168,7 +183,7 @@ ${illustrationBlock}${paragraphs}
 }
 
 export function buildEpubBuffer(input: BuildEpubInput): Buffer {
-  const lang = input.language ?? "zh-CN";
+  const lang = escapeXml((input.language ?? "zh-CN").trim() || "zh-CN");
   const author = input.author ?? "Story Forge 墨工坊";
   const bookId = `urn:story-forge:${input.slug}`;
   const modifiedIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -329,7 +344,8 @@ ${ncxPoints}
   let coverSpineLine = "";
 
   if (input.coverImage) {
-    const coverFile = `images/cover.${input.coverImage.ext}`;
+    const coverExt = sanitizeImageExt(input.coverImage.ext);
+    const coverFile = `images/cover.${coverExt}`;
     extraManifestLines.push(
       `    <item id="cover-image" href="${coverFile}" media-type="${escapeXml(input.coverImage.mediaType)}" properties="cover-image" />`,
       `    <item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml" />`,
@@ -356,7 +372,8 @@ ${ncxPoints}
   for (const ch of input.chapters) {
     if (!ch.illustration) continue;
     const pad = String(ch.chapterNumber).padStart(3, "0");
-    const imgHref = `images/ch-${pad}.${ch.illustration.ext}`;
+    const illustExt = sanitizeImageExt(ch.illustration.ext);
+    const imgHref = `images/ch-${pad}.${illustExt}`;
     chapterImageHrefByNum.set(ch.chapterNumber, imgHref);
     extraManifestLines.push(
       `    <item id="img-ch${pad}" href="${imgHref}" media-type="${escapeXml(ch.illustration.mediaType)}" />`,
@@ -426,7 +443,10 @@ ${spineItems}
   for (const ch of input.chapters) {
     entries.push({
       name: `OEBPS/ch-${String(ch.chapterNumber).padStart(3, "0")}.xhtml`,
-      data: Buffer.from(renderChapterXhtml(ch, chapterImageHrefByNum.get(ch.chapterNumber)), "utf8"),
+      data: Buffer.from(
+        renderChapterXhtml(ch, chapterImageHrefByNum.get(ch.chapterNumber), lang),
+        "utf8",
+      ),
     });
   }
 

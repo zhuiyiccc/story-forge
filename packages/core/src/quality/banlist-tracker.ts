@@ -9,10 +9,16 @@ function isFunctionDominated(phrase: string): boolean {
   return fnCount / phrase.length > 0.6;
 }
 
-function maskWhitelistedEntities(text: string, whitelist: string[]): string {
-  const valid = whitelist.filter((e) => e.trim().length >= 2).sort((a, b) => b.length - a.length);
-  if (valid.length === 0) return text;
-  const pattern = new RegExp(valid.map(escapeRegex).join("|"), "g");
+function compileWhitelistPattern(whitelist: string[]): RegExp | null {
+  const valid = Array.from(
+    new Set(whitelist.map((e) => e.trim()).filter((e) => e.length >= 2)),
+  ).sort((a, b) => b.length - a.length);
+  if (valid.length === 0) return null;
+  return new RegExp(valid.map(escapeRegex).join("|"), "g");
+}
+
+function maskWhitelistedEntities(text: string, pattern: RegExp | null): string {
+  if (!pattern) return text;
   // Replace entity mentions with a boundary delimiter so partial name tails (e.g., "陈砚把手机" -> "砚把手机")
   // can never be sliced into false N-grams.
   return text.replace(pattern, "｜");
@@ -23,14 +29,17 @@ export function extractNarrationNgrams(
   whitelist: string[],
   minLen = 4,
   maxLen = 8,
+  precompiledPattern?: RegExp | null,
 ): Map<string, number> {
   const counts = new Map<string, number>();
   const paragraphs = splitParagraphs(chapterBody);
+  const pattern =
+    precompiledPattern !== undefined ? precompiledPattern : compileWhitelistPattern(whitelist);
 
   for (const para of paragraphs) {
     const { narrationParts } = splitNarrationAndDialogue(para);
     for (const part of narrationParts) {
-      const masked = maskWhitelistedEntities(part, whitelist);
+      const masked = maskWhitelistedEntities(part, pattern);
       // Break on Chinese/ASCII punctuation and entity boundaries so n-grams never cross clause or entity boundaries
       const clauses = masked.split(/[｜|，。！？、；：,.!?;:（）()——\s]+/).filter(Boolean);
       for (const clause of clauses) {
@@ -97,9 +106,10 @@ export function buildDynamicRollingBanlist(
   const staticSet = new Set(staticKnownCliches);
   const chapterFreq = new Map<string, number>();
   const totalFreq = new Map<string, number>();
+  const pattern = compileWhitelistPattern(whitelistEntities);
 
   for (const body of recentChapterBodies) {
-    const perChapter = extractNarrationNgrams(body, whitelistEntities, 4, 8);
+    const perChapter = extractNarrationNgrams(body, whitelistEntities, 4, 8, pattern);
     for (const [gram, count] of perChapter.entries()) {
       if (staticSet.has(gram)) continue;
       chapterFreq.set(gram, (chapterFreq.get(gram) ?? 0) + 1);

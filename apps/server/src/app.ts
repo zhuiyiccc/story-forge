@@ -3,6 +3,7 @@ import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import YAML from "yaml";
@@ -90,6 +91,7 @@ export {
 } from "./tts-gen.js";
 export { splitManuscriptIntoChapters } from "./draft-importer.js";
 import { JobManager, type BufferedEvent } from "./job-manager.js";
+export { JobManager, type BufferedEvent, type NovelJobSnapshot } from "./job-manager.js";
 import {
   DefaultModelProfileSchema,
   ENV_VAR_NAME_REGEX,
@@ -510,6 +512,26 @@ function getContentType(filePath: string): string {
   return map[ext] ?? "application/octet-stream";
 }
 
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const current = nextIdx++;
+      if (current >= items.length) break;
+      results[current] = await mapper(items[current]!, current);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 export function createServerApp(options: ServerAppOptions): Hono {
   const app = new Hono();
   const defaultNovelsRootDir = path.resolve(options.novelsRootDir);
@@ -523,6 +545,27 @@ export function createServerApp(options: ServerAppOptions): Hono {
     options.settingsFilePath ?? path.join(defaultNovelsRootDir, ".story-forge-providers.json");
   const settingsStore = new GlobalSettingsStore(settingsFilePath, options.envFilePath, env);
   const speechAudioCache = new SpeechAudioCache();
+  const extendingSlugs = new Set<string>();
+  const mediaManifestLocks = new Map<string, Promise<void>>();
+
+  const withMediaLock = async <T>(slug: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = mediaManifestLocks.get(slug) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => gate);
+    mediaManifestLocks.set(slug, chained);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (mediaManifestLocks.get(slug) === chained) {
+        mediaManifestLocks.delete(slug);
+      }
+    }
+  };
 
   const savedNovelsDir = settingsStore.getSavedNovelsRootDirSync();
   let activeNovelsRootDir =
@@ -781,6 +824,29 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
 
     await next();
+  });
+
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") {
+      return next();
+    }
+    const p = c.req.path;
+    const maxSize =
+      p === "/api/novels/import/folder-files"
+        ? 64 * 1024 * 1024
+        : p === "/api/novels/import" ||
+            p === "/api/novels/import/preview" ||
+            p.includes("/media/")
+          ? 16 * 1024 * 1024
+          : 4 * 1024 * 1024;
+    return bodyLimit({
+      maxSize,
+      onError: (ctx) =>
+        ctx.json(
+          { error: `请求体过大（已超出 ${Math.round(maxSize / (1024 * 1024))}MB 安全上限）` },
+          413,
+        ),
+    })(c, next);
   });
 
   app.get("/api/auth/status", (c) => {
@@ -1407,8 +1473,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
       proThinking: body.proThinking,
     });
 
-    const snapshot = jobs.startJob(body.slug, "init", async ({ emit }) => {
+    const snapshot = jobs.startJob(body.slug, "init", async ({ forceSignal, emit }) => {
       const gateway = makeGateway(config);
+      gateway.setAbortSignal?.(forceSignal);
       const orchestrator = new StoryOrchestrator(repo, gateway, emit);
       await orchestrator.initProject(config, emit, {
         selectedProposal: body.selectedProposal,
@@ -1659,21 +1726,19 @@ export function createServerApp(options: ServerAppOptions): Hono {
         ? await repo.readChapterBeats(runState.currentChapter)
         : null;
 
-    const chapters = await Promise.all(
-      summaries.map(async (s) => {
-        const review = await repo.readReviewLog(s.chapterNumber);
-        return {
-          ...s,
-          finalScore: review?.finalScore ?? null,
-          linterScore: (review?.postPolishLint ?? review?.prePolishLint)?.score ?? null,
-          criticScore: review?.criticReview.overallScore ?? null,
-          naturalnessScore: review?.criticReview.naturalnessScore ?? null,
-          clarityScore: review?.criticReview.clarityScore ?? null,
-          engagementScore: review?.criticReview.engagementScore ?? null,
-          lineEditorDecision: review?.lineEditorDecision ?? null,
-        };
-      }),
-    );
+    const chapters = await mapWithConcurrency(summaries, 32, async (s) => {
+      const review = await repo.readReviewLog(s.chapterNumber);
+      return {
+        ...s,
+        finalScore: review?.finalScore ?? null,
+        linterScore: (review?.postPolishLint ?? review?.prePolishLint)?.score ?? null,
+        criticScore: review?.criticReview.overallScore ?? null,
+        naturalnessScore: review?.criticReview.naturalnessScore ?? null,
+        clarityScore: review?.criticReview.clarityScore ?? null,
+        engagementScore: review?.criticReview.engagementScore ?? null,
+        lineEditorDecision: review?.lineEditorDecision ?? null,
+      };
+    });
 
     const job = jobs.getSnapshot(slug);
     const coverUrl = media.cover
@@ -1848,7 +1913,6 @@ export function createServerApp(options: ServerAppOptions): Hono {
         recordedAt: new Date().toISOString(),
       });
     }
-    await repo.rebuildSearchIndex();
 
     const whitelist = extractEntityWhitelist(
       chars,
@@ -1866,6 +1930,12 @@ export function createServerApp(options: ServerAppOptions): Hono {
       existingSum.wordCount = lintReport.wordCount;
       await repo.writeChapterSummaries(summaries);
     }
+    await repo.upsertChapterSearchIndex(
+      num,
+      title,
+      existingSum?.summary ?? "",
+      parsed.data.body,
+    );
 
     return c.json({
       ok: true,
@@ -2012,8 +2082,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
   // 8d. Extend target chapters / serialMode / optionally roll out next Saga outline (supports 500-2000 chapters)
   app.post("/api/novels/:slug/extend", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先等待结束或安全暂停后再调整篇幅" }, 409);
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先等待结束或安全暂停后再调整篇幅" }, 409);
     }
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
@@ -2021,10 +2091,11 @@ export function createServerApp(options: ServerAppOptions): Hono {
     if (!parsed.success) {
       return c.json({ error: "扩容参数校验失败", details: parsed.error.issues }, 400);
     }
-    const config = await repo.readConfig();
-    const gateway = makeGateway(config);
-    const orchestrator = new StoryOrchestrator(repo, gateway);
+    extendingSlugs.add(slug);
     try {
+      const config = await repo.readConfig();
+      const gateway = makeGateway(config);
+      const orchestrator = new StoryOrchestrator(repo, gateway);
       const result = await orchestrator.extendNovel({
         addVolumes: parsed.data.addVolumes,
         newTargetTotalChapters: parsed.data.newTargetTotalChapters,
@@ -2035,6 +2106,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
       return c.json({ ok: true, ...result });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    } finally {
+      extendingSlugs.delete(slug);
     }
   });
 
@@ -2229,7 +2302,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const slug = c.req.param("slug");
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    if (jobs.isRunning(slug)) {
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
       return c.json({ error: "该小说已有正在运行的生成任务" }, 409);
     }
 
@@ -2246,8 +2319,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const snapshot = jobs.startJob(
       slug,
       parsed.data.outlineOnly ? "plan" : "run",
-      async ({ signal, emit }) => {
+      async ({ signal, forceSignal, emit }) => {
         const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const summary = await orchestrator.runChapters({
           chapters: parsed.data.chapters,
@@ -2278,7 +2352,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const slug = c.req.param("slug");
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    if (jobs.isRunning(slug)) {
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
       return c.json({ error: "该小说已有正在运行的任务" }, 409);
     }
     const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -2290,8 +2364,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const snapshot = jobs.startJob(
       slug,
       "plan",
-      async ({ signal, emit }) => {
+      async ({ signal, forceSignal, emit }) => {
         const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const summary = await orchestrator.runChapters({
           chapters: 1,
@@ -2330,8 +2405,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const snapshot = jobs.startJob(
       slug,
       "revise",
-      async ({ emit }) => {
+      async ({ forceSignal, emit }) => {
         const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const res = await orchestrator.reviseCommittedChapter({
           chapterNumber: num,
@@ -2365,8 +2441,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const snapshot = jobs.startJob(
       slug,
       "resync",
-      async ({ emit }) => {
+      async ({ forceSignal, emit }) => {
         const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const res = await orchestrator.resyncChapterState(num, emit);
         return {
@@ -2378,16 +2455,21 @@ export function createServerApp(options: ServerAppOptions): Hono {
     return c.json({ job: snapshot }, 202);
   });
 
-  // 12. Gracefully stop running job after current chapter
+  // 12. Gracefully stop running job after current chapter (or force-abort stuck LLM call on second click / ?force=1)
   app.post("/api/novels/:slug/stop", (c) => {
     const slug = c.req.param("slug");
-    const ok = jobs.requestStop(slug);
+    const snap = jobs.getSnapshot(slug);
+    const force = c.req.query("force") === "1" || Boolean(snap?.stopRequested);
+    const ok = jobs.requestStop(slug, force);
     if (!ok) {
       return c.json({ ok: false, message: "当前没有运行中的任务" }, 404);
     }
     return c.json({
       ok: true,
-      message: "已发送安全停止信号，将在当前章节原子提交后停止。",
+      forced: force,
+      message: force
+        ? "已发送强制中断信号，正在立即取消当前模型请求并保留已完成阶段。"
+        : "已发送安全停止信号，将在当前章节原子提交后停止（再次点击可立即中断模型请求）。",
     });
   });
 
@@ -2580,9 +2662,8 @@ export function createServerApp(options: ServerAppOptions): Hono {
       return c.json({ error: "封面参数校验失败", details: parsed.error.issues }, 400);
     }
 
-    const [config, media, imgCfg] = await Promise.all([
+    const [config, imgCfg] = await Promise.all([
       repo.readConfig(),
-      repo.readMediaManifest(),
       settingsStore.getImageSettings(),
     ]);
 
@@ -2626,24 +2707,28 @@ export function createServerApp(options: ServerAppOptions): Hono {
         usedModel = imgCfg.settings.model;
       }
 
-      if (media.cover && media.cover.file !== `cover.${ext}`) {
-        await repo.deleteAssetFile(media.cover.file);
-      }
       const fileName = `cover.${ext}`;
-      await repo.writeAssetFile(fileName, data);
       const createdAt = new Date().toISOString();
-      media.cover = {
-        file: fileName,
-        mediaType,
-        prompt: usedPrompt,
-        model: usedModel,
-        createdAt,
-      };
-      await repo.writeMediaManifest(media);
+      const coverMeta = await withMediaLock(slug, async () => {
+        const latestMedia = await repo.readMediaManifest();
+        if (latestMedia.cover && latestMedia.cover.file !== fileName) {
+          await repo.deleteAssetFile(latestMedia.cover.file);
+        }
+        await repo.writeAssetFile(fileName, data);
+        latestMedia.cover = {
+          file: fileName,
+          mediaType,
+          prompt: usedPrompt,
+          model: usedModel,
+          createdAt,
+        };
+        await repo.writeMediaManifest(latestMedia);
+        return latestMedia.cover;
+      });
       return c.json({
         ok: true,
         coverUrl: `/api/novels/${slug}/assets/${encodeURIComponent(fileName)}?v=${encodeURIComponent(createdAt)}`,
-        coverMeta: media.cover,
+        coverMeta,
       });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
@@ -2654,12 +2739,14 @@ export function createServerApp(options: ServerAppOptions): Hono {
     const slug = c.req.param("slug");
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const media = await repo.readMediaManifest();
-    if (media.cover) {
-      await repo.deleteAssetFile(media.cover.file);
-      delete media.cover;
-      await repo.writeMediaManifest(media);
-    }
+    await withMediaLock(slug, async () => {
+      const media = await repo.readMediaManifest();
+      if (media.cover) {
+        await repo.deleteAssetFile(media.cover.file);
+        delete media.cover;
+        await repo.writeMediaManifest(media);
+      }
+    });
     return c.json({ ok: true });
   });
 
@@ -2676,11 +2763,10 @@ export function createServerApp(options: ServerAppOptions): Hono {
       return c.json({ error: "插画参数校验失败", details: parsed.error.issues }, 400);
     }
 
-    const [config, body, summaries, media, imgCfg] = await Promise.all([
+    const [config, body, summaries, imgCfg] = await Promise.all([
       repo.readConfig(),
       repo.readChapterText(num),
       repo.readChapterSummaries(),
-      repo.readMediaManifest(),
       settingsStore.getImageSettings(),
     ]);
     if (body === null) return c.json({ error: `第 ${num} 章不存在` }, 404);
@@ -2729,11 +2815,6 @@ export function createServerApp(options: ServerAppOptions): Hono {
 
       const pad = String(num).padStart(3, "0");
       const fileName = `ch-${pad}.${ext}`;
-      const existing = media.chapterImages[String(num)];
-      if (existing && existing.file !== fileName) {
-        await repo.deleteAssetFile(existing.file);
-      }
-      await repo.writeAssetFile(fileName, data);
       const createdAt = new Date().toISOString();
       const entry = {
         file: fileName,
@@ -2743,8 +2824,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
         model: usedModel,
         createdAt,
       };
-      media.chapterImages[String(num)] = entry;
-      await repo.writeMediaManifest(media);
+      await withMediaLock(slug, async () => {
+        const latestMedia = await repo.readMediaManifest();
+        const existing = latestMedia.chapterImages[String(num)];
+        if (existing && existing.file !== fileName) {
+          await repo.deleteAssetFile(existing.file);
+        }
+        await repo.writeAssetFile(fileName, data);
+        latestMedia.chapterImages[String(num)] = entry;
+        await repo.writeMediaManifest(latestMedia);
+      });
       return c.json({
         ok: true,
         illustration: {
@@ -2768,13 +2857,15 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
     const repo = getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const media = await repo.readMediaManifest();
-    const existing = media.chapterImages[String(num)];
-    if (existing) {
-      await repo.deleteAssetFile(existing.file);
-      delete media.chapterImages[String(num)];
-      await repo.writeMediaManifest(media);
-    }
+    await withMediaLock(slug, async () => {
+      const media = await repo.readMediaManifest();
+      const existing = media.chapterImages[String(num)];
+      if (existing) {
+        await repo.deleteAssetFile(existing.file);
+        delete media.chapterImages[String(num)];
+        await repo.writeMediaManifest(media);
+      }
+    });
     return c.json({ ok: true });
   });
 

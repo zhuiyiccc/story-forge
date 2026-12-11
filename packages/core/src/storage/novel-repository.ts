@@ -643,15 +643,36 @@ export class FileSystemNovelRepository implements NovelRepository {
     );
   }
 
+  private sanitizeAssetName(fileName: string): string {
+    const trimmed = fileName.trim();
+    const safeName = path.basename(trimmed);
+    if (
+      !safeName ||
+      safeName !== trimmed ||
+      safeName === "." ||
+      safeName === ".." ||
+      safeName.startsWith(".") ||
+      safeName.toLowerCase() === "media-manifest.json"
+    ) {
+      throw new Error(`Invalid asset filename: "${fileName}"`);
+    }
+    return safeName;
+  }
+
   async readAssetFile(fileName: string): Promise<Buffer | null> {
-    const safeName = path.basename(fileName);
+    let safeName: string;
+    try {
+      safeName = this.sanitizeAssetName(fileName);
+    } catch {
+      return null;
+    }
     const filePath = this.p("assets", safeName);
     if (!(await fileExists(filePath))) return null;
     return fs.readFile(filePath);
   }
 
   async writeAssetFile(fileName: string, data: Buffer): Promise<void> {
-    const safeName = path.basename(fileName);
+    const safeName = this.sanitizeAssetName(fileName);
     const dir = this.p("assets");
     await fs.mkdir(dir, { recursive: true });
     const targetPath = path.join(dir, safeName);
@@ -661,7 +682,12 @@ export class FileSystemNovelRepository implements NovelRepository {
   }
 
   async deleteAssetFile(fileName: string): Promise<void> {
-    const safeName = path.basename(fileName);
+    let safeName: string;
+    try {
+      safeName = this.sanitizeAssetName(fileName);
+    } catch {
+      return;
+    }
     await fs.rm(this.p("assets", safeName), { force: true });
   }
 

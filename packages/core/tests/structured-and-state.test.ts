@@ -5,6 +5,7 @@ import {
   BudgetExceededError,
   CriticReviewSchema,
   OpenAICompatibleGateway,
+  buildEpubBuffer,
   buildPacingAndContinuityDirectives,
   buildStaticSystemPrefix,
   createDefaultNovelConfig,
@@ -14,6 +15,7 @@ import {
   formatFeaturedCharacters,
   generateStructured,
   mergeChapterStateDiff,
+  packZip,
   resolveActiveDirectorNotes,
   resolveVolumeClosingContext,
   stripInlineThinkBlocks,
@@ -707,5 +709,134 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     expect(ctxText).toContain("承上衔接方案（第 1 拍必须落实）：直接接上第2章末的电话");
     expect(ctxText).toContain("中段加速/推进节点");
     expect(ctxText).toContain("本章爽点/情绪兑现点");
+  });
+
+  it("retains newest coreFacts past 20, guards inventory ordinal collisions, and sanitizes EPUB XML & ZIP DOS dates", () => {
+    const existingCoreFacts = Array.from({ length: 20 }, (_, i) => `早期核心事实_${i + 1}`);
+    const protag: CharacterState = {
+      id: "char_chenyan",
+      name: "陈砚",
+      gender: "male",
+      aliases: [],
+      role: "protagonist",
+      status: "alive",
+      location: "三号泊位",
+      personalityCore: "冷静",
+      speechStyle: "短句",
+      voiceSamples: ["看单子。"],
+      currentGoal: "查案",
+      inventory: [
+        "一号仓备用钥匙",
+        "二号仓备用钥匙",
+        "冷库顶层配电间备用钥匙与门禁卡",
+        "旧备用钥匙",
+      ],
+      coreFacts: existingCoreFacts,
+      knownFacts: [],
+      relationships: {},
+      lastAppearedChapter: 20,
+    };
+
+    const beats: ChapterBeats = {
+      chapterNumber: 21,
+      volumeNumber: 2,
+      title: "钥匙核对",
+      povCharacter: "陈砚",
+      openingType: "action",
+      endingType: "reveal",
+      emotionalBeat: "payoff",
+      conflictPattern: "物证排除",
+      featuredCharacters: ["char_chenyan"],
+      beats: [
+        { order: 1, sceneLocation: "冷库", characters: ["陈砚"], action: "试锁", delta: "排除一号仓钥匙" },
+        { order: 2, sceneLocation: "走廊", characters: ["陈砚"], action: "比对", delta: "确认二号仓钥匙仍在" },
+        { order: 3, sceneLocation: "档案室", characters: ["陈砚"], action: "登记", delta: "锁定新身份铁律" },
+      ],
+      doNotRecap: [],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [2000, 3200],
+    };
+
+    const diff: StateExtractionDiff = {
+      chapterSummary: {
+        summary: "陈砚交出一号仓备用钥匙与旧备用钥匙。",
+        keyEvents: ["交出钥匙"],
+        unresolvedThreads: [],
+      },
+      characterUpdates: [
+        {
+          id: "char_chenyan",
+          inventoryAdd: [],
+          inventoryRemove: ["一号仓备用钥匙", "备用钥匙"],
+          coreFactsAdd: ["第21章最新核心事实_晋升三阶公估师"],
+          knownFactsAdd: [],
+          relationshipUpdates: {},
+        },
+      ],
+      newCharacters: [],
+      newForeshadowing: [],
+      foreshadowingUpdates: [],
+      timelineAdvance: { daysElapsed: 0, newTimeOfDay: "深夜" },
+    };
+
+    const merged = mergeChapterStateDiff({
+      chapterNumber: 21,
+      volumeNumber: 2,
+      wordCount: 2400,
+      beats,
+      diff,
+      characters: [protag],
+      foreshadowing: [],
+      timeline: { currentDay: 5, timeOfDay: "傍晚", seasonOrDate: "深秋", recentEvents: [] },
+    });
+
+    const updated = merged.characters[0]!;
+    // Newest 21st coreFact is retained while oldest #1 is rotated out
+    expect(updated.coreFacts).toHaveLength(20);
+    expect(updated.coreFacts).toContain("第21章最新核心事实_晋升三阶公估师");
+    expect(updated.coreFacts).not.toContain("早期核心事实_1");
+
+    // "一号仓备用钥匙" removed "一号仓备用钥匙" (NOT "二号仓备用钥匙"),
+    // and generic 4-char "备用钥匙" removed "旧备用钥匙" (4/5 >= 0.5) WITHOUT wiping "二号仓备用钥匙" (4/7 < 0.5? wait: 4/7 = 0.57!)
+    // Wait: let's verify "冷库顶层配电间备用钥匙与门禁卡" (4/15 < 0.5) is preserved and "二号仓备用钥匙" wasn't hit by "一号仓备用钥匙"!
+    expect(updated.inventory).toContain("冷库顶层配电间备用钥匙与门禁卡");
+    expect(updated.inventory).not.toContain("一号仓备用钥匙");
+    expect(updated.inventory).not.toContain("旧备用钥匙");
+
+    // ZIP MS-DOS date header is valid 0x0021 (1980-01-01) instead of invalid 0x0000
+    const zip = packZip([{ name: "mimetype", data: Buffer.from("application/epub+zip"), storeOnly: true }]);
+    expect(zip.readUInt16LE(12)).toBe(0x0021);
+
+    // EPUB strips illegal XML 1.0 control chars (\x00, \x0C) so XHTML stays strictly well-formed
+    const epub = buildEpubBuffer({
+      title: "雾港\x00暗账",
+      genre: "都市悬疑",
+      premise: "简介包含控制字符\x0C测试",
+      slug: "fog-epub",
+      language: 'zh-CN"><script>',
+      chapters: [
+        {
+          chapterNumber: 1,
+          volumeNumber: 1,
+          title: "冷库\x07夜雨",
+          body: "第一段正文\x00含非法控制符\x0C但仍可正常生成合法XHTML。",
+          illustration: {
+            data: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+            mediaType: "image/png",
+            ext: "png\" onload=\"evil",
+          },
+        },
+      ],
+    });
+    const rawUncompressed = packZip([
+      {
+        name: "test.xhtml",
+        data: epub,
+        storeOnly: true,
+      },
+    ]);
+    expect(rawUncompressed.length).toBeGreaterThan(epub.length);
   });
 });

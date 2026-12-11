@@ -35,6 +35,8 @@ export function AnalyticsDashboard({
         : chapters.filter((c) => (c.volumeNumber || 1) === windowMode);
 
   const scoredChapters = chapters.filter((c) => typeof c.finalScore === "number");
+  const lintChapters = chapters.filter((c) => typeof c.linterScore === "number");
+  const natChapters = chapters.filter((c) => typeof c.naturalnessScore === "number");
   const avgFinal =
     scoredChapters.length > 0
       ? (
@@ -42,16 +44,15 @@ export function AnalyticsDashboard({
         ).toFixed(1)
       : "—";
   const avgLint =
-    scoredChapters.length > 0
+    lintChapters.length > 0
       ? (
-          scoredChapters.reduce((sum, c) => sum + (c.linterScore ?? 0), 0) / scoredChapters.length
+          lintChapters.reduce((sum, c) => sum + (c.linterScore ?? 0), 0) / lintChapters.length
         ).toFixed(1)
       : "—";
   const avgNat =
-    scoredChapters.length > 0
+    natChapters.length > 0
       ? (
-          scoredChapters.reduce((sum, c) => sum + (c.naturalnessScore ?? 0), 0) /
-          scoredChapters.length
+          natChapters.reduce((sum, c) => sum + (c.naturalnessScore ?? 0), 0) / natChapters.length
         ).toFixed(1)
       : "—";
 
@@ -96,6 +97,36 @@ export function AnalyticsDashboard({
   };
 
   const maxWords = Math.max(3500, ...chartChapters.map((c) => c.wordCount));
+  const barStep = chartChapters.length > 100 ? Math.ceil(chartChapters.length / 100) : 1;
+  const barItems =
+    barStep === 1
+      ? chartChapters.map((c) => ({
+          key: String(c.chapterNumber),
+          jumpChapter: c.chapterNumber,
+          label: String(c.chapterNumber),
+          wordCount: c.wordCount,
+          emotionalBeat: c.emotionalBeat,
+          titleText: `第 ${c.chapterNumber} 章《${c.title}》 · ${c.wordCount} 字`,
+        }))
+      : Array.from({ length: Math.ceil(chartChapters.length / barStep) }, (_, bIdx) => {
+          const slice = chartChapters.slice(bIdx * barStep, (bIdx + 1) * barStep);
+          const first = slice[0]!;
+          const last = slice[slice.length - 1]!;
+          const avgBucketWords = Math.round(
+            slice.reduce((sum, c) => sum + c.wordCount, 0) / slice.length,
+          );
+          return {
+            key: `${first.chapterNumber}-${last.chapterNumber}`,
+            jumpChapter: last.chapterNumber,
+            label:
+              first.chapterNumber === last.chapterNumber
+                ? String(first.chapterNumber)
+                : `${first.chapterNumber}–${last.chapterNumber}`,
+            wordCount: avgBucketWords,
+            emotionalBeat: last.emotionalBeat,
+            titleText: `第 ${first.chapterNumber}–${last.chapterNumber} 章 · 均 ${avgBucketWords} 字`,
+          };
+        });
   const activeBarChars = [...memory.characters]
     .sort((a, b) => b.lastAppearedChapter - a.lastAppearedChapter)
     .slice(0, 8);
@@ -325,27 +356,27 @@ export function AnalyticsDashboard({
             </div>
           </div>
 
-          {chartChapters.length === 0 ? (
+          {barItems.length === 0 ? (
             <div className="py-10 text-center text-xs text-stone-400">暂无章节字数数据</div>
           ) : (
             <div className="flex h-44 items-end gap-1.5 overflow-x-auto pb-5 pt-4">
-              {chartChapters.map((c) => {
-                const hPct = Math.max(8, Math.round((c.wordCount / maxWords) * 100));
-                const emo = EMO_META[c.emotionalBeat ?? "buildup"] ?? EMO_META.buildup!;
+              {barItems.map((item) => {
+                const hPct = Math.max(8, Math.round((item.wordCount / maxWords) * 100));
+                const emo = EMO_META[item.emotionalBeat ?? "buildup"] ?? EMO_META.buildup!;
                 return (
                   <button
-                    key={c.chapterNumber}
+                    key={item.key}
                     type="button"
-                    onClick={() => onJumpToChapter(c.chapterNumber)}
+                    onClick={() => onJumpToChapter(item.jumpChapter)}
                     className="group relative flex h-full min-w-[20px] flex-1 flex-col items-center justify-end"
-                    title={`第 ${c.chapterNumber} 章《${c.title}》 · ${c.wordCount} 字 · ${emo.label}`}
+                    title={`${item.titleText} · ${emo.label}`}
                   >
                     <div
                       className="w-full max-w-[32px] rounded-t-md transition group-hover:opacity-80"
                       style={{ height: `${hPct}%`, backgroundColor: emo.color }}
                     />
                     <span className="mt-1 font-mono text-[9.5px] text-stone-500">
-                      {c.chapterNumber}
+                      {item.label}
                     </span>
                   </button>
                 );

@@ -118,6 +118,15 @@ function inferGenderFromName(name: string, current: CharacterGender): CharacterG
   return "unknown";
 }
 
+const ITEM_ORDINAL_REGEX = /(?:第?[一二三四五六七八九十百零\d]+[号栋层室库仓门联份卷本箱袋把枚张]|[A-Za-z]\d*号?)/g;
+
+function hasConflictingItemQualifier(na: string, nb: string): boolean {
+  const qa = na.match(ITEM_ORDINAL_REGEX);
+  const qb = nb.match(ITEM_ORDINAL_REGEX);
+  if (!qa || !qb) return false;
+  return qa[0] !== qb[0];
+}
+
 function matchesInventoryRemoval(item: string, removeTarget: string): boolean {
   const a = item.trim();
   const b = removeTarget.trim();
@@ -125,10 +134,16 @@ function matchesInventoryRemoval(item: string, removeTarget: string): boolean {
   if (a === b) return true;
   const na = normalizeInventoryName(a);
   const nb = normalizeInventoryName(b);
-  if (na && nb && na === nb) return true;
-  if (nb.length >= 4 && na.includes(nb)) return true;
-  if (na.length >= 4 && nb.includes(na)) return true;
-  return false;
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (hasConflictingItemQualifier(na, nb)) return false;
+
+  const shorter = na.length <= nb.length ? na : nb;
+  const longer = na.length <= nb.length ? nb : na;
+  if (shorter.length < 4 || !longer.includes(shorter)) return false;
+  // Require either a specific >=6-char phrase or >=50% coverage so short 4-char generic nouns
+  // (e.g. "备用钥匙") don't collaterally wipe distinct long items ("冷库顶层配电间备用钥匙与门禁卡")
+  return shorter.length >= 6 || shorter.length / longer.length >= 0.5;
 }
 
 export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput {
@@ -237,7 +252,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       target.archivedItems = dedupeStrings(archived).slice(-MAX_ARCHIVED_ITEMS);
     }
     if (upd.coreFactsAdd && upd.coreFactsAdd.length > 0) {
-      target.coreFacts = dedupeStrings([...(target.coreFacts ?? []), ...upd.coreFactsAdd]).slice(0, 20);
+      target.coreFacts = dedupeStrings([...(target.coreFacts ?? []), ...upd.coreFactsAdd]).slice(-20);
     }
     if (upd.knownFactsAdd.length > 0 || overflowFactsFromInventory.length > 0) {
       target.knownFacts = dedupeStrings([

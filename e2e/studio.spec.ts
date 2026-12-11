@@ -469,6 +469,12 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByRole("button", { name: "图谱与账本" }).click();
     await expect(page.getByText("陈砚", { exact: false }).first()).toBeVisible();
 
+    // RelationshipGraph: click name-keyed relationship ("→ 邵家栋") in inspector and verify selection switches
+    await page.getByRole("button", { name: "关系图谱" }).click();
+    await expect(page.getByText("→ 邵家栋")).toBeVisible();
+    await page.getByText("→ 邵家栋").click();
+    await expect(page.getByText("拖延理赔调查直到货船离港")).toBeVisible();
+
     await page.getByRole("button", { name: "阅读器" }).click();
     await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
 
@@ -530,6 +536,11 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     const icon512 = await request.get("/icon-512.png");
     expect(icon512.status()).toBe(200);
     expect(icon512.headers()["content-type"]).toContain("image/png");
+
+    const swScriptRes = await request.get("/sw.js");
+    expect(swScriptRes.status()).toBe(200);
+    const swScriptText = await swScriptRes.text();
+    expect(swScriptText).toContain("/assets/");
 
     // 2. Verify mobile Android Chrome shows "安装 App" entry & Chrome LAN origin guide
     const context = await browser.newContext({

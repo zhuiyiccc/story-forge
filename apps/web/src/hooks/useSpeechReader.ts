@@ -285,8 +285,12 @@ export function useSpeechReader({
   const tokenRef = useRef(0);
   const timerRef = useRef<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const activeFetchAbortRef = useRef<AbortController | null>(null);
   const prefetchAbortRef = useRef<AbortController | null>(null);
+  const prefetchCacheKeyRef = useRef<string | null>(null);
+  const pendingNextIndexRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
   const clipCacheRef = useRef<Map<string, string>>(new Map());
   const inflightClipsRef = useRef<Map<string, Promise<string>>>(new Map());
 
@@ -335,11 +339,14 @@ export function useSpeechReader({
     return audioRef.current;
   }, [audioSupported]);
 
-  const stopAudioElement = useCallback(() => {
+  const stopAudioElement = useCallback((keepPrefetchCacheKey?: string) => {
     activeFetchAbortRef.current?.abort();
     activeFetchAbortRef.current = null;
-    prefetchAbortRef.current?.abort();
-    prefetchAbortRef.current = null;
+    if (!keepPrefetchCacheKey || prefetchCacheKeyRef.current !== keepPrefetchCacheKey) {
+      prefetchAbortRef.current?.abort();
+      prefetchAbortRef.current = null;
+      prefetchCacheKeyRef.current = null;
+    }
     const el = audioRef.current;
     if (el) {
       el.onended = null;
@@ -423,6 +430,8 @@ export function useSpeechReader({
   const stop = useCallback(() => {
     tokenRef.current += 1;
     pendingAutoPlayChapterRef.current = null;
+    pendingNextIndexRef.current = null;
+    utteranceRef.current = null;
     clearTimer();
     stopAudioElement();
     if (browserSpeechSupported) {
@@ -474,6 +483,10 @@ export function useSpeechReader({
           signal,
         );
         const objectUrl = URL.createObjectURL(blob);
+        if (unmountedRef.current) {
+          URL.revokeObjectURL(objectUrl);
+          return "";
+        }
         clipCacheRef.current.set(cacheKey, objectUrl);
         while (clipCacheRef.current.size > 30) {
           const oldestKey = clipCacheRef.current.keys().next().value;
@@ -503,15 +516,22 @@ export function useSpeechReader({
       if (nextIndex < 0 || nextIndex >= list.length) return;
       const rawText = list[nextIndex]?.trim();
       if (!rawText) return;
+      const normalized = normalizeSpeechText(rawText);
+      if (!normalized) return;
       const voice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
+      const nextCacheKey = makeClipCacheKey(normalized, voice);
+      if (clipCacheRef.current.has(nextCacheKey) || inflightClipsRef.current.has(nextCacheKey)) {
+        return;
+      }
       prefetchAbortRef.current?.abort();
       const ctrl = new AbortController();
       prefetchAbortRef.current = ctrl;
-      void fetchAiClipUrl(rawText, voice, ctrl.signal).catch(() => {
+      prefetchCacheKeyRef.current = nextCacheKey;
+      void fetchAiClipUrl(normalized, voice, ctrl.signal).catch(() => {
         // Prefetch errors are silently ignored; real errors surface if user plays that paragraph
       });
     },
-    [fetchAiClipUrl],
+    [fetchAiClipUrl, makeClipCacheKey],
   );
 
   const speakAt = useCallback(
@@ -551,6 +571,7 @@ export function useSpeechReader({
       }
 
       const token = ++tokenRef.current;
+      pendingNextIndexRef.current = null;
       clearTimer();
       setError(null);
 
@@ -563,7 +584,10 @@ export function useSpeechReader({
             // ignore
           }
         }
-        stopAudioElement();
+        const voice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
+        const targetCacheKey = makeClipCacheKey(cleanText, voice);
+        // Preserve in-flight prefetch if the user/player just advanced to the exact prefetched paragraph!
+        stopAudioElement(targetCacheKey);
 
         const audioEl = ensureAudioElement();
         if (!audioEl) {
@@ -572,17 +596,17 @@ export function useSpeechReader({
           return;
         }
 
-        const voice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
         const abortCtrl = new AbortController();
         activeFetchAbortRef.current = abortCtrl;
 
         setActiveIndex(index);
         setStatus("playing");
+        statusRef.current = "playing";
         setLoadingAudio(true);
 
         void fetchAiClipUrl(cleanText, voice, abortCtrl.signal)
           .then((clipUrl) => {
-            if (tokenRef.current !== token) return;
+            if (tokenRef.current !== token || !clipUrl) return;
             setLoadingAudio(false);
 
             // Start prefetching the next paragraph immediately while current plays
@@ -603,9 +627,11 @@ export function useSpeechReader({
 
             audioEl.onended = () => {
               if (tokenRef.current !== token) return;
+              pendingNextIndexRef.current = index + 1;
               const pauseMs = Math.round(300 / Math.max(0.8, rateRef.current));
               timerRef.current = window.setTimeout(() => {
                 if (tokenRef.current !== token) return;
+                pendingNextIndexRef.current = null;
                 speakAt(index + 1, { fromNaturalAdvance: true });
               }, pauseMs);
             };
@@ -616,6 +642,11 @@ export function useSpeechReader({
               setError("音频解码播放失败，请尝试切换语音格式或检查接口返回。");
               setStatus("idle");
             };
+
+            // If user paused while synthesis was in-flight, keep clip loaded without playing out loud!
+            if (statusRef.current === "paused") {
+              return;
+            }
 
             const playPromise = audioEl.play();
             if (playPromise && typeof playPromise.catch === "function") {
@@ -630,7 +661,12 @@ export function useSpeechReader({
           })
           .catch((err) => {
             if (tokenRef.current !== token) return;
-            if (abortCtrl.signal.aborted) return;
+            if (
+              abortCtrl.signal.aborted ||
+              (err instanceof Error && err.name === "AbortError")
+            ) {
+              return;
+            }
             setLoadingAudio(false);
             const msg = err instanceof Error ? err.message : String(err);
             setError(msg);
@@ -666,6 +702,7 @@ export function useSpeechReader({
         }
 
         const utter = new SpeechSynthesisUtterance(chunkText);
+        utteranceRef.current = utter;
         utter.rate = rateRef.current;
         utter.pitch = 1.0;
         utter.lang = "zh-CN";
@@ -689,9 +726,11 @@ export function useSpeechReader({
               startChunk(chunkIdx + 1);
             }, sentencePauseMs);
           } else {
+            pendingNextIndexRef.current = index + 1;
             const paraPauseMs = Math.round(300 / Math.max(0.8, rateRef.current));
             timerRef.current = window.setTimeout(() => {
               if (tokenRef.current !== token) return;
+              pendingNextIndexRef.current = null;
               speakAt(index + 1, { fromNaturalAdvance: true });
             }, paraPauseMs);
           }
@@ -733,6 +772,7 @@ export function useSpeechReader({
       stop,
       ensureAudioElement,
       fetchAiClipUrl,
+      makeClipCacheKey,
       prefetchAiParagraph,
     ],
   );
@@ -745,11 +785,25 @@ export function useSpeechReader({
         return;
       }
       if (statusRef.current === "paused") {
-        if (engineRef.current === "ai" && audioRef.current && audioRef.current.src) {
+        if (pendingNextIndexRef.current !== null) {
+          const nextIdx = pendingNextIndexRef.current;
+          pendingNextIndexRef.current = null;
+          speakAt(nextIdx, { fromNaturalAdvance: true });
+          return;
+        }
+        if (
+          engineRef.current === "ai" &&
+          audioRef.current &&
+          audioRef.current.src &&
+          !audioRef.current.ended
+        ) {
           audioRef.current.playbackRate = rateRef.current;
           void audioRef.current
             .play()
-            .then(() => setStatus("playing"))
+            .then(() => {
+              setStatus("playing");
+              statusRef.current = "playing";
+            })
             .catch(() => speakAt(activeIndexRef.current >= 0 ? activeIndexRef.current : 0));
           return;
         }
@@ -758,6 +812,7 @@ export function useSpeechReader({
             if (window.speechSynthesis.paused) {
               window.speechSynthesis.resume();
               setStatus("playing");
+              statusRef.current = "playing";
               return;
             }
           } catch {
@@ -779,6 +834,7 @@ export function useSpeechReader({
       if (audioRef.current) {
         audioRef.current.pause();
         setStatus("paused");
+        statusRef.current = "paused";
         return;
       }
       stop();
@@ -788,6 +844,7 @@ export function useSpeechReader({
       try {
         window.speechSynthesis.pause();
         setStatus("paused");
+        statusRef.current = "paused";
       } catch {
         stop();
       }
@@ -978,8 +1035,11 @@ export function useSpeechReader({
 
   // Cleanup on unmount
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       tokenRef.current += 1;
+      utteranceRef.current = null;
       clearTimer();
       stopAudioElement();
       if (browserSpeechSupported) {

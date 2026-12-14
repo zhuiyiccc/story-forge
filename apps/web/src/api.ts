@@ -487,6 +487,27 @@ export const api = {
   getChapter: (slug: string, num: number) =>
     requestJson<ChapterDetail>(`/api/novels/${slug}/chapters/${num}`),
 
+  getOfflineBundle: (
+    slug: string,
+    params?: { from?: number; to?: number; sinceChapter?: number; limit?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set("from", String(params.from));
+    if (params?.to) qs.set("to", String(params.to));
+    if (params?.sinceChapter) qs.set("sinceChapter", String(params.sinceChapter));
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{
+      slug: string;
+      title: string;
+      totalChapters: number;
+      bundledCount: number;
+      hasMore: boolean;
+      nextFromChapter: number | null;
+      chapters: ChapterDetail[];
+    }>(`/api/novels/${encodeURIComponent(slug)}/offline-bundle${suffix}`);
+  },
+
   saveChapter: (slug: string, num: number, payload: { title?: string; body: string }) =>
     requestJson<{ ok: boolean; lintReport: LintReport }>(`/api/novels/${slug}/chapters/${num}`, {
       method: "PUT",

@@ -7,7 +7,9 @@ import {
   Database,
   KeyRound,
   Loader2,
+  RefreshCw,
   ShieldAlert,
+  WifiOff,
 } from "lucide-react";
 import { ApiError, api } from "./api";
 import { BibleEditorView } from "./components/BibleEditorView";
@@ -18,6 +20,14 @@ import { ReaderView } from "./components/ReaderView";
 import { RunConsoleView } from "./components/RunConsoleView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import {
+  getOfflineBook,
+  getOfflineBookSummaryMap,
+  listOfflineBooks,
+  saveOfflineBookOverview,
+  type OfflineBookBadgeInfo,
+} from "./offline/offlineStore";
+import { flushPendingReadingProgress } from "./offline/offlineSync";
 import {
   loadLocalReadingProgress,
   resolveLatestReadingProgress,
@@ -57,6 +67,16 @@ export function App() {
   const [pairingCodeInput, setPairingCodeInput] = useState("");
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
+  );
+  const [offlineCacheMap, setOfflineCacheMap] = useState<Record<string, OfflineBookBadgeInfo>>({});
+  const [syncedOfflineNotice, setSyncedOfflineNotice] = useState<string | null>(null);
+
+  const refreshOfflineMap = useCallback(async () => {
+    const map = await getOfflineBookSummaryMap();
+    setOfflineCacheMap(map);
+  }, []);
 
   useEffect(() => {
     selectedSlugRef.current = selectedSlug;
@@ -85,28 +105,45 @@ export function App() {
     setLoadingList(true);
     try {
       const [h, list] = await Promise.all([api.health(), api.listNovels()]);
+      setIsOffline(false);
       setRequiresPairing(false);
       setLanDisabledMessage(null);
       setHealth(h);
       setNovels(list.novels);
+      const synced = await flushPendingReadingProgress();
+      if (synced > 0) {
+        setSyncedOfflineNotice(`已自动同步 ${synced} 本书的离线阅读进度至电脑宿主`);
+        window.setTimeout(() => setSyncedOfflineNotice(null), 5000);
+        // Re-fetch list so readingProgress badges immediately reflect synced state
+        const refreshed = await api.listNovels().catch(() => null);
+        if (refreshed) setNovels(refreshed.novels);
+      }
+      await refreshOfflineMap();
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.requiresPairing) {
+          setIsOffline(false);
           setRequiresPairing(true);
           setLanDisabledMessage(null);
         } else if (err.lanDisabled) {
+          setIsOffline(false);
           setLanDisabledMessage(err.message);
         }
+      } else {
+        // Network / host unreachable -> fall back to IndexedDB offline library
+        setIsOffline(true);
+        const cachedBooks = await listOfflineBooks();
+        setNovels(cachedBooks.map((b) => b.listItem));
+        await refreshOfflineMap();
       }
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [refreshOfflineMap]);
 
   const refreshOverview = useCallback(async (slug: string) => {
     const reqSeq = ++overviewReqSeqRef.current;
-    try {
-      const ov = await api.getNovel(slug);
+    const applyOverview = (ov: NovelOverview) => {
       if (selectedSlugRef.current !== slug || reqSeq !== overviewReqSeqRef.current) {
         return;
       }
@@ -142,10 +179,23 @@ export function App() {
           return ov.chapters[ov.chapters.length - 1]!.chapterNumber;
         });
       }
-    } catch {
-      // Novel may still be initializing; keep stream open
+    };
+
+    try {
+      const ov = await api.getNovel(slug);
+      setIsOffline(false);
+      applyOverview(ov);
+      void saveOfflineBookOverview(slug, ov).then(() => refreshOfflineMap());
+    } catch (err) {
+      if (!(err instanceof ApiError)) {
+        const cached = await getOfflineBook(slug);
+        if (cached) {
+          setIsOffline(true);
+          applyOverview({ ...cached.overview, job: null });
+        }
+      }
     }
-  }, []);
+  }, [refreshOfflineMap]);
 
   useEffect(() => {
     const bootstrap = async () => {
@@ -167,7 +217,26 @@ export function App() {
     void bootstrap();
   }, [refreshLibrary]);
 
-  // Connect to SSE stream whenever a novel is open
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+    };
+    const onOnline = () => {
+      void refreshLibrary().then(() => {
+        if (selectedSlugRef.current) {
+          void refreshOverview(selectedSlugRef.current);
+        }
+      });
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [refreshLibrary, refreshOverview]);
+
+  // Connect to SSE stream whenever a novel is open (skip when offline)
   useEffect(() => {
     if (!selectedSlug) {
       setOverview(null);
@@ -178,6 +247,10 @@ export function App() {
 
     setStreamEvents([]);
     void refreshOverview(selectedSlug);
+
+    if (isOffline) {
+      return;
+    }
 
     const eventKey = (ev: StreamBufferedEvent) => `${ev.jobId ?? "job"}:${ev.seq}`;
 
@@ -234,7 +307,7 @@ export function App() {
     });
 
     return close;
-  }, [selectedSlug, refreshOverview, refreshLibrary]);
+  }, [selectedSlug, isOffline, refreshOverview, refreshLibrary]);
 
   const handleSubmitPairingCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -328,15 +401,19 @@ export function App() {
         health={health}
         novels={novels}
         loading={loadingList}
+        isOffline={isOffline}
+        offlineCacheMap={offlineCacheMap}
+        syncedOfflineNotice={syncedOfflineNotice}
         updater={updater}
         onRefresh={() => void refreshLibrary()}
+        onOfflineCacheUpdated={() => void refreshOfflineMap()}
         onSelectNovel={(slug, initialTab) => {
           const saved = loadLocalReadingProgress(slug);
           chapterInitSlugRef.current = null;
           setSkipReaderRestore(false);
           setSelectedChapter(saved?.chapterNumber ?? 1);
           setSelectedSlug(slug);
-          setActiveTab(initialTab ?? "reader");
+          setActiveTab(isOffline ? "reader" : (initialTab ?? "reader"));
         }}
       />
     );
@@ -353,6 +430,28 @@ export function App() {
   return (
     <div className="min-h-screen bg-stone-50 pb-16 sm:pb-0">
       <UpdateBanner updater={updater} />
+      {isOffline && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <WifiOff className="h-3.5 w-3.5 text-amber-700" />
+              离线追更模式（只读）· 阅读进度将暂存本机，连回局域网后自动同步
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshLibrary().then(() => {
+                  if (selectedSlug) void refreshOverview(selectedSlug);
+                });
+              }}
+              className="inline-flex items-center gap-1 rounded-md bg-stone-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-stone-800"
+            >
+              <RefreshCw className="h-3 w-3" />
+              重连同步
+            </button>
+          </div>
+        </div>
+      )}
       {/* Studio Top Bar */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">
@@ -452,6 +551,9 @@ export function App() {
             }}
             initialReadingProgress={overview.readingProgress}
             skipRestoreOnMount={skipReaderRestore}
+            isOffline={isOffline}
+            cachedChapterNumbers={offlineCacheMap[selectedSlug]?.cachedChapterNumbers ?? []}
+            onOfflineCacheUpdated={() => void refreshOfflineMap()}
             theme={readingTheme}
             onThemeChange={handleThemeChange}
             fontSize={fontSize}
@@ -459,6 +561,24 @@ export function App() {
             onChapterEdited={() => void refreshOverview(selectedSlug)}
           />
         </ErrorBoundary>
+      ) : isOffline ? (
+        <div className="mx-auto max-w-xl px-4 py-16 text-center">
+          <div className="rounded-2xl border border-amber-200 bg-white p-8 shadow-xs">
+            <WifiOff className="mx-auto mb-3 h-8 w-8 text-amber-600" />
+            <h2 className="text-base font-bold text-stone-900">离线模式下仅支持阅读已缓存章节</h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
+              自动创作、设定大纲与图谱账本需要连接电脑宿主服务。你可以先在阅读器里离线追更，待连回局域网后自动同步进度。
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveTab("reader")}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              回到离线阅读器
+            </button>
+          </div>
+        </div>
       ) : activeTab === "run" ? (
         <ErrorBoundary key={`run-${selectedSlug}`} fallbackTitle="创作控制台渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
           <RunConsoleView

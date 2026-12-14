@@ -1697,4 +1697,69 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(blockedTtsRes.status).toBe(400);
     expect(((await blockedTtsRes.json()) as { error: string }).error).toContain("安全拦截");
   });
+
+  it("serves batched & delta offline-bundle chapter payloads for PWA offline reading", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-offline-bundle-"));
+    tempDirs.push(tmpRoot);
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    const rawDraft = [
+      "第一章 雨夜旧港",
+      "码头吊机在浓雾里发出低沉的铁链摩擦声，林彻翻开沾湿的货运单。",
+      "",
+      "第二章 冷库暗格",
+      "三号泊位的铁门半掩着，地面留着一串潮湿的胶靴印。",
+      "",
+      "第三章 暗账底单",
+      "夹层里的油纸包展开后，露出三张盖着红章的旧提货单。",
+    ].join("\n");
+
+    const importRes = await app.request("/api/novels/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "offline-harbor",
+        title: "离线雾港",
+        genre: "都市悬疑",
+        premise: "港口调查员追查失窃暗账的连环案件",
+        rawText: rawDraft,
+        targetTotalChapters: 12,
+        chaptersPerVolume: 6,
+      }),
+    });
+    expect(importRes.status).toBe(201);
+
+    // 1. Paginated batch fetch (limit=2)
+    const page1Res = await app.request("/api/novels/offline-harbor/offline-bundle?from=1&limit=2");
+    expect(page1Res.status).toBe(200);
+    const page1 = (await page1Res.json()) as {
+      slug: string;
+      totalChapters: number;
+      bundledCount: number;
+      hasMore: boolean;
+      nextFromChapter: number | null;
+      chapters: Array<{ chapterNumber: number; title: string; body: string }>;
+    };
+    expect(page1.totalChapters).toBe(3);
+    expect(page1.bundledCount).toBe(2);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.nextFromChapter).toBe(3);
+    expect(page1.chapters.map((c) => c.chapterNumber)).toEqual([1, 2]);
+    expect(page1.chapters[0]?.body).toContain("货运单");
+
+    // 2. Delta fetch using sinceChapter=2
+    const deltaRes = await app.request("/api/novels/offline-harbor/offline-bundle?sinceChapter=2");
+    expect(deltaRes.status).toBe(200);
+    const delta = (await deltaRes.json()) as {
+      bundledCount: number;
+      hasMore: boolean;
+      nextFromChapter: number | null;
+      chapters: Array<{ chapterNumber: number; title: string; body: string }>;
+    };
+    expect(delta.bundledCount).toBe(1);
+    expect(delta.hasMore).toBe(false);
+    expect(delta.nextFromChapter).toBeNull();
+    expect(delta.chapters[0]?.chapterNumber).toBe(3);
+    expect(delta.chapters[0]?.body).toContain("旧提货单");
+  });
 });

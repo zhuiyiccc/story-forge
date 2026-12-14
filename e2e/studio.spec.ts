@@ -660,4 +660,71 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.unroute("**/api/novels/e2e-starlight");
     expect(errors).toEqual([]);
   });
+
+  test("PWA 离线追更：一键离线缓存整书 → 断网读取书架与多章正文 + 本地搜索 → 重连自动同步阅读进度", async ({
+    page,
+    request,
+  }) => {
+    const errors = trackPageErrors(page);
+
+    // Reset server reading progress to Ch 1 first
+    await request.put("/api/novels/e2e-harbor/reading-progress", {
+      data: { chapterNumber: 1, chapterTitle: "三箱轴承", scrollPercent: 0, paragraphIndex: 0 },
+    });
+
+    await page.goto("/");
+    const harborCard = page.locator("div.group").filter({ hasText: "《雾港测试卷》" }).first();
+    await expect(harborCard).toBeVisible();
+
+    // 1. Trigger one-click offline cache on bookshelf card
+    await harborCard.getByRole("button", { name: "缓存离线" }).click();
+    await expect(harborCard.getByText("已离线 3/3 章")).toBeVisible();
+
+    // 2. Simulate host unreachable / phone leaving home LAN
+    await page.route("**/api/**", (route) => route.abort("failed"));
+
+    // Trigger refresh while offline -> should switch cleanly to offline bookshelf from IndexedDB
+    await page.getByTitle("刷新书架").click();
+    await expect(page.getByText("离线追更模式")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "《雾港测试卷》" })).toBeVisible();
+
+    // 3. Open cached book completely offline & navigate Ch 1 -> Ch 2 -> Ch 3 from IndexedDB
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByText("离线追更模式（只读）")).toBeVisible();
+    await expect(page.getByText("离线副本")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "第1章 三箱轴承" })).toBeVisible();
+
+    // Switch to Chapter 3 offline
+    await page.locator("#reader-toc-sidebar").getByRole("button", { name: /第3章/ }).click();
+    await expect(page.getByRole("heading", { name: "第3章 暗账底单" })).toBeVisible();
+    await expect(page.getByText("离线副本")).toBeVisible();
+
+    // Local offline search (Cmd+K / button) still works from IndexedDB
+    await page.getByTitle(/全书跨章检索/).click();
+    await page.getByPlaceholder(/全书正文中检索/).fill("轴承");
+    await expect(page.getByText(/第1章/).last()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Non-reader tabs show read-only offline guard
+    await page.getByRole("button", { name: "自动创作" }).click();
+    await expect(page.getByText("离线模式下仅支持阅读已缓存章节")).toBeVisible();
+    await page.getByRole("button", { name: "回到离线阅读器" }).click();
+    await expect(page.getByRole("heading", { name: "第3章 暗账底单" })).toBeVisible();
+
+    // 4. Restore LAN connectivity & click Reconnect -> queued Ch 3 reading progress syncs to server!
+    await page.unroute("**/api/**");
+    await page.getByRole("button", { name: "重连同步" }).click();
+    await expect(page.getByText("离线追更模式（只读）")).toBeHidden();
+
+    // Verify server received the offline Ch 3 reading progress
+    await expect
+      .poll(async () => {
+        const res = await request.get("/api/novels/e2e-harbor/reading-progress");
+        const data = (await res.json()) as { readingProgress: { chapterNumber: number } | null };
+        return data.readingProgress?.chapterNumber ?? 0;
+      })
+      .toBe(3);
+
+    expect(errors).toEqual([]);
+  });
 });

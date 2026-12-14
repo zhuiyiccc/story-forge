@@ -1,0 +1,219 @@
+import { GitCompareArrows, X } from "lucide-react";
+import type { ChapterDetail, LintReport } from "../../types";
+import type { ReaderPalette } from "./readerTheme";
+
+export interface ReaderInspectorDrawerProps {
+  detail: ChapterDetail;
+  activeLint?: LintReport;
+  palette: ReaderPalette;
+  onClose: () => void;
+  onOpenDiff: () => void;
+}
+
+export function ReaderInspectorDrawer({
+  detail,
+  activeLint,
+  palette,
+  onClose,
+  onOpenDiff,
+}: ReaderInspectorDrawerProps) {
+  return (
+    <aside
+      className={`fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l p-5 shadow-2xl xl:sticky xl:top-14 xl:z-auto xl:h-[calc(100vh-3.5rem)] xl:w-96 xl:self-start xl:shadow-none ${palette.border} ${palette.card}`}
+    >
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="text-sm font-bold">本章质检与精修档案</h3>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 hover:bg-stone-500/10"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {detail.review ? (
+        <div className="space-y-4 text-xs">
+          <div className="grid grid-cols-3 gap-2">
+            <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+              <div className={palette.muted}>Linter</div>
+              <div className="mt-0.5 text-lg font-bold text-emerald-600">
+                {activeLint?.score ?? "-"}
+              </div>
+            </div>
+            <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+              <div className={palette.muted}>Critic 综合</div>
+              <div className="mt-0.5 text-lg font-bold">{detail.review.criticReview.overallScore}</div>
+            </div>
+            <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+              <div className={palette.muted}>人味自然度</div>
+              <div className="mt-0.5 text-lg font-bold text-amber-600">
+                {detail.review.criticReview.naturalnessScore}
+              </div>
+            </div>
+          </div>
+
+          {(typeof detail.review.criticReview.clarityScore === "number" ||
+            typeof detail.review.criticReview.engagementScore === "number") && (
+            <div className="grid grid-cols-2 gap-2">
+              <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+                <div className={palette.muted}>剧情清晰度</div>
+                <div className="mt-0.5 text-lg font-bold text-sky-600">
+                  {detail.review.criticReview.clarityScore ?? "-"}
+                </div>
+              </div>
+              <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+                <div className={palette.muted}>矛盾 / 爽感</div>
+                <div className="mt-0.5 text-lg font-bold text-rose-600">
+                  {detail.review.criticReview.engagementScore ?? "-"}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className={`rounded-xl border p-3 ${palette.border}`}>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="font-semibold">LineEditor 定点精修</span>
+              {detail.hasDiff && (
+                <button
+                  type="button"
+                  onClick={onOpenDiff}
+                  className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25"
+                >
+                  <GitCompareArrows className="h-3 w-3" />
+                  查看 Diff
+                </button>
+              )}
+            </div>
+            <div className={palette.muted}>
+              状态：<strong>{detail.review.lineEditorDecision}</strong> · 字数：
+              {detail.review.wordCountBeforePolish} → {detail.review.wordCountAfterPolish}
+            </div>
+          </div>
+
+          {activeLint && (
+            <div className={`rounded-xl border p-3 ${palette.border}`}>
+              <div className="mb-1.5 font-semibold">双向零成本检测指标</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <span>Tier1 套话：{activeLint.metrics.tier1Count}</span>
+                <span>Tier2 套话：{activeLint.metrics.tier2Count}</span>
+                <span>跨章回声：{activeLint.metrics.crossChapterEchoCount}</span>
+                <span>解释墙：{activeLint.metrics.expositionWallCount}</span>
+                <span>电报体：{activeLint.metrics.telegraphicRuns}</span>
+                <span>汇报对白：{activeLint.metrics.lectureDialogueCount}</span>
+                <span>微动作癖：{activeLint.metrics.microTicCount ?? 0}</span>
+                <span>收尾复读：{activeLint.metrics.endingMotifEchoCount ?? 0}</span>
+              </div>
+              {activeLint.issues.length > 0 && (
+                <ul className="mt-2 space-y-1 border-t border-stone-500/15 pt-2 text-[11px] text-amber-700">
+                  {activeLint.issues.map((iss, i) => (
+                    <li key={i}>• [{iss.code}] {iss.detail}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {(detail.review.criticReview.engagementIssues?.length ?? 0) > 0 && (
+            <div className={`rounded-xl border p-3 ${palette.border}`}>
+              <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 爽感 / 衔接问题</div>
+              <ul className="space-y-2">
+                {detail.review.criticReview.engagementIssues!.map((eng, i) => (
+                  <li key={i} className="leading-relaxed">
+                    <span className="font-medium text-sky-700">
+                      [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}{eng.type}]
+                    </span>{" "}
+                    {eng.fixAdvice}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {detail.review.criticReview.oocIssues.length > 0 && (
+            <div className={`rounded-xl border p-3 ${palette.border}`}>
+              <div className="mb-1.5 font-semibold">Critic 标出的声线/OOC 修正点</div>
+              <ul className="space-y-1.5">
+                {detail.review.criticReview.oocIssues.map((o, i) => (
+                  <li key={i} className="leading-relaxed">
+                    <span className="font-medium text-purple-700">[{o.character}]</span>{" "}
+                    {o.description}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {detail.review.criticReview.naturalnessIssues.length > 0 && (
+            <div className={`rounded-xl border p-3 ${palette.border}`}>
+              <div className="mb-1.5 font-semibold">Critic 标出的人味润色点</div>
+              <ul className="space-y-2">
+                {detail.review.criticReview.naturalnessIssues.map((n, i) => (
+                  <li key={i} className="leading-relaxed">
+                    <span className="font-medium text-amber-700">
+                      [P{n.paragraphIndex}/{n.type}]
+                    </span>{" "}
+                    {n.polishAdvice}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {detail.review.criticReview.bloatIssues.length > 0 && (
+            <div className={`rounded-xl border p-3 ${palette.border}`}>
+              <div className="mb-1.5 font-semibold">Critic 标出的废话删减点</div>
+              <ul className="space-y-2">
+                {detail.review.criticReview.bloatIssues.map((b, i) => (
+                  <li key={i} className="leading-relaxed">
+                    <span className="font-medium text-rose-600">
+                      [P{b.paragraphIndex}/{b.type}]
+                    </span>{" "}
+                    {b.trimAdvice}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className={`text-xs ${palette.muted}`}>本章暂无审校日志。</p>
+      )}
+
+      {detail.beats && (
+        <div className={`mt-4 rounded-xl border p-3 text-xs ${palette.border}`}>
+          <div className="mb-2 font-semibold">本章 L3 细纲节拍（{detail.beats.beats.length}）</div>
+          {(detail.beats.openingBridge ||
+            detail.beats.coreConflict ||
+            detail.beats.midChapterTurn ||
+            detail.beats.payoffPoint) && (
+            <div className={`mb-2.5 space-y-1 border-b pb-2.5 text-[11px] leading-relaxed ${palette.border}`}>
+              {detail.beats.openingBridge && (
+                <div><strong>承上衔接：</strong>{detail.beats.openingBridge}</div>
+              )}
+              {detail.beats.coreConflict && (
+                <div className="text-rose-600"><strong>核心矛盾：</strong>{detail.beats.coreConflict}</div>
+              )}
+              {detail.beats.midChapterTurn && (
+                <div className="text-amber-700"><strong>中段加速：</strong>{detail.beats.midChapterTurn}</div>
+              )}
+              {detail.beats.payoffPoint && (
+                <div className="text-emerald-700"><strong>爽点兑现：</strong>{detail.beats.payoffPoint}</div>
+              )}
+            </div>
+          )}
+          <ol className="space-y-2">
+            {detail.beats.beats.map((b) => (
+              <li key={b.order} className="leading-relaxed">
+                <strong>{b.order}. [{b.sceneLocation}]</strong> {b.action}
+                {b.obstacle && <div className="text-rose-600">↳ 阻力：{b.obstacle}</div>}
+                {b.turn && <div className="text-amber-700">↳ 转折：{b.turn}</div>}
+                <div className="text-emerald-700">↳ 变化：{b.delta}</div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </aside>
+  );
+}

@@ -736,6 +736,80 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     return c.json({ diff });
   });
 
+  // 5c. Batched offline chapter bundle for PWA IndexedDB caching (supports range & delta sync)
+  app.get("/api/novels/:slug/offline-bundle", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const fromRaw = Number.parseInt(c.req.query("from") ?? "1", 10);
+    const toRaw = Number.parseInt(c.req.query("to") ?? "0", 10);
+    const sinceRaw = Number.parseInt(c.req.query("sinceChapter") ?? "0", 10);
+    const limitRaw = Number.parseInt(c.req.query("limit") ?? "100", 10);
+
+    const limit = Number.isInteger(limitRaw) ? Math.max(1, Math.min(200, limitRaw)) : 100;
+    const [config, summaries, media] = await Promise.all([
+      repo.readConfig(),
+      repo.readChapterSummaries(),
+      repo.readMediaManifest(),
+    ]);
+
+    const sorted = [...summaries].sort((a, b) => a.chapterNumber - b.chapterNumber);
+    const minCh = Math.max(
+      1,
+      Number.isInteger(fromRaw) && fromRaw > 0 ? fromRaw : 1,
+      Number.isInteger(sinceRaw) && sinceRaw > 0 ? sinceRaw + 1 : 1,
+    );
+    const maxCh = Number.isInteger(toRaw) && toRaw >= minCh ? toRaw : Number.POSITIVE_INFINITY;
+
+    const targetSummaries = sorted
+      .filter((s) => s.chapterNumber >= minCh && s.chapterNumber <= maxCh)
+      .slice(0, limit);
+
+    const chapters = (
+      await mapWithConcurrency(targetSummaries, 16, async (summary) => {
+        const num = summary.chapterNumber;
+        const body = await repo.readChapterText(num);
+        if (body === null) return null;
+        const chImg = media.chapterImages[String(num)];
+        return {
+          chapterNumber: num,
+          title: summary.title || `第${num}章`,
+          body,
+          summary,
+          beats: null,
+          review: null,
+          hasDiff: false,
+          illustration: chImg
+            ? {
+                url: `/api/novels/${slug}/assets/${encodeURIComponent(chImg.file)}?v=${encodeURIComponent(chImg.createdAt)}`,
+                caption: chImg.caption,
+                prompt: chImg.prompt,
+                model: chImg.model,
+                createdAt: chImg.createdAt,
+              }
+            : null,
+        };
+      })
+    ).filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const lastBundled = chapters[chapters.length - 1]?.chapterNumber ?? 0;
+    const totalChapters = sorted.length;
+    const remaining = sorted.filter(
+      (s) => s.chapterNumber > lastBundled && s.chapterNumber <= maxCh,
+    ).length;
+
+    return c.json({
+      slug,
+      title: config.title,
+      totalChapters,
+      bundledCount: chapters.length,
+      hasMore: remaining > 0,
+      nextFromChapter: remaining > 0 ? lastBundled + 1 : null,
+      chapters,
+    });
+  });
+
   // 6. Save manual human edit to a chapter + run 0-token StyleLinter
   app.put("/api/novels/:slug/chapters/:num", async (c) => {
     const slug = c.req.param("slug");

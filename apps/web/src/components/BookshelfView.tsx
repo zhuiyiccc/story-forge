@@ -5,6 +5,8 @@ import {
   Bookmark,
   BookOpen,
   CheckCircle2,
+  CloudDownload,
+  CloudOff,
   Coins,
   Cpu,
   FileUp,
@@ -19,10 +21,16 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  WifiOff,
 } from "lucide-react";
 import { api } from "../api";
 import type { AppUpdaterController } from "../hooks/useAppUpdater";
 import { usePwaInstall } from "../hooks/usePwaInstall";
+import {
+  removeOfflineNovel,
+  type OfflineBookBadgeInfo,
+} from "../offline/offlineStore";
+import { cacheNovelOffline } from "../offline/offlineSync";
 import {
   formatRelativeReadTime,
   loadLastReadSlug,
@@ -43,8 +51,12 @@ interface BookshelfViewProps {
   health: HealthInfo | null;
   novels: NovelListItem[];
   loading: boolean;
+  isOffline: boolean;
+  offlineCacheMap: Record<string, OfflineBookBadgeInfo>;
+  syncedOfflineNotice?: string | null;
   updater: AppUpdaterController;
   onRefresh: () => void;
+  onOfflineCacheUpdated: () => void;
   onSelectNovel: (slug: string, initialTab?: "reader" | "run") => void;
 }
 
@@ -52,8 +64,12 @@ export function BookshelfView({
   health,
   novels,
   loading,
+  isOffline,
+  offlineCacheMap,
+  syncedOfflineNotice,
   updater,
   onRefresh,
+  onOfflineCacheUpdated,
   onSelectNovel,
 }: BookshelfViewProps) {
   const [showCreate, setShowCreate] = useState(false);
@@ -70,6 +86,39 @@ export function BookshelfView({
   const [renameInput, setRenameInput] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<NovelListItem | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [cachingProgressBySlug, setCachingProgressBySlug] = useState<
+    Record<string, { done: number; total: number }>
+  >({});
+
+  const handleCacheOffline = async (novel: NovelListItem) => {
+    if (isOffline || cachingProgressBySlug[novel.slug]) return;
+    setCachingProgressBySlug((prev) => ({
+      ...prev,
+      [novel.slug]: { done: offlineCacheMap[novel.slug]?.cachedChapters ?? 0, total: novel.completedChapters },
+    }));
+    try {
+      await cacheNovelOffline(novel.slug, {
+        listItem: novel,
+        onProgress: (p) => {
+          setCachingProgressBySlug((prev) => ({ ...prev, [novel.slug]: p }));
+        },
+      });
+      onOfflineCacheUpdated();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCachingProgressBySlug((prev) => {
+        const next = { ...prev };
+        delete next[novel.slug];
+        return next;
+      });
+    }
+  };
+
+  const handleClearOffline = async (slug: string) => {
+    await removeOfflineNovel(slug);
+    onOfflineCacheUpdated();
+  };
 
   const hasPendingUpdate =
     updater.pwaUpdateAvailable ||
@@ -246,7 +295,32 @@ export function BookshelfView({
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        {health?.novelsRootDir && (
+        {isOffline && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-2xs">
+            <div className="flex items-center gap-2.5">
+              <WifiOff className="h-4 w-4 shrink-0 text-amber-700" />
+              <span>
+                <strong>离线追更模式</strong>：当前无法连接电脑宿主，正在读取本机离线书库（共{" "}
+                <strong>{novels.length}</strong> 本已离线小说）。离线阅读进度会暂存本地，重连局域网后自动同步。
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              重新连接并同步
+            </button>
+          </div>
+        )}
+        {!isOffline && syncedOfflineNotice && (
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{syncedOfflineNotice}</span>
+          </div>
+        )}
+        {!isOffline && health?.novelsRootDir && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-white px-3.5 py-2 text-xs text-stone-600">
             <div className="flex min-w-0 items-center gap-2">
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -386,6 +460,16 @@ export function BookshelfView({
                       loadLocalReadingProgress(novel.slug),
                     )
                   : null;
+              const offlineInfo = offlineCacheMap[novel.slug];
+              const cachingProgress = cachingProgressBySlug[novel.slug];
+              const isFullyCached =
+                Boolean(offlineInfo) &&
+                novel.completedChapters > 0 &&
+                offlineInfo!.cachedChapters >= novel.completedChapters;
+              const hasNewUncached =
+                Boolean(offlineInfo) &&
+                offlineInfo!.cachedChapters > 0 &&
+                offlineInfo!.cachedChapters < novel.completedChapters;
 
               return (
                 <div
@@ -493,47 +577,103 @@ export function BookshelfView({
 
                       <div className="mt-3 flex items-center justify-between text-xs text-stone-500">
                         <span>未回收伏笔：{novel.openForeshadowing} 条</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Coins className="h-3.5 w-3.5 text-stone-400" />$
-                          {novel.estimatedCostUsd.toFixed(3)}
-                        </span>
+                        {offlineInfo && offlineInfo.cachedChapters > 0 ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              isFullyCached
+                                ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                                : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                            }`}
+                          >
+                            <CloudDownload className="h-3 w-3" />
+                            已离线 {offlineInfo.cachedChapters}/{Math.max(novel.completedChapters, offlineInfo.cachedChapters)} 章
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1">
+                            <Coins className="h-3.5 w-3.5 text-stone-400" />$
+                            {novel.estimatedCostUsd.toFixed(3)}
+                          </span>
+                        )}
                       </div>
 
                       {/* Quick card management actions */}
                       <div
-                        className="mt-3 flex items-center justify-end gap-1 border-t border-stone-100 pt-2.5"
+                        className="mt-3 flex flex-wrap items-center justify-between gap-1 border-t border-stone-100 pt-2.5"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenameTarget(novel);
-                            setRenameInput(novel.title);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100 hover:text-stone-800"
-                          title="重命名书名"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          改名
-                        </button>
-                        <a
-                          href={api.backupUrl(novel.slug)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100 hover:text-stone-800"
-                          title="导出整书完整备份 (.zip)"
-                        >
-                          <Archive className="h-3 w-3" />
-                          备份
-                        </a>
-                        <button
-                          type="button"
-                          disabled={isRunning}
-                          onClick={() => setDeleteTarget(novel)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
-                          title="删除此项目"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {!isOffline && novel.completedChapters > 0 && (
+                            <button
+                              type="button"
+                              disabled={Boolean(cachingProgress)}
+                              onClick={() => void handleCacheOffline(novel)}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition disabled:opacity-60 ${
+                                isFullyCached
+                                  ? "text-emerald-700 hover:bg-emerald-50"
+                                  : "text-amber-700 hover:bg-amber-50"
+                              }`}
+                              title="将本书章节缓存在本机浏览器，离开电脑局域网也能离线追更"
+                            >
+                              {cachingProgress ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <CloudDownload className="h-3 w-3" />
+                              )}
+                              {cachingProgress
+                                ? `缓存 ${cachingProgress.done}/${cachingProgress.total}`
+                                : isFullyCached
+                                  ? "更新离线"
+                                  : hasNewUncached
+                                    ? "补齐新章"
+                                    : "缓存离线"}
+                            </button>
+                          )}
+                          {offlineInfo && offlineInfo.cachedChapters > 0 && !cachingProgress && (
+                            <button
+                              type="button"
+                              onClick={() => void handleClearOffline(novel.slug)}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                              title="清除本机离线缓存（不影响电脑书库原文件）"
+                            >
+                              <CloudOff className="h-3 w-3" />
+                              清缓存
+                            </button>
+                          )}
+                        </div>
+                        {!isOffline && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenameTarget(novel);
+                                setRenameInput(novel.title);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                              title="重命名书名"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              改名
+                            </button>
+                            <a
+                              href={api.backupUrl(novel.slug)}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                              title="导出整书完整备份 (.zip)"
+                            >
+                              <Archive className="h-3 w-3" />
+                              备份
+                            </a>
+                            <button
+                              type="button"
+                              disabled={isRunning}
+                              onClick={() => setDeleteTarget(novel)}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-stone-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                              title="删除此项目"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              删除
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>

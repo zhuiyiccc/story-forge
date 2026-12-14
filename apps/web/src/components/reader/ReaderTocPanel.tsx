@@ -8,6 +8,8 @@ interface ReaderTocListProps {
   chapters: ChapterListItem[];
   selectedChapter: number;
   maxChapterRead: number;
+  isOffline?: boolean;
+  cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onAfterSelect?: () => void;
@@ -17,6 +19,8 @@ function ReaderTocList({
   chapters,
   selectedChapter,
   maxChapterRead,
+  isOffline = false,
+  cachedChapterSet,
   palette,
   onSelectChapter,
   onAfterSelect,
@@ -51,6 +55,8 @@ function ReaderTocList({
   const renderChapterTocButton = (ch: ChapterListItem) => {
     const active = ch.chapterNumber === selectedChapter;
     const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
+    const isCached = cachedChapterSet?.has(ch.chapterNumber) ?? false;
+    const unavailableOffline = isOffline && !isCached;
     return (
       <button
         key={ch.chapterNumber}
@@ -62,9 +68,11 @@ function ReaderTocList({
         className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
           active
             ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
-            : alreadyRead
-              ? `${palette.muted} hover:bg-stone-500/10`
-              : `${palette.text} hover:bg-stone-500/10`
+            : unavailableOffline
+              ? `${palette.muted} opacity-50 hover:bg-stone-500/10`
+              : alreadyRead
+                ? `${palette.muted} hover:bg-stone-500/10`
+                : `${palette.text} hover:bg-stone-500/10`
         }`}
       >
         <span className="flex min-w-0 items-center truncate pr-2">
@@ -79,16 +87,22 @@ function ReaderTocList({
             {ch.title}
           </span>
         </span>
-        {ch.finalScore !== null && (
-          <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
-              ch.finalScore >= 88
-                ? "bg-emerald-500/15 text-emerald-700"
-                : "bg-stone-500/10 text-stone-500"
-            }`}
-          >
-            {ch.finalScore}
+        {unavailableOffline ? (
+          <span className="shrink-0 rounded bg-stone-500/10 px-1.5 py-0.5 text-[10px] text-stone-400">
+            未离线
           </span>
+        ) : (
+          ch.finalScore !== null && (
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                ch.finalScore >= 88
+                  ? "bg-emerald-500/15 text-emerald-700"
+                  : "bg-stone-500/10 text-stone-500"
+              }`}
+            >
+              {ch.finalScore}
+            </span>
+          )
         )}
       </button>
     );
@@ -156,6 +170,8 @@ export interface ReaderTocDesktopSidebarProps {
   selectedChapter: number;
   maxChapterRead: number;
   showTocDesktop: boolean;
+  isOffline?: boolean;
+  cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
   onToggleTocDesktop: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
@@ -167,6 +183,8 @@ export function ReaderTocDesktopSidebar({
   selectedChapter,
   maxChapterRead,
   showTocDesktop,
+  isOffline = false,
+  cachedChapterSet,
   palette,
   onToggleTocDesktop,
   onSelectChapter,
@@ -228,6 +246,8 @@ export function ReaderTocDesktopSidebar({
           chapters={chapters}
           selectedChapter={selectedChapter}
           maxChapterRead={maxChapterRead}
+          isOffline={isOffline}
+          cachedChapterSet={cachedChapterSet}
           palette={palette}
           onSelectChapter={onSelectChapter}
         />
@@ -242,6 +262,8 @@ export interface ReaderTocMobileDrawerProps {
   chapters: ChapterListItem[];
   selectedChapter: number;
   maxChapterRead: number;
+  isOffline?: boolean;
+  cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
   onClose: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
@@ -253,6 +275,8 @@ export function ReaderTocMobileDrawer({
   chapters,
   selectedChapter,
   maxChapterRead,
+  isOffline = false,
+  cachedChapterSet,
   palette,
   onClose,
   onSelectChapter,
@@ -273,6 +297,8 @@ export function ReaderTocMobileDrawer({
             chapters={chapters}
             selectedChapter={selectedChapter}
             maxChapterRead={maxChapterRead}
+            isOffline={isOffline}
+            cachedChapterSet={cachedChapterSet}
             palette={palette}
             onSelectChapter={onSelectChapter}
             onAfterSelect={onClose}

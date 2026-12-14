@@ -3,6 +3,7 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  CloudDownload,
   Edit3,
   FileCheck2,
   GitCompareArrows,
@@ -20,10 +21,17 @@ import {
   Sun,
   Volume2,
   Wand2,
+  WifiOff,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import { useSpeechReader } from "../hooks/useSpeechReader";
+import {
+  getOfflineChapter,
+  queuePendingReadingProgress,
+  saveOfflineChapter,
+} from "../offline/offlineStore";
+import { cacheNovelOffline } from "../offline/offlineSync";
 import {
   loadLocalReadingProgress,
   resolveLatestReadingProgress,
@@ -58,6 +66,9 @@ interface ReaderViewProps {
   onSelectChapter: (num: number) => void;
   initialReadingProgress?: ReadingProgress | null;
   skipRestoreOnMount?: boolean;
+  isOffline?: boolean;
+  cachedChapterNumbers?: number[];
+  onOfflineCacheUpdated?: () => void;
   theme: ReadingTheme;
   onThemeChange: (t: ReadingTheme) => void;
   fontSize: FontSize;
@@ -73,6 +84,9 @@ export function ReaderView({
   onSelectChapter,
   initialReadingProgress,
   skipRestoreOnMount = false,
+  isOffline = false,
+  cachedChapterNumbers = [],
+  onOfflineCacheUpdated,
   theme,
   onThemeChange,
   fontSize,
@@ -111,6 +125,12 @@ export function ReaderView({
   const [showImageSettingsModal, setShowImageSettingsModal] = useState(false);
   const [showTtsSettingsModal, setShowTtsSettingsModal] = useState(false);
   const [dismissedVoiceTip, setDismissedVoiceTip] = useState(false);
+  const [loadedFromOffline, setLoadedFromOffline] = useState(false);
+  const [offlineCachingProgress, setOfflineCachingProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const cachedChapterSet = useMemo(() => new Set(cachedChapterNumbers), [cachedChapterNumbers]);
   const [showAudioBar, setShowAudioBar] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -175,6 +195,7 @@ export function ReaderView({
   useEffect(() => {
     if (!selectedChapter || !hasChapters) {
       setDetail(null);
+      setLoadedFromOffline(false);
       return;
     }
     let cancelled = false;
@@ -182,25 +203,49 @@ export function ReaderView({
     setEditing(false);
     setEditLint(null);
     setSaveMessage(null);
-    api
-      .getChapter(slug, selectedChapter)
-      .then((d) => {
+
+    const loadChapter = async () => {
+      if (isOffline) {
+        const cached = await getOfflineChapter(slug, selectedChapter);
+        if (!cancelled) {
+          setDetail(cached);
+          setLoadedFromOffline(Boolean(cached));
+          if (cached) {
+            setEditTitle(cached.title);
+            setEditBody(cached.body);
+          }
+        }
+        return;
+      }
+      try {
+        const d = await api.getChapter(slug, selectedChapter);
         if (!cancelled) {
           setDetail(d);
+          setLoadedFromOffline(false);
           setEditTitle(d.title);
           setEditBody(d.body);
         }
-      })
-      .catch(() => {
-        if (!cancelled) setDetail(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        void saveOfflineChapter(slug, d);
+      } catch {
+        const cached = await getOfflineChapter(slug, selectedChapter);
+        if (!cancelled) {
+          setDetail(cached);
+          setLoadedFromOffline(Boolean(cached));
+          if (cached) {
+            setEditTitle(cached.title);
+            setEditBody(cached.body);
+          }
+        }
+      }
+    };
+
+    void loadChapter().finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, [slug, selectedChapter, hasChapters, reloadNonce]);
+  }, [slug, selectedChapter, hasChapters, reloadNonce, isOffline]);
 
   // Global shortcuts: Cmd+K / Ctrl+K for cross-chapter search, Cmd+\ / Ctrl+\ for TOC sidebar
   useEffect(() => {
@@ -309,6 +354,10 @@ export function ReaderView({
         bodyPayload: Parameters<typeof api.saveReadingProgress>[1],
         keepalive?: boolean,
       ) => {
+        if (isOffline) {
+          void queuePendingReadingProgress(slug, saved);
+          return;
+        }
         void api
           .saveReadingProgress(slug, bodyPayload, { keepalive })
           .then((res) => {
@@ -316,7 +365,9 @@ export function ReaderView({
               saveLocalReadingProgress(slug, res.readingProgress);
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            void queuePendingReadingProgress(slug, saved);
+          });
       };
 
       if (options?.immediateServer) {
@@ -330,7 +381,7 @@ export function ReaderView({
         }, 650);
       }
     },
-    [slug],
+    [slug, isOffline],
   );
 
   const navigateToChapter = useCallback(
@@ -754,6 +805,8 @@ export function ReaderView({
         selectedChapter={selectedChapter}
         maxChapterRead={maxChapterRead}
         showTocDesktop={showTocDesktop}
+        isOffline={isOffline}
+        cachedChapterSet={cachedChapterSet}
         palette={palette}
         onToggleTocDesktop={toggleTocDesktop}
         onSelectChapter={navigateToChapter}
@@ -817,6 +870,49 @@ export function ReaderView({
               </kbd>
             </button>
 
+            {/* Offline Book Cache Trigger */}
+            {!isOffline && (
+              <button
+                type="button"
+                disabled={offlineCachingProgress !== null}
+                onClick={() => {
+                  setOfflineCachingProgress({ done: cachedChapterNumbers.length, total: chapters.length });
+                  void cacheNovelOffline(slug, {
+                    onProgress: (p) => setOfflineCachingProgress(p),
+                  })
+                    .then((info) => {
+                      setSaveMessage(`已离线缓存《${title}》共 ${info.cachedChapters}/${info.totalChapters} 章，断网亦可随时追更。`);
+                      onOfflineCacheUpdated?.();
+                    })
+                    .catch((err) => {
+                      setSaveMessage(`离线缓存失败：${err instanceof Error ? err.message : String(err)}`);
+                    })
+                    .finally(() => {
+                      setOfflineCachingProgress(null);
+                    });
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-stone-500/10 disabled:opacity-60 ${palette.border} ${
+                  cachedChapterNumbers.length >= chapters.length && chapters.length > 0
+                    ? "border-emerald-400/70 text-emerald-700"
+                    : ""
+                }`}
+                title="将全书章节缓存到本机浏览器，离开电脑局域网也能离线追更"
+              >
+                {offlineCachingProgress ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                ) : (
+                  <CloudDownload className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden md:inline">
+                  {offlineCachingProgress
+                    ? `缓存 ${offlineCachingProgress.done}/${offlineCachingProgress.total}`
+                    : cachedChapterNumbers.length >= chapters.length && chapters.length > 0
+                      ? "已离线"
+                      : "缓存离线"}
+                </span>
+              </button>
+            )}
+
             {/* Audio Book / TTS Speech Mode */}
             {speech.supported && (
               <button
@@ -860,7 +956,7 @@ export function ReaderView({
             )}
 
             {/* Chapter Illustration */}
-            {detail && (
+            {detail && !isOffline && (
               <button
                 type="button"
                 onClick={() => setShowMediaModal(true)}
@@ -931,28 +1027,32 @@ export function ReaderView({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowReviseBox((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
-                showReviseBox ? "bg-amber-600 text-white border-amber-600" : ""
-              }`}
-              title="输入一句话导演意见，让 AI 定点精修或重写本章"
-            >
-              <Wand2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">批注返工</span>
-            </button>
+            {!isOffline && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowReviseBox((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                    showReviseBox ? "bg-amber-600 text-white border-amber-600" : ""
+                  }`}
+                  title="输入一句话导演意见，让 AI 定点精修或重写本章"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">批注返工</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setEditing((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
-                editing ? "bg-amber-500 text-white border-amber-500" : ""
-              }`}
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{editing ? "取消编辑" : "手改"}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                    editing ? "bg-amber-500 text-white border-amber-500" : ""
+                  }`}
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{editing ? "取消编辑" : "手改"}</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -1101,6 +1201,12 @@ export function ReaderView({
                     <span>第 {detail.summary?.volumeNumber ?? 1} 卷</span>
                     <span>·</span>
                     <span>第 {detail.chapterNumber} 章</span>
+                    {loadedFromOffline && (
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                        <WifiOff className="h-3 w-3" />
+                        离线副本
+                      </span>
+                    )}
                     {detail.summary?.emotionalBeat && (
                       <>
                         <span>·</span>
@@ -1218,7 +1324,31 @@ export function ReaderView({
                 </footer>
               </>
             )
-          ) : null}
+          ) : (
+            <div className={`my-10 rounded-2xl border p-8 text-center ${palette.border} ${palette.card}`}>
+              <WifiOff className="mx-auto mb-3 h-8 w-8 text-amber-500" />
+              <p className="text-sm font-semibold">第 {selectedChapter} 章尚未离线缓存</p>
+              <p className={`mt-1.5 text-xs ${palette.muted}`}>
+                {cachedChapterNumbers.length > 0
+                  ? `当前设备已离线缓存 ${cachedChapterNumbers.length} 章，可先阅读已缓存章节，待重连电脑局域网后补齐新章。`
+                  : "当前处于离线状态且本章未缓存，请在连回电脑局域网后点击「缓存离线」。"}
+              </p>
+              {cachedChapterNumbers.length > 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                  {cachedChapterNumbers.slice(0, 8).map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => navigateToChapter(num)}
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                    >
+                      第 {num} 章
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </article>
       </div>
 
@@ -1240,6 +1370,8 @@ export function ReaderView({
         chapters={chapters}
         selectedChapter={selectedChapter}
         maxChapterRead={maxChapterRead}
+        isOffline={isOffline}
+        cachedChapterSet={cachedChapterSet}
         palette={palette}
         onClose={() => setShowTocMobile(false)}
         onSelectChapter={navigateToChapter}
@@ -1303,6 +1435,7 @@ export function ReaderView({
         open={showSearchModal}
         slug={slug}
         bookTitle={title}
+        isOffline={isOffline}
         onClose={() => setShowSearchModal(false)}
         onJumpToChapter={(chNum, q) => {
           shouldRestoreRef.current = false;

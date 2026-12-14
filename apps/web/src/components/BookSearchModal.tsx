@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, BookOpen, Loader2, Search, X } from "lucide-react";
 import { api } from "../api";
+import { searchOfflineChapters } from "../offline/offlineStore";
 import type { SearchHitItem } from "../types";
 
 interface BookSearchModalProps {
   open: boolean;
   slug: string;
   bookTitle: string;
+  isOffline?: boolean;
   onClose: () => void;
   onJumpToChapter: (chapterNumber: number, query: string) => void;
 }
@@ -37,6 +39,7 @@ export function BookSearchModal({
   open,
   slug,
   bookTitle,
+  isOffline = false,
   onClose,
   onJumpToChapter,
 }: BookSearchModalProps) {
@@ -67,11 +70,21 @@ export function BookSearchModal({
     let cancelled = false;
     setLoading(true);
     const timer = window.setTimeout(() => {
-      api
-        .searchNovel(slug, trimmed, 30)
-        .then((res) => {
+      const runSearch = async () => {
+        if (isOffline) {
+          return searchOfflineChapters(slug, trimmed, 30);
+        }
+        try {
+          const res = await api.searchNovel(slug, trimmed, 30);
+          return res.hits;
+        } catch {
+          return searchOfflineChapters(slug, trimmed, 30);
+        }
+      };
+      runSearch()
+        .then((foundHits) => {
           if (!cancelled) {
-            setHits(res.hits);
+            setHits(foundHits);
             setSelectedIdx(0);
             setSearched(true);
           }
@@ -91,7 +104,7 @@ export function BookSearchModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, slug, query]);
+  }, [open, slug, query, isOffline]);
 
   // Keyboard navigation
   useEffect(() => {

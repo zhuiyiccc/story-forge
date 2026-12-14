@@ -103,6 +103,10 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/"))),
+      .catch(() =>
+        caches
+          .match(event.request, { ignoreSearch: event.request.mode === "navigate" })
+          .then((cached) => cached || caches.match("/")),
+      ),
   );
 });

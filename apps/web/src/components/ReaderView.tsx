@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Download,
   Edit3,
   FileCheck2,
   GitCompareArrows,
@@ -15,24 +13,17 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Pause,
-  Play,
   RefreshCw,
   Save,
   Search,
-  Settings2,
   ShieldCheck,
-  SkipBack,
-  SkipForward,
-  Sparkles,
-  Square,
   Sun,
   Volume2,
   Wand2,
   X,
 } from "lucide-react";
 import { api } from "../api";
-import { formatBrowserVoiceLabel, useSpeechReader } from "../hooks/useSpeechReader";
+import { useSpeechReader } from "../hooks/useSpeechReader";
 import {
   loadLocalReadingProgress,
   resolveLatestReadingProgress,
@@ -50,6 +41,14 @@ import { BookSearchModal } from "./BookSearchModal";
 import { MediaStudioModal } from "./MediaStudioModal";
 import { ModelSettingsModal } from "./ModelSettingsModal";
 import { TextDiffModal } from "./TextDiffModal";
+import {
+  FONT_SIZE_CLASS,
+  THEME_CLASSES,
+  renderParagraphWithHighlight,
+} from "./reader/readerTheme";
+import { ReaderTocDesktopSidebar, ReaderTocMobileDrawer } from "./reader/ReaderTocPanel";
+import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
+import { ReaderAudioBar } from "./reader/ReaderAudioBar";
 
 interface ReaderViewProps {
   slug: string;
@@ -64,60 +63,6 @@ interface ReaderViewProps {
   fontSize: FontSize;
   onFontSizeChange: (f: FontSize) => void;
   onChapterEdited: () => void;
-}
-
-const THEME_CLASSES: Record<ReadingTheme, { bg: string; card: string; text: string; muted: string; border: string }> = {
-  light: {
-    bg: "bg-stone-50",
-    card: "bg-white",
-    text: "text-stone-900",
-    muted: "text-stone-500",
-    border: "border-stone-200",
-  },
-  sepia: {
-    bg: "bg-[#f4ecd8]",
-    card: "bg-[#fbf6ea]",
-    text: "text-[#3d3122]",
-    muted: "text-[#7c6a53]",
-    border: "border-[#e3d5b8]",
-  },
-  dark: {
-    bg: "bg-stone-950",
-    card: "bg-stone-900",
-    text: "text-stone-100",
-    muted: "text-stone-400",
-    border: "border-stone-800",
-  },
-};
-
-const FONT_SIZE_CLASS: Record<FontSize, string> = {
-  sm: "text-[16px]",
-  md: "text-[18px]",
-  lg: "text-[20px]",
-};
-
-const SPEECH_RATES = [0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
-
-function renderParagraphWithHighlight(text: string, query: string) {
-  const q = query.trim();
-  if (!q) return text;
-  const tokens = q
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  if (tokens.length === 0) return text;
-  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
-  const parts = text.split(regex);
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark key={idx} className="rounded bg-amber-300/85 px-0.5 text-stone-950">
-        {part}
-      </mark>
-    ) : (
-      <span key={idx}>{part}</span>
-    ),
-  );
 }
 
 export function ReaderView({
@@ -137,8 +82,6 @@ export function ReaderView({
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [showTocMobile, setShowTocMobile] = useState(false);
-  const [tocFilter, setTocFilter] = useState("");
-  const [collapsedVolumes, setCollapsedVolumes] = useState<Record<number, boolean>>({});
   const [showTocDesktop, setShowTocDesktop] = useState<boolean>(() => {
     try {
       return localStorage.getItem("sf_toc_open") !== "0";
@@ -789,26 +732,6 @@ export function ReaderView({
     }
   };
 
-  const volumeGroups = useMemo(() => {
-    const q = tocFilter.trim().toLowerCase();
-    const filtered = q
-      ? chapters.filter(
-          (ch) =>
-            String(ch.chapterNumber).includes(q) ||
-            ch.title.toLowerCase().includes(q) ||
-            `第${ch.chapterNumber}章`.includes(q),
-        )
-      : chapters;
-    const map = new Map<number, ChapterListItem[]>();
-    for (const ch of filtered) {
-      const v = ch.volumeNumber || 1;
-      const arr = map.get(v) ?? [];
-      arr.push(ch);
-      map.set(v, arr);
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
-  }, [chapters, tocFilter]);
-
   if (chapters.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
@@ -823,169 +746,18 @@ export function ReaderView({
 
   const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
 
-  const useVolumeGrouping = volumeGroups.length > 1 || chapters.length > 30;
-  const activeVolumeNumber =
-    chapters.find((c) => c.chapterNumber === selectedChapter)?.volumeNumber ?? 1;
-
-  const renderChapterTocButton = (ch: ChapterListItem) => {
-    const active = ch.chapterNumber === selectedChapter;
-    const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
-    return (
-      <button
-        key={ch.chapterNumber}
-        type="button"
-        onClick={() => {
-          navigateToChapter(ch.chapterNumber, ch.title);
-          setShowTocMobile(false);
-        }}
-        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
-          active
-            ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
-            : alreadyRead
-              ? `${palette.muted} hover:bg-stone-500/10`
-              : `${palette.text} hover:bg-stone-500/10`
-        }`}
-      >
-        <span className="flex min-w-0 items-center truncate pr-2">
-          {alreadyRead && (
-            <span
-              className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
-              title="已读"
-            />
-          )}
-          <span className="truncate">
-            <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
-            {ch.title}
-          </span>
-        </span>
-        {ch.finalScore !== null && (
-          <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
-              ch.finalScore >= 88
-                ? "bg-emerald-500/15 text-emerald-700"
-                : "bg-stone-500/10 text-stone-500"
-            }`}
-          >
-            {ch.finalScore}
-          </span>
-        )}
-      </button>
-    );
-  };
-
-  const renderTocList = () => (
-    <div className="space-y-1 p-2">
-      {chapters.length > 15 && (
-        <div className="px-1 pb-1.5">
-          <input
-            value={tocFilter}
-            onChange={(e) => setTocFilter(e.target.value)}
-            placeholder="快速定位章号或章名…"
-            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
-          />
-        </div>
-      )}
-      {!useVolumeGrouping ? (
-        volumeGroups.flatMap(([, list]) => list.map(renderChapterTocButton))
-      ) : (
-        <div className="space-y-1.5">
-          {volumeGroups.map(([volNum, list]) => {
-            const defaultCollapsed =
-              tocFilter.trim() === "" &&
-              volumeGroups.length > 3 &&
-              volNum !== activeVolumeNumber;
-            const isCollapsed =
-              tocFilter.trim() === "" && (collapsedVolumes[volNum] ?? defaultCollapsed);
-            const firstCh = list[0]?.chapterNumber ?? 1;
-            const lastCh = list[list.length - 1]?.chapterNumber ?? firstCh;
-            return (
-              <div key={volNum} className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCollapsedVolumes((prev) => ({ ...prev, [volNum]: !isCollapsed }))
-                  }
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-stone-500/10 ${palette.muted}`}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    {isCollapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                    第 {volNum} 卷（{firstCh}–{lastCh} 章）
-                  </span>
-                  <span className="text-[10px] opacity-75">{list.length} 章</span>
-                </button>
-                {!isCollapsed && (
-                  <div className="space-y-0.5 pl-1">{list.map(renderChapterTocButton)}</div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-
   return (
     <div className={`flex min-h-[calc(100vh-3.5rem)] items-start ${palette.bg} ${palette.text} transition-colors`}>
-      {/* Desktop TOC Sidebar (pinned independently while reading, collapsible) */}
-      <aside
-        id="reader-toc-sidebar"
-        aria-hidden={!showTocDesktop}
-        className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
-          showTocDesktop
-            ? `visible w-72 border-r opacity-100 ${palette.border}`
-            : "invisible pointer-events-none w-0 border-r-0 opacity-0"
-        } ${palette.card}`}
-      >
-        <div className="flex h-full w-72 flex-col overflow-y-auto">
-          <div
-            className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
-          >
-            <span className={`truncate text-xs font-semibold uppercase tracking-wider ${palette.muted}`}>
-              目录（{chapters.length} 章）
-            </span>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <a
-                href={api.exportUrl(slug, "epub")}
-                className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/25"
-                title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
-              >
-                <Download className="h-3.5 w-3.5" />
-                EPUB
-              </a>
-              <a
-                href={api.exportUrl(slug, "txt")}
-                className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
-                title="导出整本 TXT"
-              >
-                TXT
-              </a>
-              <a
-                href={api.exportUrl(slug, "md")}
-                className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
-                title="导出整本 Markdown"
-              >
-                MD
-              </a>
-              <button
-                type="button"
-                onClick={toggleTocDesktop}
-                aria-controls="reader-toc-sidebar"
-                aria-expanded={showTocDesktop}
-                aria-label="收起目录"
-                title="收起目录 (⌘\ / Ctrl+\)"
-                className={`ml-0.5 rounded-lg p-1 transition hover:bg-stone-500/10 ${palette.muted}`}
-              >
-                <PanelLeftClose className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          {renderTocList()}
-        </div>
-      </aside>
+      <ReaderTocDesktopSidebar
+        slug={slug}
+        chapters={chapters}
+        selectedChapter={selectedChapter}
+        maxChapterRead={maxChapterRead}
+        showTocDesktop={showTocDesktop}
+        palette={palette}
+        onToggleTocDesktop={toggleTocDesktop}
+        onSelectChapter={navigateToChapter}
+      />
 
       {/* Main Reading Area */}
       <div className="flex min-w-0 flex-1 flex-col">
@@ -1452,499 +1224,42 @@ export function ReaderView({
 
       {/* Review & Beats Inspector Drawer (also pinned independently on wide screens) */}
       {showInspector && detail && (
-        <aside
-          className={`fixed inset-y-0 right-0 z-40 w-full max-w-md overflow-y-auto border-l p-5 shadow-2xl xl:sticky xl:top-14 xl:z-auto xl:h-[calc(100vh-3.5rem)] xl:w-96 xl:self-start xl:shadow-none ${palette.border} ${palette.card}`}
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-sm font-bold">本章质检与精修档案</h3>
-            <button
-              type="button"
-              onClick={() => setShowInspector(false)}
-              className="rounded p-1 hover:bg-stone-500/10"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          {detail.review ? (
-            <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-2">
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
-                  <div className={palette.muted}>Linter</div>
-                  <div className="mt-0.5 text-lg font-bold text-emerald-600">
-                    {activeLint?.score ?? "-"}
-                  </div>
-                </div>
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
-                  <div className={palette.muted}>Critic 综合</div>
-                  <div className="mt-0.5 text-lg font-bold">{detail.review.criticReview.overallScore}</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
-                  <div className={palette.muted}>人味自然度</div>
-                  <div className="mt-0.5 text-lg font-bold text-amber-600">
-                    {detail.review.criticReview.naturalnessScore}
-                  </div>
-                </div>
-              </div>
-
-              {(typeof detail.review.criticReview.clarityScore === "number" ||
-                typeof detail.review.criticReview.engagementScore === "number") && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
-                    <div className={palette.muted}>剧情清晰度</div>
-                    <div className="mt-0.5 text-lg font-bold text-sky-600">
-                      {detail.review.criticReview.clarityScore ?? "-"}
-                    </div>
-                  </div>
-                  <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
-                    <div className={palette.muted}>矛盾 / 爽感</div>
-                    <div className="mt-0.5 text-lg font-bold text-rose-600">
-                      {detail.review.criticReview.engagementScore ?? "-"}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className={`rounded-xl border p-3 ${palette.border}`}>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-semibold">LineEditor 定点精修</span>
-                  {detail.hasDiff && (
-                    <button
-                      type="button"
-                      onClick={() => setShowDiffModal(true)}
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/25"
-                    >
-                      <GitCompareArrows className="h-3 w-3" />
-                      查看 Diff
-                    </button>
-                  )}
-                </div>
-                <div className={palette.muted}>
-                  状态：<strong>{detail.review.lineEditorDecision}</strong> · 字数：
-                  {detail.review.wordCountBeforePolish} → {detail.review.wordCountAfterPolish}
-                </div>
-              </div>
-
-              {activeLint && (
-                <div className={`rounded-xl border p-3 ${palette.border}`}>
-                  <div className="mb-1.5 font-semibold">双向零成本检测指标</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <span>Tier1 套话：{activeLint.metrics.tier1Count}</span>
-                    <span>Tier2 套话：{activeLint.metrics.tier2Count}</span>
-                    <span>跨章回声：{activeLint.metrics.crossChapterEchoCount}</span>
-                    <span>解释墙：{activeLint.metrics.expositionWallCount}</span>
-                    <span>电报体：{activeLint.metrics.telegraphicRuns}</span>
-                    <span>汇报对白：{activeLint.metrics.lectureDialogueCount}</span>
-                    <span>微动作癖：{activeLint.metrics.microTicCount ?? 0}</span>
-                    <span>收尾复读：{activeLint.metrics.endingMotifEchoCount ?? 0}</span>
-                  </div>
-                  {activeLint.issues.length > 0 && (
-                    <ul className="mt-2 space-y-1 border-t border-stone-500/15 pt-2 text-[11px] text-amber-700">
-                      {activeLint.issues.map((iss, i) => (
-                        <li key={i}>• [{iss.code}] {iss.detail}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              {(detail.review.criticReview.engagementIssues?.length ?? 0) > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 爽感 / 衔接问题</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.engagementIssues!.map((eng, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-sky-700">
-                          [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}{eng.type}]
-                        </span>{" "}
-                        {eng.fixAdvice}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.oocIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的声线/OOC 修正点</div>
-                  <ul className="space-y-1.5">
-                    {detail.review.criticReview.oocIssues.map((o, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-purple-700">[{o.character}]</span>{" "}
-                        {o.description}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.naturalnessIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的人味润色点</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.naturalnessIssues.map((n, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-amber-700">
-                          [P{n.paragraphIndex}/{n.type}]
-                        </span>{" "}
-                        {n.polishAdvice}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.bloatIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的废话删减点</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.bloatIssues.map((b, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-rose-600">
-                          [P{b.paragraphIndex}/{b.type}]
-                        </span>{" "}
-                        {b.trimAdvice}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className={`text-xs ${palette.muted}`}>本章暂无审校日志。</p>
-          )}
-
-          {detail.beats && (
-            <div className={`mt-4 rounded-xl border p-3 text-xs ${palette.border}`}>
-              <div className="mb-2 font-semibold">本章 L3 细纲节拍（{detail.beats.beats.length}）</div>
-              {(detail.beats.openingBridge ||
-                detail.beats.coreConflict ||
-                detail.beats.midChapterTurn ||
-                detail.beats.payoffPoint) && (
-                <div className={`mb-2.5 space-y-1 border-b pb-2.5 text-[11px] leading-relaxed ${palette.border}`}>
-                  {detail.beats.openingBridge && (
-                    <div><strong>承上衔接：</strong>{detail.beats.openingBridge}</div>
-                  )}
-                  {detail.beats.coreConflict && (
-                    <div className="text-rose-600"><strong>核心矛盾：</strong>{detail.beats.coreConflict}</div>
-                  )}
-                  {detail.beats.midChapterTurn && (
-                    <div className="text-amber-700"><strong>中段加速：</strong>{detail.beats.midChapterTurn}</div>
-                  )}
-                  {detail.beats.payoffPoint && (
-                    <div className="text-emerald-700"><strong>爽点兑现：</strong>{detail.beats.payoffPoint}</div>
-                  )}
-                </div>
-              )}
-              <ol className="space-y-2">
-                {detail.beats.beats.map((b) => (
-                  <li key={b.order} className="leading-relaxed">
-                    <strong>{b.order}. [{b.sceneLocation}]</strong> {b.action}
-                    {b.obstacle && <div className="text-rose-600">↳ 阻力：{b.obstacle}</div>}
-                    {b.turn && <div className="text-amber-700">↳ 转折：{b.turn}</div>}
-                    <div className="text-emerald-700">↳ 变化：{b.delta}</div>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-        </aside>
+        <ReaderInspectorDrawer
+          detail={detail}
+          activeLint={activeLint}
+          palette={palette}
+          onClose={() => setShowInspector(false)}
+          onOpenDiff={() => setShowDiffModal(true)}
+        />
       )}
 
       {/* Mobile TOC Slide-over */}
-      {showTocMobile && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-stone-950/50" onClick={() => setShowTocMobile(false)} />
-          <div className={`relative z-10 flex h-full w-80 max-w-[85vw] flex-col ${palette.card}`}>
-            <div className={`flex items-center justify-between border-b px-4 py-3 ${palette.border}`}>
-              <span className="font-semibold">目录（{chapters.length} 章）</span>
-              <button type="button" onClick={() => setShowTocMobile(false)} className="p-1">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto">{renderTocList()}</div>
-            <div className={`flex items-center justify-around border-t p-3 text-xs ${palette.border}`}>
-              <a
-                href={api.exportUrl(slug, "epub")}
-                className="inline-flex items-center gap-1 font-semibold text-amber-700"
-              >
-                <Download className="h-4 w-4" /> EPUB
-              </a>
-              <a href={api.exportUrl(slug, "txt")} className="inline-flex items-center gap-1 font-medium">
-                <Download className="h-4 w-4" /> TXT
-              </a>
-              <a href={api.exportUrl(slug, "md")} className="inline-flex items-center gap-1 font-medium">
-                <Download className="h-4 w-4" /> MD
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
+      <ReaderTocMobileDrawer
+        slug={slug}
+        open={showTocMobile}
+        chapters={chapters}
+        selectedChapter={selectedChapter}
+        maxChapterRead={maxChapterRead}
+        palette={palette}
+        onClose={() => setShowTocMobile(false)}
+        onSelectChapter={navigateToChapter}
+      />
+
       {/* Floating Audio / TTS Player Bar */}
       {showAudioBar && speech.supported && detail && (
-        <div className="fixed inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-6 sm:pb-4 pointer-events-none">
-          <div
-            className={`pointer-events-auto mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur ${palette.border} ${palette.card}/95`}
-          >
-            {/* Progress bar */}
-            <div className="h-1 w-full overflow-hidden rounded-full bg-stone-500/15">
-              <div
-                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                style={{
-                  width: `${
-                    paragraphs.length > 0 && speech.activeIndex >= 0
-                      ? Math.min(100, Math.round(((speech.activeIndex + 1) / paragraphs.length) * 100))
-                      : 0
-                  }%`,
-                }}
-              />
-            </div>
-
-            {speech.error && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300/70 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
-                <span className="min-w-0 flex-1">{speech.error}</span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      speech.clearError();
-                      setShowTtsSettingsModal(true);
-                    }}
-                    className="rounded-md bg-rose-600 px-2 py-0.5 font-medium text-white hover:bg-rose-700"
-                  >
-                    语音设置
-                  </button>
-                  {speech.engine === "ai" && speech.browserSpeechSupported && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        speech.clearError();
-                        speech.setEngine("browser");
-                      }}
-                      className="rounded-md border border-rose-300 px-2 py-0.5 font-medium hover:bg-rose-500/10"
-                    >
-                      切回系统朗读
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {!speech.error && speech.isRoboticBrowserVoice && !dismissedVoiceTip && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-[11px]">
-                <span className="min-w-0 flex-1 leading-relaxed">
-                  当前为系统基础离线音色（机械感较重）。推荐启用 <strong>AI 真人语音</strong>
-                  （硅基流动 CosyVoice2 / 百炼 Qwen-TTS / OpenAI / 本地 Kokoro），或在系统设置下载增强版中文语音。
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {speech.aiReady ? (
-                    <button
-                      type="button"
-                      onClick={() => speech.setEngine("ai")}
-                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 font-medium text-white hover:bg-emerald-700"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      立即切到 AI 语音
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setShowTtsSettingsModal(true)}
-                      className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-0.5 font-medium text-white hover:bg-amber-700"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      配置 AI 语音
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setDismissedVoiceTip(true)}
-                    className={`rounded p-0.5 hover:bg-stone-500/10 ${palette.muted}`}
-                    title="暂时隐藏提示"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Playback controls */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={speech.prevParagraph}
-                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
-                  title="上一段"
-                >
-                  <SkipBack className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={speech.togglePlayPause}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700"
-                  title={speech.loadingAudio ? "语音合成中..." : speech.status === "playing" ? "暂停" : "播放"}
-                >
-                  {speech.loadingAudio ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : speech.status === "playing" ? (
-                    <Pause className="h-4 w-4" />
-                  ) : (
-                    <Play className="h-4 w-4 translate-x-0.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={speech.nextParagraph}
-                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
-                  title="下一段"
-                >
-                  <SkipForward className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={speech.stop}
-                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
-                  title="停止"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                </button>
-                <div className="ml-1 min-w-0">
-                  <div className="max-w-[150px] truncate text-xs font-semibold sm:max-w-[200px]">
-                    第{detail.chapterNumber}章 {detail.title}
-                  </div>
-                  <div className={`text-[11px] ${palette.muted}`}>
-                    {speech.loadingAudio
-                      ? "正在合成 AI 语音..."
-                      : speech.activeIndex >= 0
-                        ? `第 ${speech.activeIndex + 1} / ${paragraphs.length} 段`
-                        : `准备朗读（共 ${paragraphs.length} 段）`}
-                  </div>
-                </div>
-              </div>
-
-              {/* Engine, Rate, Voice, Auto-next, Settings, Close */}
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {/* Engine toggle */}
-                <div className={`inline-flex rounded-lg border p-0.5 text-[11px] ${palette.border}`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!speech.aiReady) {
-                        setShowTtsSettingsModal(true);
-                        return;
-                      }
-                      speech.setEngine("ai");
-                    }}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition ${
-                      speech.engine === "ai"
-                        ? "bg-emerald-600 text-white"
-                        : `${palette.muted} hover:bg-stone-500/10`
-                    }`}
-                    title={
-                      speech.aiReady
-                        ? "使用超拟人 AI 神经语音引擎（自动预加载）"
-                        : "点击配置 AI 神经语音（CosyVoice2 / Qwen-TTS / OpenAI / 本地 Kokoro）"
-                    }
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    AI 语音
-                  </button>
-                  {speech.browserSpeechSupported && (
-                    <button
-                      type="button"
-                      onClick={() => speech.setEngine("browser")}
-                      className={`rounded px-2 py-0.5 font-medium transition ${
-                        speech.engine === "browser"
-                          ? "bg-stone-700 text-white"
-                          : `${palette.muted} hover:bg-stone-500/10`
-                      }`}
-                      title="使用浏览器 / 操作系统内置语音"
-                    >
-                      系统
-                    </button>
-                  )}
-                </div>
-
-                <select
-                  value={speech.rate}
-                  onChange={(e) => speech.setRate(Number(e.target.value))}
-                  className={`rounded-lg border px-2 py-1 text-xs ${palette.border} ${palette.bg}`}
-                  title="朗读倍速"
-                >
-                  {SPEECH_RATES.map((r) => (
-                    <option key={r} value={r}>
-                      {Number.isInteger(r) ? r.toFixed(1) : String(r)}x
-                    </option>
-                  ))}
-                </select>
-
-                {speech.engine === "ai" ? (
-                  speech.aiVoiceOptions.length > 0 && (
-                    <select
-                      value={speech.aiVoice}
-                      onChange={(e) => speech.setAiVoice(e.target.value)}
-                      className={`max-w-[155px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[200px] ${palette.border} ${palette.bg}`}
-                      title="选择 AI 播讲音色"
-                    >
-                      {speech.aiVoiceOptions.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  )
-                ) : (
-                  speech.voices.length > 0 && (
-                    <select
-                      value={speech.voiceURI}
-                      onChange={(e) => speech.setVoiceURI(e.target.value)}
-                      className={`max-w-[155px] truncate rounded-lg border px-2 py-1 text-xs sm:max-w-[200px] ${palette.border} ${palette.bg}`}
-                      title="选择系统朗读声线"
-                    >
-                      {speech.voices.slice(0, 24).map((v) => (
-                        <option key={v.voiceURI} value={v.voiceURI}>
-                          {formatBrowserVoiceLabel(v)}
-                        </option>
-                      ))}
-                    </select>
-                  )
-                )}
-
-                <label className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 ${palette.border}`}>
-                  <input
-                    type="checkbox"
-                    checked={speech.autoNextChapter}
-                    onChange={(e) => speech.setAutoNextChapter(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-emerald-600"
-                  />
-                  <span className="whitespace-nowrap text-[11px]">连播下章</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setShowTtsSettingsModal(true)}
-                  className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border} ${palette.muted}`}
-                  title="配置 AI 语音接口与试听音色"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    speech.stop();
-                    setShowAudioBar(false);
-                  }}
-                  className={`rounded-lg p-1.5 hover:bg-stone-500/10 ${palette.muted}`}
-                  title="关闭听书条"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ReaderAudioBar
+          detail={detail}
+          paragraphsCount={paragraphs.length}
+          speech={speech}
+          palette={palette}
+          dismissedVoiceTip={dismissedVoiceTip}
+          onDismissVoiceTip={() => setDismissedVoiceTip(true)}
+          onOpenTtsSettings={() => setShowTtsSettingsModal(true)}
+          onClose={() => {
+            speech.stop();
+            setShowAudioBar(false);
+          }}
+        />
       )}
 
       {/* Auto-fading Reading Progress Restored Toast */}

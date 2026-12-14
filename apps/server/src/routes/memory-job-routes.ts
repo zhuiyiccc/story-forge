@@ -1,0 +1,532 @@
+import type { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import {
+  CanonicalFactSchema,
+  ChapterBeatsSchema,
+  CharacterStateSchema,
+  DirectorNoteScopeSchema,
+  StoryOrchestrator,
+  WorldLedgerSchema,
+} from "@story-forge/core";
+import type { BufferedEvent } from "../job-manager.js";
+import { validateSlug, type ServerRouteContext } from "./context.js";
+
+const RunNovelBodySchema = z.object({
+  chapters: z.number().int().min(1).max(200).default(1),
+  resume: z.boolean().default(true),
+  outlineOnly: z.boolean().default(false),
+  directorNote: z.string().max(1500).optional(),
+  maxBudgetUsd: z.number().positive().optional(),
+});
+
+const CreateDirectorNoteBodySchema = z.object({
+  scope: DirectorNoteScopeSchema.default("chapter"),
+  targetVolume: z.number().int().positive().optional(),
+  targetChapter: z.number().int().positive().optional(),
+  content: z.string().min(1).max(1500),
+});
+
+const ReviseChapterBodySchema = z.object({
+  instruction: z.string().min(1).max(2000),
+  mode: z.enum(["polish", "rewrite"]).default("polish"),
+  resyncState: z.boolean().optional(),
+});
+
+const RollbackBodySchema = z.object({
+  targetChapter: z.number().int().min(0),
+});
+
+export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): void {
+  const { jobs, makeGateway, extendingSlugs } = ctx;
+
+  // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Audits, Volume/Saga Summaries, World Ledger)
+  app.get("/api/novels/:slug/memory", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      directorNotes,
+      timeline,
+      audits,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      snapshotChapters,
+    ] = await Promise.all([
+      repo.readCharacters(),
+      repo.readForeshadowing(),
+      repo.readCanonicalFacts(),
+      repo.readDirectorNotes(),
+      repo.readTimeline(),
+      repo.listAuditReports(),
+      repo.readVolumeSummaries(),
+      repo.readSagaSummaries(),
+      repo.readWorldLedger(),
+      repo.listSnapshotChapters(),
+    ]);
+
+    return c.json({
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      directorNotes,
+      timeline,
+      audits,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      snapshotChapters,
+    });
+  });
+
+  // 9a-2. Save Living World & Faction Ledger
+  app.put("/api/novels/:slug/world-ledger", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改势力与世界账本" }, 409);
+    }
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = WorldLedgerSchema.safeParse(raw?.worldLedger ?? raw);
+    if (!parsed.success) {
+      return c.json({ error: "世界与势力账本校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeWorldLedger(parsed.data);
+    return c.json({ ok: true, worldLedger: parsed.data });
+  });
+
+  // 9b. Canonical Hard Facts Ledger (read & save)
+  app.get("/api/novels/:slug/facts", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const facts = await repo.readCanonicalFacts();
+    return c.json({ facts });
+  });
+
+  app.put("/api/novels/:slug/facts", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改硬事实账本" }, 409);
+    }
+    const raw = await c.req.json();
+    const parsed = z.object({ facts: z.array(CanonicalFactSchema) }).safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "硬事实账本校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeCanonicalFacts(parsed.data.facts);
+    return c.json({ ok: true, count: parsed.data.facts.length });
+  });
+
+  // 9c. Layered Director Notes CRUD (global / volume / chapter)
+  app.get("/api/novels/:slug/director-notes", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const notes = await repo.readDirectorNotes();
+    return c.json({ notes });
+  });
+
+  app.post("/api/novels/:slug/director-notes", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const parsed = CreateDirectorNoteBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "导演指令校验失败", details: parsed.error.issues }, 400);
+    }
+    const [notes, runState] = await Promise.all([repo.readDirectorNotes(), repo.readRunState()]);
+    const targetChapter =
+      parsed.data.scope === "chapter"
+        ? (parsed.data.targetChapter ?? runState.completedChapters + 1)
+        : undefined;
+    const note = {
+      id: `dir_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      scope: parsed.data.scope,
+      targetVolume: parsed.data.scope === "volume" ? parsed.data.targetVolume : undefined,
+      targetChapter,
+      content: parsed.data.content.trim(),
+      status: "active" as const,
+      createdAt: new Date().toISOString(),
+    };
+    notes.push(note);
+    await repo.writeDirectorNotes(notes);
+    return c.json({ ok: true, note, notes }, 201);
+  });
+
+  app.delete("/api/novels/:slug/director-notes/:id", async (c) => {
+    const slug = c.req.param("slug");
+    const noteId = c.req.param("id");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const notes = await repo.readDirectorNotes();
+    const next = notes.filter((n) => n.id !== noteId);
+    await repo.writeDirectorNotes(next);
+    return c.json({ ok: true, notes: next });
+  });
+
+  // 9d. Read & Edit Chapter L3 Beats (for Outline-Gate human co-creation)
+  app.get("/api/novels/:slug/chapters/:num/beats", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const beats = await repo.readChapterBeats(num);
+    if (!beats) return c.json({ error: `第 ${num} 章细纲尚未生成` }, 404);
+    return c.json({ beats });
+  });
+
+  app.put("/api/novels/:slug/chapters/:num/beats", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请等待完成或暂停后再编辑细纲" }, 409);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const raw = (await c.req.json()) as Record<string, unknown>;
+    const parsed = ChapterBeatsSchema.safeParse(raw?.beats ?? raw);
+    if (!parsed.success) {
+      return c.json({ error: "章节细纲校验失败", details: parsed.error.issues }, 400);
+    }
+    const normalized = { ...parsed.data, chapterNumber: num };
+    await repo.writeChapterBeats(normalized);
+    await repo.writeTempFile(num, "beats.json", JSON.stringify(normalized, null, 2));
+    return c.json({ ok: true, beats: normalized });
+  });
+
+  // 10. Save Character updates
+  app.put("/api/novels/:slug/characters", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改人物档案" }, 409);
+    }
+    const raw = await c.req.json();
+    const parsed = z.object({ characters: z.array(CharacterStateSchema) }).safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "人物档案校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeCharacters(parsed.data.characters);
+    return c.json({ ok: true, count: parsed.data.characters.length });
+  });
+
+  // 11. Start async chapter generation job
+  app.post("/api/novels/:slug/run", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
+      return c.json({ error: "该小说已有正在运行的生成任务" }, 409);
+    }
+
+    const parsed = RunNovelBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "参数校验失败", details: parsed.error.issues }, 400);
+    }
+
+    const config = await repo.readConfig();
+    if (parsed.data.maxBudgetUsd !== undefined) {
+      config.limits.maxBudgetUsd = parsed.data.maxBudgetUsd;
+    }
+
+    const snapshot = jobs.startJob(
+      slug,
+      parsed.data.outlineOnly ? "plan" : "run",
+      async ({ signal, forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const summary = await orchestrator.runChapters({
+          chapters: parsed.data.chapters,
+          resume: parsed.data.resume,
+          outlineOnly: parsed.data.outlineOnly,
+          directorNote: parsed.data.directorNote,
+          onEvent: emit,
+          signal,
+        });
+        if (summary.pausedAfterOutline && summary.plannedChapter) {
+          return {
+            message: `第 ${summary.plannedChapter} 章细纲已生成，等待导演审阅确认后起草正文`,
+          };
+        }
+        return {
+          stoppedEarly: summary.stoppedEarly,
+          message: `完成 ${summary.chaptersCompletedThisRun} 章，总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters}`,
+        };
+      },
+      parsed.data.outlineOnly ? 1 : parsed.data.chapters,
+    );
+
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 11b. Two-stage co-creation: plan next chapter outline only
+  app.post("/api/novels/:slug/plan", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
+      return c.json({ error: "该小说已有正在运行的任务" }, 409);
+    }
+    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const directorNote =
+      typeof raw?.directorNote === "string" && raw.directorNote.trim()
+        ? raw.directorNote.trim()
+        : undefined;
+    const config = await repo.readConfig();
+    const snapshot = jobs.startJob(
+      slug,
+      "plan",
+      async ({ signal, forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const summary = await orchestrator.runChapters({
+          chapters: 1,
+          resume: false,
+          outlineOnly: true,
+          directorNote,
+          onEvent: emit,
+          signal,
+        });
+        return {
+          message: `第 ${summary.plannedChapter ?? summary.lastCompletedChapter + 1} 章细纲已规划完成`,
+        };
+      },
+      1,
+    );
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 11c. Director-feedback targeted chapter revision (polish or rewrite)
+  app.post("/api/novels/:slug/chapters/:num/revise", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "该小说已有正在运行的任务" }, 409);
+    }
+    const parsed = ReviseChapterBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "修订参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const config = await repo.readConfig();
+    const snapshot = jobs.startJob(
+      slug,
+      "revise",
+      async ({ forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const res = await orchestrator.reviseCommittedChapter({
+          chapterNumber: num,
+          instruction: parsed.data.instruction,
+          mode: parsed.data.mode,
+          resyncState: parsed.data.resyncState,
+          onEvent: emit,
+        });
+        return {
+          message: `第 ${res.chapterNumber} 章《${res.title}》已完成${res.mode === "polish" ? "定点精修" : "带意见重写"}（${res.wordCount} 字，综合 ${res.finalScore}）`,
+        };
+      },
+      1,
+    );
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 11d. Resync Archivist state ledger after manual human chapter edit
+  app.post("/api/novels/:slug/chapters/:num/resync", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "该小说已有正在运行的任务" }, 409);
+    }
+    const config = await repo.readConfig();
+    const snapshot = jobs.startJob(
+      slug,
+      "resync",
+      async ({ forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const res = await orchestrator.resyncChapterState(num, emit);
+        return {
+          message: `第 ${res.chapterNumber} 章记忆账本已重同步（${res.mode === "full_state" ? "完整重建" : "摘要与索引刷新"}）`,
+        };
+      },
+      1,
+    );
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 12. Gracefully stop running job after current chapter (or force-abort stuck LLM call on second click / ?force=1)
+  app.post("/api/novels/:slug/stop", (c) => {
+    const slug = c.req.param("slug");
+    const snap = jobs.getSnapshot(slug);
+    const force = c.req.query("force") === "1" || Boolean(snap?.stopRequested);
+    const ok = jobs.requestStop(slug, force);
+    if (!ok) {
+      return c.json({ ok: false, message: "当前没有运行中的任务" }, 404);
+    }
+    return c.json({
+      ok: true,
+      forced: force,
+      message: force
+        ? "已发送强制中断信号，正在立即取消当前模型请求并保留已完成阶段。"
+        : "已发送安全停止信号，将在当前章节原子提交后停止（再次点击可立即中断模型请求）。",
+    });
+  });
+
+  // 13. SSE live stream for novel job events (with replay on reconnect!)
+  app.get("/api/novels/:slug/stream", (c) => {
+    const slug = validateSlug(c.req.param("slug"));
+    return streamSSE(c, async (stream) => {
+      const snapshot = jobs.getSnapshot(slug);
+      await stream.writeSSE({
+        event: "snapshot",
+        data: JSON.stringify({ job: snapshot && snapshot.jobId !== "idle" ? snapshot : null }),
+      });
+
+      let closed = false;
+      let replayFlushed = false;
+      const pendingDuringReplay: BufferedEvent[] = [];
+
+      const sendEvent = (item: BufferedEvent) => {
+        if (closed) return;
+        void stream
+          .writeSSE({
+            id: String(item.seq),
+            event: "engine",
+            data: JSON.stringify(item),
+          })
+          .catch(() => {});
+      };
+
+      const { replay, unsubscribe } = jobs.subscribe(slug, (item) => {
+        if (closed) return;
+        if (!replayFlushed) {
+          pendingDuringReplay.push(item);
+          return;
+        }
+        sendEvent(item);
+      });
+
+      let lastReplayedSeq = 0;
+      for (const item of replay) {
+        if (closed) break;
+        lastReplayedSeq = Math.max(lastReplayedSeq, item.seq);
+        await stream.writeSSE({
+          id: String(item.seq),
+          event: "engine",
+          data: JSON.stringify(item),
+        });
+      }
+      replayFlushed = true;
+      for (const queued of pendingDuringReplay.splice(0)) {
+        if (closed) break;
+        if (queued.seq > lastReplayedSeq) {
+          await stream.writeSSE({
+            id: String(queued.seq),
+            event: "engine",
+            data: JSON.stringify(queued),
+          });
+        }
+      }
+
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+      });
+
+      while (!closed) {
+        await stream.sleep(15_000);
+        if (!closed) {
+          await stream.writeSSE({ event: "ping", data: String(Date.now()) });
+        }
+      }
+    });
+  });
+
+  // 14. Rollback to chapter snapshot
+  app.post("/api/novels/:slug/rollback", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "任务运行期间禁止回滚，请先停止任务" }, 409);
+    }
+    const parsed = RollbackBodySchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json({ error: "无效回滚参数", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    try {
+      await repo.rollbackToChapter(parsed.data.targetChapter);
+      return c.json({ ok: true, rolledBackTo: parsed.data.targetChapter });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  // 15. Search novel history (FTS5 / fallback + exact match counts & rich excerpts)
+  app.get("/api/novels/:slug/search", async (c) => {
+    const slug = c.req.param("slug");
+    const q = (c.req.query("q") ?? "").trim();
+    const limit = Math.min(30, Math.max(1, Number.parseInt(c.req.query("limit") ?? "20", 10) || 20));
+    if (!q) return c.json({ hits: [] });
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const keywords = q.split(/\s+/).filter(Boolean);
+    const rawHits = await repo.searchHistory(keywords, 9999, limit);
+
+    const enriched = await Promise.all(
+      rawHits.map(async (hit) => {
+        const body = (await repo.readChapterText(hit.chapterNumber)) ?? "";
+        let matchCount = 0;
+        let firstIdx = -1;
+        for (const kw of keywords) {
+          let pos = 0;
+          while ((pos = body.indexOf(kw, pos)) !== -1) {
+            if (firstIdx === -1) firstIdx = pos;
+            matchCount += 1;
+            pos += kw.length;
+          }
+        }
+        const excerpt =
+          firstIdx >= 0
+            ? body.slice(Math.max(0, firstIdx - 36), firstIdx + 140).replace(/\s+/g, " ").trim()
+            : hit.excerpt;
+        return {
+          ...hit,
+          matchCount,
+          excerpt,
+        };
+      }),
+    );
+    return c.json({ hits: enriched });
+  });
+}

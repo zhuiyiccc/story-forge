@@ -1,0 +1,298 @@
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Download, PanelLeftClose, X } from "lucide-react";
+import { api } from "../../api";
+import type { ChapterListItem } from "../../types";
+import type { ReaderPalette } from "./readerTheme";
+
+interface ReaderTocListProps {
+  chapters: ChapterListItem[];
+  selectedChapter: number;
+  maxChapterRead: number;
+  palette: ReaderPalette;
+  onSelectChapter: (chapterNumber: number, title?: string) => void;
+  onAfterSelect?: () => void;
+}
+
+function ReaderTocList({
+  chapters,
+  selectedChapter,
+  maxChapterRead,
+  palette,
+  onSelectChapter,
+  onAfterSelect,
+}: ReaderTocListProps) {
+  const [tocFilter, setTocFilter] = useState("");
+  const [collapsedVolumes, setCollapsedVolumes] = useState<Record<number, boolean>>({});
+
+  const volumeGroups = useMemo(() => {
+    const q = tocFilter.trim().toLowerCase();
+    const filtered = q
+      ? chapters.filter(
+          (ch) =>
+            String(ch.chapterNumber).includes(q) ||
+            ch.title.toLowerCase().includes(q) ||
+            `第${ch.chapterNumber}章`.includes(q),
+        )
+      : chapters;
+    const map = new Map<number, ChapterListItem[]>();
+    for (const ch of filtered) {
+      const v = ch.volumeNumber || 1;
+      const arr = map.get(v) ?? [];
+      arr.push(ch);
+      map.set(v, arr);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [chapters, tocFilter]);
+
+  const useVolumeGrouping = volumeGroups.length > 1 || chapters.length > 30;
+  const activeVolumeNumber =
+    chapters.find((c) => c.chapterNumber === selectedChapter)?.volumeNumber ?? 1;
+
+  const renderChapterTocButton = (ch: ChapterListItem) => {
+    const active = ch.chapterNumber === selectedChapter;
+    const alreadyRead = !active && maxChapterRead > 0 && ch.chapterNumber <= maxChapterRead;
+    return (
+      <button
+        key={ch.chapterNumber}
+        type="button"
+        onClick={() => {
+          onSelectChapter(ch.chapterNumber, ch.title);
+          onAfterSelect?.();
+        }}
+        className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
+          active
+            ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-400"
+            : alreadyRead
+              ? `${palette.muted} hover:bg-stone-500/10`
+              : `${palette.text} hover:bg-stone-500/10`
+        }`}
+      >
+        <span className="flex min-w-0 items-center truncate pr-2">
+          {alreadyRead && (
+            <span
+              className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500/70"
+              title="已读"
+            />
+          )}
+          <span className="truncate">
+            <span className={`mr-1.5 text-xs ${palette.muted}`}>第{ch.chapterNumber}章</span>
+            {ch.title}
+          </span>
+        </span>
+        {ch.finalScore !== null && (
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              ch.finalScore >= 88
+                ? "bg-emerald-500/15 text-emerald-700"
+                : "bg-stone-500/10 text-stone-500"
+            }`}
+          >
+            {ch.finalScore}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="space-y-1 p-2">
+      {chapters.length > 15 && (
+        <div className="px-1 pb-1.5">
+          <input
+            value={tocFilter}
+            onChange={(e) => setTocFilter(e.target.value)}
+            placeholder="快速定位章号或章名…"
+            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
+          />
+        </div>
+      )}
+      {!useVolumeGrouping ? (
+        volumeGroups.flatMap(([, list]) => list.map(renderChapterTocButton))
+      ) : (
+        <div className="space-y-1.5">
+          {volumeGroups.map(([volNum, list]) => {
+            const defaultCollapsed =
+              tocFilter.trim() === "" &&
+              volumeGroups.length > 3 &&
+              volNum !== activeVolumeNumber;
+            const isCollapsed =
+              tocFilter.trim() === "" && (collapsedVolumes[volNum] ?? defaultCollapsed);
+            const firstCh = list[0]?.chapterNumber ?? 1;
+            const lastCh = list[list.length - 1]?.chapterNumber ?? firstCh;
+            return (
+              <div key={volNum} className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedVolumes((prev) => ({ ...prev, [volNum]: !isCollapsed }))
+                  }
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-stone-500/10 ${palette.muted}`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                    第 {volNum} 卷（{firstCh}–{lastCh} 章）
+                  </span>
+                  <span className="text-[10px] opacity-75">{list.length} 章</span>
+                </button>
+                {!isCollapsed && (
+                  <div className="space-y-0.5 pl-1">{list.map(renderChapterTocButton)}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface ReaderTocDesktopSidebarProps {
+  slug: string;
+  chapters: ChapterListItem[];
+  selectedChapter: number;
+  maxChapterRead: number;
+  showTocDesktop: boolean;
+  palette: ReaderPalette;
+  onToggleTocDesktop: () => void;
+  onSelectChapter: (chapterNumber: number, title?: string) => void;
+}
+
+export function ReaderTocDesktopSidebar({
+  slug,
+  chapters,
+  selectedChapter,
+  maxChapterRead,
+  showTocDesktop,
+  palette,
+  onToggleTocDesktop,
+  onSelectChapter,
+}: ReaderTocDesktopSidebarProps) {
+  return (
+    <aside
+      id="reader-toc-sidebar"
+      aria-hidden={!showTocDesktop}
+      className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
+        showTocDesktop
+          ? `visible w-72 border-r opacity-100 ${palette.border}`
+          : "invisible pointer-events-none w-0 border-r-0 opacity-0"
+      } ${palette.card}`}
+    >
+      <div className="flex h-full w-72 flex-col overflow-y-auto">
+        <div
+          className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
+        >
+          <span className={`truncate text-xs font-semibold uppercase tracking-wider ${palette.muted}`}>
+            目录（{chapters.length} 章）
+          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <a
+              href={api.exportUrl(slug, "epub")}
+              className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/25"
+              title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
+            >
+              <Download className="h-3.5 w-3.5" />
+              EPUB
+            </a>
+            <a
+              href={api.exportUrl(slug, "txt")}
+              className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
+              title="导出整本 TXT"
+            >
+              TXT
+            </a>
+            <a
+              href={api.exportUrl(slug, "md")}
+              className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
+              title="导出整本 Markdown"
+            >
+              MD
+            </a>
+            <button
+              type="button"
+              onClick={onToggleTocDesktop}
+              aria-controls="reader-toc-sidebar"
+              aria-expanded={showTocDesktop}
+              aria-label="收起目录"
+              title="收起目录 (⌘\ / Ctrl+\)"
+              className={`ml-0.5 rounded-lg p-1 transition hover:bg-stone-500/10 ${palette.muted}`}
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <ReaderTocList
+          chapters={chapters}
+          selectedChapter={selectedChapter}
+          maxChapterRead={maxChapterRead}
+          palette={palette}
+          onSelectChapter={onSelectChapter}
+        />
+      </div>
+    </aside>
+  );
+}
+
+export interface ReaderTocMobileDrawerProps {
+  slug: string;
+  open: boolean;
+  chapters: ChapterListItem[];
+  selectedChapter: number;
+  maxChapterRead: number;
+  palette: ReaderPalette;
+  onClose: () => void;
+  onSelectChapter: (chapterNumber: number, title?: string) => void;
+}
+
+export function ReaderTocMobileDrawer({
+  slug,
+  open,
+  chapters,
+  selectedChapter,
+  maxChapterRead,
+  palette,
+  onClose,
+  onSelectChapter,
+}: ReaderTocMobileDrawerProps) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex lg:hidden">
+      <div className="fixed inset-0 bg-stone-950/50" onClick={onClose} />
+      <div className={`relative z-10 flex h-full w-80 max-w-[85vw] flex-col ${palette.card}`}>
+        <div className={`flex items-center justify-between border-b px-4 py-3 ${palette.border}`}>
+          <span className="font-semibold">目录（{chapters.length} 章）</span>
+          <button type="button" onClick={onClose} className="p-1">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto">
+          <ReaderTocList
+            chapters={chapters}
+            selectedChapter={selectedChapter}
+            maxChapterRead={maxChapterRead}
+            palette={palette}
+            onSelectChapter={onSelectChapter}
+            onAfterSelect={onClose}
+          />
+        </div>
+        <div className={`flex items-center justify-around border-t p-3 text-xs ${palette.border}`}>
+          <a
+            href={api.exportUrl(slug, "epub")}
+            className="inline-flex items-center gap-1 font-semibold text-amber-700"
+          >
+            <Download className="h-4 w-4" /> EPUB
+          </a>
+          <a href={api.exportUrl(slug, "txt")} className="inline-flex items-center gap-1 font-medium">
+            <Download className="h-4 w-4" /> TXT
+          </a>
+          <a href={api.exportUrl(slug, "md")} className="inline-flex items-center gap-1 font-medium">
+            <Download className="h-4 w-4" /> MD
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}

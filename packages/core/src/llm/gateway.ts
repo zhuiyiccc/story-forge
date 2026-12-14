@@ -20,6 +20,8 @@ export interface LLMCallRequest {
   temperatureOverride?: number;
   label?: string;
   signal?: AbortSignal;
+  stream?: boolean;
+  onDelta?: (delta: string, accumulatedVisibleText: string) => void;
 }
 
 export interface LLMCallResult {
@@ -112,6 +114,116 @@ export function stripInlineThinkBlocks(raw: string): {
     content: cleaned.trim(),
     ...(reasoningParts.length > 0 ? { extractedReasoning: reasoningParts.join("\n\n") } : {}),
   };
+}
+
+/**
+ * Stateful streaming filter that suppresses <think>...</think> reasoning blocks
+ * (even when tag boundaries are split across chunks) and emits only visible prose.
+ */
+export class ThinkBlockStreamFilter {
+  private inThink = false;
+  private buffer = "";
+  private hasEmittedVisible = false;
+
+  push(chunk: string): string {
+    if (!chunk) return "";
+    this.buffer += chunk;
+    let out = "";
+
+    while (this.buffer.length > 0) {
+      if (this.inThink) {
+        const closeMatch = /<\/think>/i.exec(this.buffer);
+        if (closeMatch) {
+          this.buffer = this.buffer.slice(closeMatch.index + closeMatch[0].length);
+          this.inThink = false;
+          continue;
+        }
+        // Keep a tiny tail in case "</think>" is split across chunks
+        if (this.buffer.length > 12) {
+          this.buffer = this.buffer.slice(-12);
+        }
+        break;
+      }
+
+      const openMatch = /<think\b[^>]*>/i.exec(this.buffer);
+      if (openMatch) {
+        const before = this.buffer.slice(0, openMatch.index);
+        out += before;
+        this.buffer = this.buffer.slice(openMatch.index + openMatch[0].length);
+        this.inThink = true;
+        continue;
+      }
+
+      // Check for stray "</think>" (some models omit opening <think>)
+      const strayClose = /<\/think>/i.exec(this.buffer);
+      if (strayClose) {
+        this.buffer = this.buffer.slice(strayClose.index + strayClose[0].length);
+        continue;
+      }
+
+      // Hold back trailing "<..." that could be the beginning of "<think" or "</think>"
+      const lastLt = this.buffer.lastIndexOf("<");
+      if (lastLt !== -1) {
+        const tail = this.buffer.slice(lastLt).toLowerCase();
+        const couldBeThinkTag =
+          "<think".startsWith(tail) ||
+          "</think>".startsWith(tail) ||
+          (tail.startsWith("<think") && !tail.includes(">"));
+        if (couldBeThinkTag) {
+          out += this.buffer.slice(0, lastLt);
+          this.buffer = this.buffer.slice(lastLt);
+          break;
+        }
+      }
+
+      out += this.buffer;
+      this.buffer = "";
+    }
+
+    if (!this.hasEmittedVisible && out.length > 0) {
+      const trimmed = out.replace(/^\s+/, "");
+      if (trimmed.length > 0) {
+        this.hasEmittedVisible = true;
+        return trimmed;
+      }
+      return "";
+    }
+    return out;
+  }
+
+  flush(): string {
+    if (this.inThink) {
+      this.buffer = "";
+      return "";
+    }
+    const rem = this.buffer;
+    this.buffer = "";
+    if (!this.hasEmittedVisible) {
+      const trimmed = rem.replace(/^\s+/, "");
+      if (trimmed.length > 0) {
+        this.hasEmittedVisible = true;
+        return trimmed;
+      }
+      return "";
+    }
+    return rem;
+  }
+}
+
+function isUnsupportedStreamOptionsError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { status?: number }).status;
+  if (status !== 400 && status !== 422) return false;
+  const msg = err.message.toLowerCase();
+  return msg.includes("stream_options") || msg.includes("include_usage");
+}
+
+function isUnsupportedStreamingError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { status?: number }).status;
+  if (status !== 400 && status !== 422) return false;
+  const msg = err.message.toLowerCase();
+  return msg.includes("stream") && (msg.includes("unsupported") || msg.includes("not support") || msg.includes("invalid"));
 }
 
 function isOpenAiReasoningSeriesModel(model: string, baseURL: string): boolean {
@@ -323,31 +435,108 @@ export class OpenAICompatibleGateway implements LLMGateway {
       : this.config.limits.requestTimeoutMs;
 
     const effectiveSignal = request.signal ?? this.abortSignal;
+    const wantsStream = Boolean(request.stream && !request.jsonMode);
     let droppedJsonResponseFormat = false;
+    let streamDisabled = false;
+    let includeUsageOption = true;
     let lastError: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (effectiveSignal?.aborted) {
         throw new Error("LLM request aborted");
       }
       const startedAt = Date.now();
+      let emittedVisibleChars = 0;
       try {
-        const response = await client.chat.completions.create(body, {
-          timeout: effectiveTimeoutMs,
-          signal: effectiveSignal,
-        });
+        let rawContent = "";
+        let rawReasoning = "";
+        let rawUsage: ExtendedUsage | undefined;
+        let finishReason: string | undefined;
+
+        if (wantsStream && !streamDisabled) {
+          const streamBody: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming & {
+            max_completion_tokens?: number;
+          } = {
+            ...body,
+            stream: true,
+            ...(includeUsageOption ? { stream_options: { include_usage: true } } : {}),
+          };
+          const stream = await client.chat.completions.create(streamBody, {
+            timeout: effectiveTimeoutMs,
+            signal: effectiveSignal,
+          });
+          const filter = new ThinkBlockStreamFilter();
+          let visibleAccumulated = "";
+          let pendingDelta = "";
+          let lastEmitAt = Date.now();
+
+          const flushDelta = (force = false) => {
+            if (!pendingDelta) return;
+            const now = Date.now();
+            if (!force && pendingDelta.length < 24 && now - lastEmitAt < 90) {
+              return;
+            }
+            const chunkToSend = pendingDelta;
+            pendingDelta = "";
+            lastEmitAt = now;
+            emittedVisibleChars = visibleAccumulated.length;
+            request.onDelta?.(chunkToSend, visibleAccumulated);
+          };
+
+          for await (const chunk of stream) {
+            if (effectiveSignal?.aborted) {
+              throw new Error("LLM request aborted");
+            }
+            if (chunk.usage) {
+              rawUsage = chunk.usage as ExtendedUsage;
+            }
+            const chunkChoice = chunk.choices?.[0];
+            if (chunkChoice?.finish_reason) {
+              finishReason = chunkChoice.finish_reason;
+            }
+            const deltaObj = chunkChoice?.delta as ExtendedMessage | undefined;
+            if (deltaObj?.reasoning_content) {
+              rawReasoning += deltaObj.reasoning_content;
+            }
+            if (deltaObj?.content) {
+              rawContent += deltaObj.content;
+              const visible = filter.push(deltaObj.content);
+              if (visible) {
+                visibleAccumulated += visible;
+                pendingDelta += visible;
+                flushDelta(false);
+              }
+            }
+          }
+
+          const tailVisible = filter.flush();
+          if (tailVisible) {
+            visibleAccumulated += tailVisible;
+            pendingDelta += tailVisible;
+          }
+          flushDelta(true);
+        } else {
+          const response = await client.chat.completions.create(body, {
+            timeout: effectiveTimeoutMs,
+            signal: effectiveSignal,
+          });
+          const choice = response.choices[0];
+          const msg = choice?.message as ExtendedMessage | undefined;
+          rawContent = msg?.content ?? "";
+          rawReasoning = msg?.reasoning_content ?? "";
+          rawUsage = response.usage as ExtendedUsage | undefined;
+          finishReason = choice?.finish_reason ?? undefined;
+        }
+
         const durationMs = Date.now() - startedAt;
-        const choice = response.choices[0];
-        const msg = choice?.message as ExtendedMessage | undefined;
-        const stripped = stripInlineThinkBlocks(msg?.content ?? "");
+        const stripped = stripInlineThinkBlocks(rawContent);
         const content = stripped.content;
         const reasoningParts = [
-          msg?.reasoning_content?.trim(),
+          rawReasoning.trim(),
           stripped.extractedReasoning,
         ].filter(Boolean);
         const reasoningContent =
           reasoningParts.length > 0 ? reasoningParts.join("\n\n") : undefined;
 
-        const rawUsage = response.usage as ExtendedUsage | undefined;
         const promptTokens = Math.max(0, rawUsage?.prompt_tokens ?? 0);
         const completionTokens = Math.max(0, rawUsage?.completion_tokens ?? 0);
         const rawCacheHit =
@@ -381,7 +570,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
           totalUsage: this.getUsage(),
         });
 
-        if (choice?.finish_reason === "length") {
+        if (finishReason === "length") {
           this.listener?.({
             type: "warning",
             message: `LLM output hit max_tokens (${tokenLimit}) for role="${request.role}" (${route.model}); consider increasing maxTokens in novel.config.yaml.`,
@@ -397,12 +586,33 @@ export class OpenAICompatibleGateway implements LLMGateway {
           completionTokens,
           estimatedCostUsd,
           durationMs,
-          finishReason: choice?.finish_reason ?? undefined,
+          finishReason,
         };
       } catch (err) {
         lastError = err;
         if (effectiveSignal?.aborted) {
           throw err;
+        }
+        if (
+          wantsStream &&
+          !streamDisabled &&
+          emittedVisibleChars === 0 &&
+          includeUsageOption &&
+          isUnsupportedStreamOptionsError(err)
+        ) {
+          includeUsageOption = false;
+          attempt -= 1;
+          continue;
+        }
+        if (
+          wantsStream &&
+          !streamDisabled &&
+          emittedVisibleChars === 0 &&
+          isUnsupportedStreamingError(err)
+        ) {
+          streamDisabled = true;
+          attempt -= 1;
+          continue;
         }
         if (
           request.jsonMode &&

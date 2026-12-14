@@ -18,6 +18,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
   Volume2,
   Wand2,
@@ -59,6 +60,7 @@ import {
 import { ReaderTocDesktopSidebar, ReaderTocMobileDrawer } from "./reader/ReaderTocPanel";
 import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { ReaderAudioBar } from "./reader/ReaderAudioBar";
+import { InlineRewriteModal } from "./reader/InlineRewriteModal";
 import { VoiceCastModal } from "./reader/VoiceCastModal";
 
 interface ReaderViewProps {
@@ -139,6 +141,17 @@ export function ReaderView({
   const cachedChapterSet = useMemo(() => new Set(cachedChapterNumbers), [cachedChapterNumbers]);
   const [showAudioBar, setShowAudioBar] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [inlineTarget, setInlineTarget] = useState<{
+    selectedText: string;
+    startOffset?: number;
+    endOffset?: number;
+  } | null>(null);
+  const [selectionFloating, setSelectionFloating] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const proseContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Reading progress memory state
   const [scrollPercent, setScrollPercent] = useState(0);
@@ -209,6 +222,8 @@ export function ReaderView({
     setEditing(false);
     setEditLint(null);
     setSaveMessage(null);
+    setInlineTarget(null);
+    setSelectionFloating(null);
 
     const loadChapter = async () => {
       if (isOffline) {
@@ -289,8 +304,74 @@ export function ReaderView({
         .filter(Boolean),
     [detail?.body],
   );
+  const paragraphOffsets = useMemo(() => {
+    const body = detail?.body ?? "";
+    const offsets: Array<{ start: number; end: number }> = [];
+    let cursor = 0;
+    for (const p of paragraphs) {
+      const idx = body.indexOf(p, cursor);
+      if (idx !== -1) {
+        offsets.push({ start: idx, end: idx + p.length });
+        cursor = idx + p.length;
+      } else {
+        offsets.push({ start: -1, end: -1 });
+      }
+    }
+    return offsets;
+  }, [detail?.body, paragraphs]);
   const paragraphsCountRef = useRef(paragraphs.length);
   paragraphsCountRef.current = paragraphs.length;
+
+  const handleProseSelectionCheck = useCallback(() => {
+    if (isOffline || editing || showAudioBar || !detail) {
+      setSelectionFloating(null);
+      return;
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionFloating(null);
+      return;
+    }
+    const text = sel.toString().trim();
+    if (text.length < 4 || text.length > 3000) {
+      setSelectionFloating(null);
+      return;
+    }
+    const container = proseContainerRef.current;
+    if (!container) {
+      setSelectionFloating(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      setSelectionFloating(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const top = Math.max(72, rect.top - 44);
+    const left = Math.min(
+      Math.max(96, rect.left + rect.width / 2),
+      window.innerWidth - 96,
+    );
+    setSelectionFloating({ text, top, left });
+  }, [isOffline, editing, showAudioBar, detail]);
+
+  useEffect(() => {
+    if (!selectionFloating) return;
+    const clear = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        setSelectionFloating(null);
+      }
+    };
+    const onScrollHide = () => setSelectionFloating(null);
+    document.addEventListener("selectionchange", clear);
+    window.addEventListener("scroll", onScrollHide, { passive: true });
+    return () => {
+      document.removeEventListener("selectionchange", clear);
+      window.removeEventListener("scroll", onScrollHide);
+    };
+  }, [selectionFloating]);
 
   const detectCurrentPosition = useCallback((): { paragraphIndex: number; scrollPercent: number } => {
     const count = paragraphsCountRef.current;
@@ -1285,31 +1366,80 @@ export function ReaderView({
                   </div>
                 )}
 
-                <div className={`reader-serif reader-prose ${FONT_SIZE_CLASS[fontSize]}`}>
+                <div
+                  ref={proseContainerRef}
+                  onMouseUp={handleProseSelectionCheck}
+                  onTouchEnd={handleProseSelectionCheck}
+                  className={`reader-serif reader-prose ${FONT_SIZE_CLASS[fontSize]}`}
+                >
                   {paragraphs.map((p, idx) => {
                     const isSpoken = showAudioBar && speech.activeIndex === idx;
+                    const offset = paragraphOffsets[idx];
                     return (
-                      <p
-                        key={idx}
-                        ref={(el) => {
-                          paragraphRefs.current[idx] = el;
-                        }}
-                        onClick={showAudioBar ? () => speech.jumpTo(idx) : undefined}
-                        className={`${
-                          showAudioBar ? "cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors" : ""
-                        } ${
-                          isSpoken
-                            ? "border-l-4 border-emerald-500 bg-emerald-500/15 pl-3 font-medium"
-                            : showAudioBar
-                              ? "hover:bg-stone-500/10"
-                              : ""
-                        }`}
-                      >
-                        {renderParagraphWithHighlight(p, highlightQuery)}
-                      </p>
+                      <div key={idx} className="group/para relative">
+                        <p
+                          ref={(el) => {
+                            paragraphRefs.current[idx] = el;
+                          }}
+                          onClick={showAudioBar ? () => speech.jumpTo(idx) : undefined}
+                          className={`${
+                            showAudioBar ? "cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors" : ""
+                          } ${
+                            isSpoken
+                              ? "border-l-4 border-emerald-500 bg-emerald-500/15 pl-3 font-medium"
+                              : showAudioBar
+                                ? "hover:bg-stone-500/10"
+                                : ""
+                          }`}
+                        >
+                          {renderParagraphWithHighlight(p, highlightQuery)}
+                        </p>
+                        {!isOffline && !showAudioBar && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectionFloating(null);
+                              setInlineTarget({
+                                selectedText: p,
+                                startOffset: offset && offset.start >= 0 ? offset.start : undefined,
+                                endOffset: offset && offset.end > 0 ? offset.end : undefined,
+                              });
+                            }}
+                            aria-label={`局部精修第${idx + 1}段`}
+                            title="AI 局部精修此段（也可直接鼠标划词选中任意句子）"
+                            className="font-sans absolute top-0.5 right-0 inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/95 px-2 py-0.5 text-[11px] font-medium text-amber-900 opacity-0 shadow-xs transition group-hover/para:opacity-100 focus:opacity-100 hover:bg-amber-100"
+                          >
+                            <Sparkles className="h-3 w-3 text-amber-600" />
+                            <span>局部精修</span>
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
+
+                {/* Floating Selection Quick Action Pill */}
+                {selectionFloating && !isOffline && !editing && !showAudioBar && (
+                  <div
+                    className="fixed z-40 -translate-x-1/2"
+                    style={{ top: `${selectionFloating.top}px`, left: `${selectionFloating.left}px` }}
+                  >
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const targetText = selectionFloating.text;
+                        setSelectionFloating(null);
+                        window.getSelection()?.removeAllRanges();
+                        setInlineTarget({ selectedText: targetText });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-amber-300 shadow-lg ring-1 ring-amber-400/50 transition hover:bg-stone-800"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      AI 局部精修
+                    </button>
+                  </div>
+                )}
 
                 {/* Prev / Next Navigation */}
                 <footer
@@ -1519,6 +1649,31 @@ export function ReaderView({
           setShowMediaModal(true);
         }}
       />
+
+      {/* Reader Inline AI Co-Writing Modal */}
+      {detail && inlineTarget && (
+        <InlineRewriteModal
+          open={Boolean(inlineTarget)}
+          slug={slug}
+          chapterNumber={detail.chapterNumber}
+          chapterTitle={detail.title}
+          fullBody={detail.body}
+          selectedText={inlineTarget.selectedText}
+          startOffset={inlineTarget.startOffset}
+          endOffset={inlineTarget.endOffset}
+          onClose={() => setInlineTarget(null)}
+          onApplied={(nextBody, lintReport) => {
+            setDetail({ ...detail, body: nextBody, hasDiff: true });
+            setEditBody(nextBody);
+            setEditLint(lintReport);
+            setJustManualSaved(true);
+            setSaveMessage(
+              `已完成 AI 局部精修替换，实时双向 Linter 得分：${lintReport.score}/100 (${lintReport.verdict})`,
+            );
+            onChapterEdited();
+          }}
+        />
+      )}
 
       {/* Multi-Voice Audiobook Casting Modal */}
       <VoiceCastModal

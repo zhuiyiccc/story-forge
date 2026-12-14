@@ -331,19 +331,45 @@ export async function executeReviseCommittedChapter(
         beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
         revisionInstructions: "",
       };
-      const polished = await polishChapter({
-        gateway,
-        beats,
-        characters,
-        draftBody: existingBody,
-        lintReport: preLint,
-        criticReview: baseCritic,
-        rollingBanlist,
-        narrativeMode: config.style.narrativeMode,
-        styleReference,
-        directorInstruction: instruction,
+      let polishStreamChars = 0;
+      emit({
+        type: "text_stream_start",
+        chapterNumber,
+        stage: "POLISH",
+        label: `第 ${chapterNumber} 章《${beats.title}》导演定点精修中`,
       });
-      updatedBody = polished.body;
+      try {
+        const polished = await polishChapter({
+          gateway,
+          beats,
+          characters,
+          draftBody: existingBody,
+          lintReport: preLint,
+          criticReview: baseCritic,
+          rollingBanlist,
+          narrativeMode: config.style.narrativeMode,
+          styleReference,
+          directorInstruction: instruction,
+          onStreamDelta: (delta, accumulated) => {
+            polishStreamChars = accumulated.length;
+            emit({
+              type: "text_stream_delta",
+              chapterNumber,
+              stage: "POLISH",
+              delta,
+              accumulatedChars: accumulated.length,
+            });
+          },
+        });
+        updatedBody = polished.body;
+      } finally {
+        emit({
+          type: "text_stream_end",
+          chapterNumber,
+          stage: "POLISH",
+          totalChars: polishStreamChars,
+        });
+      }
     } else {
       emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
       const relevantFs = foreshadowing.filter(
@@ -361,33 +387,59 @@ export async function executeReviseCommittedChapter(
         chapterNumber > 6
           ? await repo.searchHistory(reviseKeywords, chapterNumber - 6, 3)
           : [];
-      const revised = await reviseChapter({
-        gateway,
-        worldBible,
-        styleGuide,
-        styleReference,
-        bookOutline,
-        volumeOutline,
-        volumeSummaries,
-        sagaSummaries,
-        worldLedger,
-        beats,
-        timeline,
-        characters,
-        relevantForeshadowing: relevantFs,
-        canonicalFacts,
-        recentSummaries: allSummaries.slice(-6),
-        previousChapterTail,
-        historyHits,
-        rollingBanlist,
-        previousDraft: existingBody,
-        lintReport: preLint,
-        criticReview: existingReview?.criticReview,
-        narrativeMode: config.style.narrativeMode,
-        closingContext,
-        customRevisionFeedback: instruction,
+      let rewriteStreamChars = 0;
+      emit({
+        type: "text_stream_start",
+        chapterNumber,
+        stage: "DRAFT",
+        label: `第 ${chapterNumber} 章《${beats.title}》导演批注重写中`,
       });
-      updatedBody = revised.body;
+      try {
+        const revised = await reviseChapter({
+          gateway,
+          worldBible,
+          styleGuide,
+          styleReference,
+          bookOutline,
+          volumeOutline,
+          volumeSummaries,
+          sagaSummaries,
+          worldLedger,
+          beats,
+          timeline,
+          characters,
+          relevantForeshadowing: relevantFs,
+          canonicalFacts,
+          recentSummaries: allSummaries.slice(-6),
+          previousChapterTail,
+          historyHits,
+          rollingBanlist,
+          previousDraft: existingBody,
+          lintReport: preLint,
+          criticReview: existingReview?.criticReview,
+          narrativeMode: config.style.narrativeMode,
+          closingContext,
+          customRevisionFeedback: instruction,
+          onStreamDelta: (delta, accumulated) => {
+            rewriteStreamChars = accumulated.length;
+            emit({
+              type: "text_stream_delta",
+              chapterNumber,
+              stage: "DRAFT",
+              delta,
+              accumulatedChars: accumulated.length,
+            });
+          },
+        });
+        updatedBody = revised.body;
+      } finally {
+        emit({
+          type: "text_stream_end",
+          chapterNumber,
+          stage: "DRAFT",
+          totalChars: rewriteStreamChars,
+        });
+      }
 
       const draftLint = lintChapter({
         body: updatedBody,

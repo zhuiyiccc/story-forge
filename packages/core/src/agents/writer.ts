@@ -50,6 +50,7 @@ export interface DraftChapterInput {
   narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
+  onStreamDelta?: (delta: string, accumulated: string) => void;
 }
 
 export interface ReviseChapterInput extends DraftChapterInput {
@@ -129,6 +130,7 @@ export async function draftChapter(
       },
     ],
     label: `writer:draft:ch-${input.beats.chapterNumber}`,
+    ...(input.onStreamDelta ? { stream: true, onDelta: input.onStreamDelta } : {}),
   });
 
   return {
@@ -243,6 +245,7 @@ export async function reviseChapter(
       },
     ],
     label: `writer:revise:ch-${input.beats.chapterNumber}`,
+    ...(input.onStreamDelta ? { stream: true, onDelta: input.onStreamDelta } : {}),
   });
 
   return {

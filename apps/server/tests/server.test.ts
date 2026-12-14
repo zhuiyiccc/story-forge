@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   createDefaultNovelConfig,
+  type LLMCallResult,
+  type LLMGateway,
 } from "@story-forge/core";
 import { compareSemver, createServerApp } from "../src/app.js";
 import { JobManager } from "../src/job-manager.js";
@@ -1855,5 +1857,162 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(evalData.report.chaptersEvaluated).toBe(1);
     expect(evalData.report.consistency.styleReferenceEnabled).toBe(true);
     expect(evalData.markdown).toContain("质检雾港");
+  });
+
+  it("tracks JobManager livePreview without polluting replay buffer and supports inline-rewrite API", async () => {
+    // 1. JobManager live streaming preview & replay ring buffer isolation
+    const jm = new JobManager();
+    const receivedTypes: string[] = [];
+    const { unsubscribe } = jm.subscribe("stream-demo", (item) => {
+      receivedTypes.push(item.event.type);
+    });
+
+    let releaseRunner!: () => void;
+    const runnerGate = new Promise<void>((resolve) => {
+      releaseRunner = resolve;
+    });
+
+    jm.startJob("stream-demo", "run", async ({ emit }) => {
+      emit({ type: "stage_started", chapterNumber: 1, stage: "DRAFT" });
+      emit({
+        type: "text_stream_start",
+        chapterNumber: 1,
+        stage: "DRAFT",
+        label: "第 1 章初稿撰稿中",
+      });
+      emit({
+        type: "text_stream_delta",
+        chapterNumber: 1,
+        stage: "DRAFT",
+        delta: "海风拍在铁皮棚顶上。",
+        accumulatedChars: 10,
+      });
+      emit({
+        type: "text_stream_delta",
+        chapterNumber: 1,
+        stage: "DRAFT",
+        delta: "陈砚合上账本。",
+        accumulatedChars: 17,
+      });
+      await runnerGate;
+      emit({ type: "text_stream_end", chapterNumber: 1, stage: "DRAFT", totalChars: 17 });
+      emit({
+        type: "chapter_committed",
+        chapterNumber: 1,
+        title: "测试章",
+        wordCount: 17,
+        finalScore: 90,
+      });
+    });
+
+    // Wait briefly for runner to emit up to runnerGate
+    await new Promise((r) => setTimeout(r, 20));
+    const snapMid = jm.getSnapshot("stream-demo");
+    expect(snapMid?.livePreview?.streaming).toBe(true);
+    expect(snapMid?.livePreview?.text).toBe("海风拍在铁皮棚顶上。陈砚合上账本。");
+    expect(snapMid?.livePreview?.charCount).toBe(17);
+
+    // Late subscriber replay must NOT contain raw text_stream_delta events!
+    const lateSub = jm.subscribe("stream-demo", () => {});
+    expect(lateSub.replay.some((e) => e.event.type === "text_stream_delta")).toBe(false);
+    expect(lateSub.replay.some((e) => e.event.type === "stage_started")).toBe(true);
+    lateSub.unsubscribe();
+
+    releaseRunner();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(jm.getSnapshot("stream-demo")?.livePreview).toBeNull();
+    expect(receivedTypes).toContain("text_stream_delta");
+    unsubscribe();
+
+    // 2. Reader inline-rewrite API -> preview -> apply via PUT chapter -> diff recorded
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-inline-rewrite-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "inline-book");
+
+    const mockInlineGateway: LLMGateway = {
+      async complete(): Promise<LLMCallResult> {
+        return {
+          content:
+            "林彻用指腹擦去单据边角的潮渍，盯着三号泊位铁门内缓缓熄灭的冷库指示灯，低声道：“半小时前这里有人拉过电闸。”",
+          model: "mock-inline-editor",
+          promptTokens: 280,
+          cacheHitTokens: 0,
+          completionTokens: 52,
+          estimatedCostUsd: 0.0005,
+          durationMs: 18,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 280,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 52,
+        estimatedCostUsd: 0.0005,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      gatewayFactory: () => mockInlineGateway,
+    });
+
+    // Validation: custom mode requires instruction
+    const badRes = await app.request("/api/novels/inline-book/chapters/1/inline-rewrite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        selectedText: "林彻推开三号泊位的铁门，闻到浓重的海腥味。",
+        action: "custom",
+      }),
+    });
+    expect(badRes.status).toBe(400);
+
+    // Valid inline rewrite request
+    const chBefore = (await (
+      await app.request("/api/novels/inline-book/chapters/1")
+    ).json()) as { title: string; body: string };
+    const firstPara = chBefore.body.split(/\n+/).map((s) => s.trim()).find(Boolean)!;
+
+    const rewriteRes = await app.request("/api/novels/inline-book/chapters/1/inline-rewrite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        selectedText: firstPara,
+        action: "sensory",
+      }),
+    });
+    expect(rewriteRes.status).toBe(200);
+    const rewriteData = (await rewriteRes.json()) as {
+      ok: boolean;
+      originalText: string;
+      rewrittenText: string;
+      previewFullBody: string;
+      wordCountBefore: number;
+      wordCountAfter: number;
+    };
+    expect(rewriteData.ok).toBe(true);
+    expect(rewriteData.originalText).toBe(firstPara);
+    expect(rewriteData.rewrittenText).toContain("半小时前这里有人拉过电闸");
+    expect(rewriteData.previewFullBody).toContain(rewriteData.rewrittenText);
+
+    // Apply replacement via PUT chapter -> records chapter Diff & runs Linter
+    const saveRes = await app.request("/api/novels/inline-book/chapters/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: chBefore.title,
+        body: rewriteData.previewFullBody,
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+
+    const diffRes = await app.request("/api/novels/inline-book/chapters/1/diff");
+    expect(diffRes.status).toBe(200);
+    const diffData = (await diffRes.json()) as {
+      diff: { beforeBody: string; afterBody: string; source: string } | null;
+    };
+    expect(diffData.diff?.source).toBe("manual_edit");
+    expect(diffData.diff?.afterBody).toContain("半小时前这里有人拉过电闸");
   });
 });

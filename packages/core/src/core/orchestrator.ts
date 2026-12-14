@@ -657,67 +657,121 @@ export class StoryOrchestrator {
         if (attempt === 0 && cachedDraft && minStageOrder > STAGE_ORDER.DRAFT) {
           draftBody = cachedDraft;
         } else if (attempt === 0) {
-          const drafted = await draftChapter({
-            gateway: this.gateway,
-            worldBible,
-            styleGuide,
-            styleReference,
-            bookOutline,
-            volumeOutline,
-            volumeSummaries,
-            sagaSummaries,
-            worldLedger,
-            beats,
-            timeline,
-            characters,
-            relevantForeshadowing: relevantFs,
-            canonicalFacts,
-            recentSummaries: allSummaries.slice(-6),
-            previousChapterTail,
-            historyHits,
-            rollingBanlist,
-            narrativeMode: config.style.narrativeMode,
-            closingContext,
-            directorDirectivesText,
+          let streamedChars = 0;
+          this.emit({
+            type: "text_stream_start",
+            chapterNumber,
+            stage: "DRAFT",
+            attempt: attemptsUsed,
+            label: `第 ${chapterNumber} 章《${beats.title}》初稿撰稿中`,
           });
-          if (drafted.reasoning) {
-            await this.repo.writeReasoningLog(`writer-ch-${chapterNumber}-a1`, drafted.reasoning);
+          try {
+            const drafted = await draftChapter({
+              gateway: this.gateway,
+              worldBible,
+              styleGuide,
+              styleReference,
+              bookOutline,
+              volumeOutline,
+              volumeSummaries,
+              sagaSummaries,
+              worldLedger,
+              beats,
+              timeline,
+              characters,
+              relevantForeshadowing: relevantFs,
+              canonicalFacts,
+              recentSummaries: allSummaries.slice(-6),
+              previousChapterTail,
+              historyHits,
+              rollingBanlist,
+              narrativeMode: config.style.narrativeMode,
+              closingContext,
+              directorDirectivesText,
+              onStreamDelta: (delta, accumulated) => {
+                streamedChars = accumulated.length;
+                this.emit({
+                  type: "text_stream_delta",
+                  chapterNumber,
+                  stage: "DRAFT",
+                  delta,
+                  accumulatedChars: accumulated.length,
+                });
+              },
+            });
+            if (drafted.reasoning) {
+              await this.repo.writeReasoningLog(`writer-ch-${chapterNumber}-a1`, drafted.reasoning);
+            }
+            draftBody = drafted.body;
+          } finally {
+            this.emit({
+              type: "text_stream_end",
+              chapterNumber,
+              stage: "DRAFT",
+              totalChars: streamedChars,
+            });
           }
-          draftBody = drafted.body;
         } else {
-          const revised = await reviseChapter({
-            gateway: this.gateway,
-            worldBible,
-            styleGuide,
-            styleReference,
-            bookOutline,
-            volumeOutline,
-            volumeSummaries,
-            sagaSummaries,
-            worldLedger,
-            beats,
-            timeline,
-            characters,
-            relevantForeshadowing: relevantFs,
-            canonicalFacts,
-            recentSummaries: allSummaries.slice(-6),
-            previousChapterTail,
-            historyHits,
-            rollingBanlist,
-            previousDraft: draftBody,
-            lintReport,
-            criticReview,
-            narrativeMode: config.style.narrativeMode,
-            closingContext,
-            directorDirectivesText,
+          let streamedChars = 0;
+          this.emit({
+            type: "text_stream_start",
+            chapterNumber,
+            stage: "DRAFT",
+            attempt: attemptsUsed,
+            label: `第 ${chapterNumber} 章《${beats.title}》返工重写中 (第 ${attemptsUsed} 稿)`,
           });
-          if (revised.reasoning) {
-            await this.repo.writeReasoningLog(
-              `writer-revise-ch-${chapterNumber}-a${attemptsUsed}`,
-              revised.reasoning,
-            );
+          try {
+            const revised = await reviseChapter({
+              gateway: this.gateway,
+              worldBible,
+              styleGuide,
+              styleReference,
+              bookOutline,
+              volumeOutline,
+              volumeSummaries,
+              sagaSummaries,
+              worldLedger,
+              beats,
+              timeline,
+              characters,
+              relevantForeshadowing: relevantFs,
+              canonicalFacts,
+              recentSummaries: allSummaries.slice(-6),
+              previousChapterTail,
+              historyHits,
+              rollingBanlist,
+              previousDraft: draftBody,
+              lintReport,
+              criticReview,
+              narrativeMode: config.style.narrativeMode,
+              closingContext,
+              directorDirectivesText,
+              onStreamDelta: (delta, accumulated) => {
+                streamedChars = accumulated.length;
+                this.emit({
+                  type: "text_stream_delta",
+                  chapterNumber,
+                  stage: "DRAFT",
+                  delta,
+                  accumulatedChars: accumulated.length,
+                });
+              },
+            });
+            if (revised.reasoning) {
+              await this.repo.writeReasoningLog(
+                `writer-revise-ch-${chapterNumber}-a${attemptsUsed}`,
+                revised.reasoning,
+              );
+            }
+            draftBody = revised.body;
+          } finally {
+            this.emit({
+              type: "text_stream_end",
+              chapterNumber,
+              stage: "DRAFT",
+              totalChars: streamedChars,
+            });
           }
-          draftBody = revised.body;
         }
 
         await this.repo.writeTempFile(chapterNumber, "draft.md", draftBody);
@@ -909,18 +963,45 @@ export class StoryOrchestrator {
         });
       } else {
         this.emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
-        const polished = await polishChapter({
-          gateway: this.gateway,
-          beats,
-          characters,
-          draftBody,
-          lintReport,
-          criticReview,
-          rollingBanlist,
-          narrativeMode: config.style.narrativeMode,
-          styleReference,
-          directorInstruction: directorDirectivesText,
+        let polishStreamChars = 0;
+        this.emit({
+          type: "text_stream_start",
+          chapterNumber,
+          stage: "POLISH",
+          label: `第 ${chapterNumber} 章《${beats.title}》LineEditor 手术级精修中`,
         });
+        let polished: Awaited<ReturnType<typeof polishChapter>>;
+        try {
+          polished = await polishChapter({
+            gateway: this.gateway,
+            beats,
+            characters,
+            draftBody,
+            lintReport,
+            criticReview,
+            rollingBanlist,
+            narrativeMode: config.style.narrativeMode,
+            styleReference,
+            directorInstruction: directorDirectivesText,
+            onStreamDelta: (delta, accumulated) => {
+              polishStreamChars = accumulated.length;
+              this.emit({
+                type: "text_stream_delta",
+                chapterNumber,
+                stage: "POLISH",
+                delta,
+                accumulatedChars: accumulated.length,
+              });
+            },
+          });
+        } finally {
+          this.emit({
+            type: "text_stream_end",
+            chapterNumber,
+            stage: "POLISH",
+            totalChars: polishStreamChars,
+          });
+        }
         if (polished.reasoning) {
           await this.repo.writeReasoningLog(`line-editor-ch-${chapterNumber}`, polished.reasoning);
         }
@@ -975,17 +1056,45 @@ export class StoryOrchestrator {
             beatCoverage: criticReview.beatCoverage,
             revisionInstructions: "",
           };
-          const cleaned = await polishChapter({
-            gateway: this.gateway,
-            beats,
-            characters,
-            draftBody: candidateBody,
-            lintReport: candidateLint,
-            criticReview: cleanupCritic,
-            rollingBanlist,
-            narrativeMode: config.style.narrativeMode,
-            styleReference,
+          let cleanupStreamChars = 0;
+          this.emit({
+            type: "text_stream_start",
+            chapterNumber,
+            stage: "POLISH",
+            attempt: 2,
+            label: `第 ${chapterNumber} 章《${beats.title}》二轮精修清理中`,
           });
+          let cleaned: Awaited<ReturnType<typeof polishChapter>>;
+          try {
+            cleaned = await polishChapter({
+              gateway: this.gateway,
+              beats,
+              characters,
+              draftBody: candidateBody,
+              lintReport: candidateLint,
+              criticReview: cleanupCritic,
+              rollingBanlist,
+              narrativeMode: config.style.narrativeMode,
+              styleReference,
+              onStreamDelta: (delta, accumulated) => {
+                cleanupStreamChars = accumulated.length;
+                this.emit({
+                  type: "text_stream_delta",
+                  chapterNumber,
+                  stage: "POLISH",
+                  delta,
+                  accumulatedChars: accumulated.length,
+                });
+              },
+            });
+          } finally {
+            this.emit({
+              type: "text_stream_end",
+              chapterNumber,
+              stage: "POLISH",
+              totalChars: cleanupStreamChars,
+            });
+          }
           const cleanedWords = countChineseWords(cleaned.body);
           const cleanedLint = lintChapter({
             body: cleaned.body,

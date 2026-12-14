@@ -788,4 +788,141 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("创作台实时写作直播流（SSE Token Streaming）与阅读器段落 AI 局部精修替换闭环", async ({
+    page,
+    request,
+  }) => {
+    const errors = trackPageErrors(page);
+
+    // 1. Live Token Streaming Preview in RunConsoleView via SSE stream
+    const now = new Date().toISOString();
+    await page.route("**/api/novels/e2e-starlight/stream", async (route) => {
+      const ssePayload = [
+        `event: snapshot\ndata: ${JSON.stringify({
+          job: {
+            jobId: "job-stream-e2e",
+            slug: "e2e-starlight",
+            kind: "run",
+            status: "running",
+            startedAt: now,
+            targetChapters: 1,
+            stopRequested: false,
+            livePreview: {
+              chapterNumber: 2,
+              stage: "DRAFT",
+              label: "第 2 章《暗潮星图》初稿撰稿中",
+              text: "舷窗外漂浮着碎裂的太阳能帆板，告警灯把走廊染成暗红。",
+              charCount: 26,
+              streaming: true,
+              updatedAt: now,
+            },
+          },
+        })}\n\n`,
+        `event: engine\ndata: ${JSON.stringify({
+          seq: 1,
+          jobId: "job-stream-e2e",
+          timestamp: now,
+          event: { type: "stage_started", chapterNumber: 2, stage: "DRAFT", attempt: 1 },
+        })}\n\n`,
+        `event: engine\ndata: ${JSON.stringify({
+          seq: 2,
+          jobId: "job-stream-e2e",
+          timestamp: now,
+          event: {
+            type: "text_stream_delta",
+            chapterNumber: 2,
+            stage: "DRAFT",
+            delta: "\n\n舰长伸手按住颤抖的操舵杆，声音低得几乎听不见。",
+            accumulatedChars: 49,
+          },
+        })}\n\n`,
+      ].join("");
+
+      await route.fulfill({
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+        },
+        body: ssePayload,
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《星港回响》" }).click();
+    await page.getByRole("button", { name: "自动创作" }).click();
+
+    const previewCard = page.getByTestId("live-stream-preview");
+    await expect(previewCard).toBeVisible();
+    await expect(previewCard.getByText("实时写作直播")).toBeVisible();
+    await expect(previewCard.getByText("正文起草 DRAFT")).toBeVisible();
+    await expect(previewCard.getByText("49 字")).toBeVisible();
+    await expect(previewCard.getByText(/舷窗外漂浮着碎裂的太阳能帆板/)).toBeVisible();
+    await expect(previewCard.getByText(/舰长伸手按住颤抖的操舵杆/)).toBeVisible();
+
+    await page.unroute("**/api/novels/e2e-starlight/stream");
+
+    // 2. Reader Inline AI Co-Writing on 《雾港测试卷》
+    await request.put("/api/novels/e2e-harbor/reading-progress", {
+      data: { chapterNumber: 1, chapterTitle: "三箱轴承", scrollPercent: 0, paragraphIndex: 0 },
+    });
+
+    await page.route("**/api/novels/e2e-harbor/chapters/1/inline-rewrite", async (route) => {
+      const reqBody = route.request().postDataJSON() as { selectedText: string; action: string };
+      const chRes = await request.get("/api/novels/e2e-harbor/chapters/1");
+      const chData = (await chRes.json()) as { body: string };
+      const start = chData.body.indexOf(reqBody.selectedText);
+      const rewritten =
+        "潮湿的海风裹着铁锈味贴着水泥地面扫过，走廊尽头那盏白炽灯嗡嗡发黄。陈砚把硬皮笔记本摊在膝头，指腹按住装卸工换班记录上那道突兀的蓝笔改痕。";
+      const previewFullBody =
+        start >= 0
+          ? chData.body.slice(0, start) + rewritten + chData.body.slice(start + reqBody.selectedText.length)
+          : `${rewritten}\n\n${chData.body}`;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          chapterNumber: 1,
+          action: reqBody.action,
+          originalText: reqBody.selectedText,
+          rewrittenText: rewritten,
+          startOffset: Math.max(0, start),
+          endOffset: Math.max(0, start) + reqBody.selectedText.length,
+          wordCountBefore: reqBody.selectedText.length,
+          wordCountAfter: rewritten.length,
+          previewFullBody,
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByRole("heading", { name: "第1章 三箱轴承" })).toBeVisible();
+
+    // Trigger inline rewrite on paragraph 1
+    const firstParaBtn = page.getByRole("button", { name: "局部精修第1段" });
+    await firstParaBtn.click({ force: true });
+    await expect(page.getByRole("dialog", { name: "AI 局部精修" })).toBeVisible();
+
+    await page.getByRole("button", { name: /扩写细节/ }).click();
+    await expect(page.getByText(/AI 改写建议/)).toBeVisible();
+    await expect(
+      page.locator("textarea").filter({ hasText: /指腹按住装卸工换班记录/ }),
+    ).toBeVisible();
+
+    const savePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/chapters/1") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "应用替换并质检" }).click();
+    expect((await savePromise).status()).toBe(200);
+
+    await expect(page.getByText(/已完成 AI 局部精修替换/)).toBeVisible();
+    await expect(page.getByText(/指腹按住装卸工换班记录上那道突兀的蓝笔改痕/)).toBeVisible();
+    await expect(page.getByTitle(/查看本章精修 \/ 修改前后的逐字 Diff 对比/)).toBeVisible();
+
+    await page.unroute("**/api/novels/e2e-harbor/chapters/1/inline-rewrite");
+    expect(errors).toEqual([]);
+  });
 });

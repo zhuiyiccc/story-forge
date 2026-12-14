@@ -24,6 +24,7 @@ export interface PolishChapterInput {
   narrativeMode?: NarrativeMode;
   styleReference?: StyleReferenceProfile | null;
   directorInstruction?: string;
+  onStreamDelta?: (delta: string, accumulated: string) => void;
 }
 
 function cleanPolishedOutput(raw: string): string {
@@ -134,6 +135,7 @@ export async function polishChapter(
       { role: "user", content: userPrompt },
     ],
     label: `lineEditor:ch-${input.beats.chapterNumber}`,
+    ...(input.onStreamDelta ? { stream: true, onDelta: input.onStreamDelta } : {}),
   });
 
   return {

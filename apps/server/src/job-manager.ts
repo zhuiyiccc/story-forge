@@ -23,6 +23,17 @@ export interface BufferedEvent {
   event: ServerStreamEvent;
 }
 
+export interface LiveStreamPreview {
+  chapterNumber: number;
+  stage: "DRAFT" | "POLISH";
+  attempt?: number;
+  label?: string;
+  text: string;
+  charCount: number;
+  streaming: boolean;
+  updatedAt: string;
+}
+
 export interface NovelJobSnapshot {
   jobId: string;
   slug: string;
@@ -33,6 +44,7 @@ export interface NovelJobSnapshot {
   error?: string;
   targetChapters?: number;
   stopRequested: boolean;
+  livePreview?: LiveStreamPreview | null;
 }
 
 type Subscriber = (item: BufferedEvent) => void;
@@ -47,6 +59,14 @@ interface InternalJobState {
 }
 
 const MAX_BUFFERED_EVENTS = 300;
+const MAX_LIVE_PREVIEW_CHARS = 60_000;
+
+function cloneSnapshot(snapshot: NovelJobSnapshot): NovelJobSnapshot {
+  return {
+    ...snapshot,
+    livePreview: snapshot.livePreview ? { ...snapshot.livePreview } : snapshot.livePreview,
+  };
+}
 
 export class JobManager {
   private readonly jobs = new Map<string, InternalJobState>();
@@ -68,7 +88,7 @@ export class JobManager {
 
   getSnapshot(slug: string): NovelJobSnapshot | null {
     const state = this.jobs.get(slug);
-    return state ? { ...state.snapshot } : null;
+    return state ? cloneSnapshot(state.snapshot) : null;
   }
 
   isRunning(slug: string): boolean {
@@ -76,7 +96,7 @@ export class JobManager {
   }
 
   listSnapshots(): NovelJobSnapshot[] {
-    return Array.from(this.jobs.values()).map((j) => ({ ...j.snapshot }));
+    return Array.from(this.jobs.values()).map((j) => cloneSnapshot(j.snapshot));
   }
 
   startJob(
@@ -173,7 +193,7 @@ export class JobManager {
       }
     })();
 
-    return { ...state.snapshot };
+    return cloneSnapshot(state.snapshot);
   }
 
   requestStop(slug: string, force = false): boolean {
@@ -238,18 +258,83 @@ export class JobManager {
   }
 
   private pushEvent(state: InternalJobState, event: ServerStreamEvent): void {
+    const now = new Date().toISOString();
+    const isTransientStreamEvent =
+      event.type === "text_stream_start" ||
+      event.type === "text_stream_delta" ||
+      event.type === "text_stream_end";
+
+    if (event.type === "text_stream_start") {
+      state.snapshot.livePreview = {
+        chapterNumber: event.chapterNumber,
+        stage: event.stage,
+        attempt: event.attempt,
+        label: event.label,
+        text: "",
+        charCount: 0,
+        streaming: true,
+        updatedAt: now,
+      };
+    } else if (event.type === "text_stream_delta") {
+      const cur = state.snapshot.livePreview;
+      if (
+        !cur ||
+        cur.chapterNumber !== event.chapterNumber ||
+        cur.stage !== event.stage
+      ) {
+        state.snapshot.livePreview = {
+          chapterNumber: event.chapterNumber,
+          stage: event.stage,
+          text: event.delta.slice(-MAX_LIVE_PREVIEW_CHARS),
+          charCount: event.accumulatedChars,
+          streaming: true,
+          updatedAt: now,
+        };
+      } else {
+        const nextText = cur.text + event.delta;
+        cur.text =
+          nextText.length > MAX_LIVE_PREVIEW_CHARS
+            ? nextText.slice(-MAX_LIVE_PREVIEW_CHARS)
+            : nextText;
+        cur.charCount = event.accumulatedChars;
+        cur.streaming = true;
+        cur.updatedAt = now;
+      }
+    } else if (event.type === "text_stream_end") {
+      if (state.snapshot.livePreview) {
+        state.snapshot.livePreview.streaming = false;
+        if (event.totalChars > 0) {
+          state.snapshot.livePreview.charCount = event.totalChars;
+        }
+        state.snapshot.livePreview.updatedAt = now;
+      }
+    } else if (
+      event.type === "chapter_started" ||
+      event.type === "chapter_committed" ||
+      event.type === "chapter_revised" ||
+      event.type === "job_finished"
+    ) {
+      state.snapshot.livePreview = null;
+    }
+
     const seq = this.allocateSeq(state.snapshot.slug);
     state.nextSeq = seq + 1;
     const item: BufferedEvent = {
       seq,
       jobId: state.snapshot.jobId,
-      timestamp: new Date().toISOString(),
+      timestamp: now,
       event,
     };
-    state.events.push(item);
-    if (state.events.length > MAX_BUFFERED_EVENTS) {
-      state.events.shift();
+
+    // Keep raw token stream chunks out of the 300-event milestone replay ring buffer;
+    // reconnecting clients receive the accumulated livePreview via the SSE snapshot event.
+    if (!isTransientStreamEvent) {
+      state.events.push(item);
+      if (state.events.length > MAX_BUFFERED_EVENTS) {
+        state.events.shift();
+      }
     }
+
     for (const sub of state.subscribers) {
       try {
         sub(item);

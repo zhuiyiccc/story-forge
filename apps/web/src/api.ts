@@ -33,9 +33,12 @@ import type {
   SerialMode,
   StoryProposalItem,
   StreamBufferedEvent,
+  StyleReferenceProfileData,
   TtsProtocol,
   TtsSettingsData,
   UpdateCheckResult,
+  VoiceCastConfigData,
+  VoiceCastPayload,
   WorldLedgerData,
 } from "./types";
 
@@ -547,6 +550,49 @@ export const api = {
         method: "PUT",
         body: JSON.stringify(payload),
       },
+    ),
+
+  getStyleReference: (slug: string) =>
+    requestJson<{ profile: StyleReferenceProfileData }>(
+      `/api/novels/${encodeURIComponent(slug)}/style-reference`,
+    ),
+
+  saveStyleReference: (slug: string, profile: StyleReferenceProfileData) =>
+    requestJson<{ ok: boolean; profile: StyleReferenceProfileData }>(
+      `/api/novels/${encodeURIComponent(slug)}/style-reference`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ profile }),
+      },
+    ),
+
+  analyzeStyleReference: (
+    slug: string,
+    payload: { mode: "deterministic" | "llm"; profile?: StyleReferenceProfileData },
+  ) =>
+    requestJson<{ ok: boolean; profile: StyleReferenceProfileData }>(
+      `/api/novels/${encodeURIComponent(slug)}/style-reference/analyze`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  getVoiceCast: (slug: string) =>
+    requestJson<VoiceCastPayload>(`/api/novels/${encodeURIComponent(slug)}/voice-cast`),
+
+  saveVoiceCast: (slug: string, voiceCast: VoiceCastConfigData) =>
+    requestJson<{ ok: boolean; voiceCast: VoiceCastConfigData }>(
+      `/api/novels/${encodeURIComponent(slug)}/voice-cast`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ voiceCast }),
+      },
+    ),
+
+  getNovelEval: (slug: string) =>
+    requestJson<{ report: Record<string, unknown>; markdown: string }>(
+      `/api/novels/${encodeURIComponent(slug)}/eval`,
     ),
 
   extendNovel: (

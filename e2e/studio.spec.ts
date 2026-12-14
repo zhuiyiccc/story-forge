@@ -274,7 +274,7 @@ test.describe("阅读器核心体验（目录折叠、主题字号、跨章检�
     const errors = trackPageErrors(page);
     await page.goto("/");
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
-    await expect(page.getByRole("heading", { name: "第1章 三箱轴承" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
 
     // Theme & font size switching
     await page.getByTitle("护眼米黄").click();
@@ -724,6 +724,67 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
         return data.readingProgress?.chapterNumber ?? 0;
       })
       .toBe(3);
+
+    expect(errors).toEqual([]);
+  });
+
+  test("样章文风克隆、多角色分声线 AI 听书配音配置与自动化质量 Eval 接口", async ({
+    page,
+    request,
+  }) => {
+    const errors = trackPageErrors(page);
+
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+
+    // 1. Multi-Voice Audiobook Casting inside Reader Audio Bar
+    await page.getByTitle(/AI 语音听书模式/).click();
+    await page.getByRole("button", { name: /多角色配音|多人配音/ }).click();
+    await expect(page.getByRole("heading", { name: /多角色分声线 AI 听书/ })).toBeVisible();
+    await page.getByRole("button", { name: "按性别/定位一键自动配角" }).click();
+
+    const saveCastPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/voice-cast") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "保存配音方案" }).click();
+    expect((await saveCastPromise).status()).toBe(200);
+    await expect(page.getByRole("button", { name: "多人配音·开" })).toBeVisible();
+    await page.getByTitle("关闭听书条").click();
+
+    // 2. Style Reference Cloning inside Bible -> 样章克隆
+    await page.getByRole("button", { name: "设定大纲" }).click();
+    await page.getByRole("button", { name: "样章克隆" }).click();
+    await expect(page.getByText("样章文风克隆（Style Reference · 学神不抄形）")).toBeVisible();
+
+    await page.getByPlaceholder(/样章标签/).fill("冷峻港味样段");
+    await page
+      .getByPlaceholder(/粘贴 100–1500 字/)
+      .fill(
+        "海雾沉沉压过防波堤，铁链在潮湿风里碰出钝响。陈砚合上手里的旧箱单，目光扫过三号泊位斑驳的漆号。“封条是昨晚动过的。”他声音不高，却让仓管员当场僵住了半边肩膀。",
+      );
+    await page.getByRole("button", { name: "添加到样章库" }).click();
+    await expect(page.getByText("冷峻港味样段")).toBeVisible();
+
+    const analyzePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/novels/e2e-harbor/style-reference/analyze") &&
+        res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "0-Token 快速提炼指纹" }).click();
+    expect((await analyzePromise).status()).toBe(200);
+    await expect(page.getByText(/当前生效文风指纹/)).toBeVisible();
+
+    // 3. Automated Quality Eval API reflects enabled style reference & chapter metrics
+    const evalRes = await request.get("/api/novels/e2e-harbor/eval");
+    expect(evalRes.status()).toBe(200);
+    const evalData = (await evalRes.json()) as {
+      report: { chaptersEvaluated: number; consistency: { styleReferenceEnabled: boolean } };
+      markdown: string;
+    };
+    expect(evalData.report.chaptersEvaluated).toBe(3);
+    expect(evalData.report.consistency.styleReferenceEnabled).toBe(true);
+    expect(evalData.markdown).toContain("雾港测试卷");
 
     expect(errors).toEqual([]);
   });

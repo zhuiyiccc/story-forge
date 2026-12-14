@@ -44,6 +44,8 @@ import type {
   LintReport,
   ReadingProgress,
   ReadingTheme,
+  VoiceCastCharacterHint,
+  VoiceCastConfigData,
 } from "../types";
 import { BookSearchModal } from "./BookSearchModal";
 import { MediaStudioModal } from "./MediaStudioModal";
@@ -57,6 +59,7 @@ import {
 import { ReaderTocDesktopSidebar, ReaderTocMobileDrawer } from "./reader/ReaderTocPanel";
 import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { ReaderAudioBar } from "./reader/ReaderAudioBar";
+import { VoiceCastModal } from "./reader/VoiceCastModal";
 
 interface ReaderViewProps {
   slug: string;
@@ -124,6 +127,9 @@ export function ReaderView({
   const [showMediaModal, setShowMediaModal] = useState(false);
   const [showImageSettingsModal, setShowImageSettingsModal] = useState(false);
   const [showTtsSettingsModal, setShowTtsSettingsModal] = useState(false);
+  const [showVoiceCastModal, setShowVoiceCastModal] = useState(false);
+  const [voiceCast, setVoiceCast] = useState<VoiceCastConfigData | null>(null);
+  const [voiceCharacters, setVoiceCharacters] = useState<VoiceCastCharacterHint[]>([]);
   const [dismissedVoiceTip, setDismissedVoiceTip] = useState(false);
   const [loadedFromOffline, setLoadedFromOffline] = useState(false);
   const [offlineCachingProgress, setOfflineCachingProgress] = useState<{
@@ -659,12 +665,31 @@ export function ReaderView({
     }
   }, [nextCh, navigateToChapter]);
 
+  useEffect(() => {
+    if (isOffline) return;
+    let cancelled = false;
+    api
+      .getVoiceCast(slug)
+      .then((res) => {
+        if (!cancelled) {
+          setVoiceCast(res.voiceCast);
+          setVoiceCharacters(res.characters);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, isOffline]);
+
   const speech = useSpeechReader({
     bookTitle: title,
     chapterKey: `${slug}:${detail?.chapterNumber ?? selectedChapter}`,
     chapterTitle: detail ? `第${detail.chapterNumber}章 ${detail.title}` : `第${selectedChapter}章`,
     paragraphs,
     hasNextChapter: Boolean(nextCh),
+    voiceCast,
+    characters: voiceCharacters,
     onRequestNextChapter: handleRequestNextChapter,
   });
 
@@ -1384,8 +1409,11 @@ export function ReaderView({
           paragraphsCount={paragraphs.length}
           speech={speech}
           palette={palette}
+          multiVoiceEnabled={Boolean(voiceCast?.enabled)}
+          isOffline={isOffline}
           dismissedVoiceTip={dismissedVoiceTip}
           onDismissVoiceTip={() => setDismissedVoiceTip(true)}
+          onOpenVoiceCast={() => setShowVoiceCastModal(true)}
           onOpenTtsSettings={() => setShowTtsSettingsModal(true)}
           onClose={() => {
             speech.stop();
@@ -1489,6 +1517,18 @@ export function ReaderView({
         onChanged={() => {
           setShowImageSettingsModal(false);
           setShowMediaModal(true);
+        }}
+      />
+
+      {/* Multi-Voice Audiobook Casting Modal */}
+      <VoiceCastModal
+        open={showVoiceCastModal}
+        slug={slug}
+        bookTitle={title}
+        onClose={() => setShowVoiceCastModal(false)}
+        onSaved={(nextCast, chars) => {
+          setVoiceCast(nextCast);
+          setVoiceCharacters(chars);
         }}
       />
 

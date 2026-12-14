@@ -14,7 +14,10 @@ import {
   StyleConfigSchema,
   buildDynamicRollingBanlist,
   createDefaultNovelConfig,
+  evaluateNovelRepository,
   extractEntityWhitelist,
+  formatMultiNovelComparisonMarkdown,
+  formatNovelEvalMarkdown,
   generateStoryProposals,
   lintChapter,
 } from "@story-forge/core";
@@ -732,6 +735,44 @@ program
       console.log(
         `  - [${f.id}/${f.category}/${badge}] (第${f.sourceChapter}章) ${f.fact}${f.supersededNote ? `（已更新：${f.supersededNote}）` : ""}`,
       );
+    }
+  });
+
+program
+  .command("eval")
+  .description("零成本自动化评测单本或多本小说的文风去 AI 味、长程一致性、节奏与成本基线")
+  .argument("<projectDirs...>", "一个或多个小说项目目录路径")
+  .option("--json", "输出结构化 JSON 格式报告")
+  .option("--out <file>", "将评测报告写入指定文件")
+  .action(async (projectDirArgs: string[], opts) => {
+    const reports = [];
+    for (const dirArg of projectDirArgs) {
+      const repo = new FileSystemNovelRepository(path.resolve(dirArg));
+      if (!(await repo.exists())) {
+        console.error(pc.yellow(`跳过 ${dirArg}：未找到 novel.config.yaml`));
+        continue;
+      }
+      reports.push(await evaluateNovelRepository(repo));
+    }
+    if (reports.length === 0) {
+      console.error(pc.red("未找到可评测的有效墨工坊项目目录。"));
+      process.exitCode = 1;
+      return;
+    }
+    const output = opts.json
+      ? JSON.stringify(reports.length === 1 ? reports[0] : reports, null, 2) + "\n"
+      : reports.length === 1
+        ? formatNovelEvalMarkdown(reports[0]!)
+        : formatMultiNovelComparisonMarkdown(reports) +
+          "\n---\n\n" +
+          reports.map((r) => formatNovelEvalMarkdown(r)).join("\n---\n\n");
+
+    if (opts.out) {
+      const absOut = path.resolve(String(opts.out));
+      await fs.writeFile(absOut, output, "utf8");
+      console.log(pc.green(`✔ 已生成质量评测报告（共 ${reports.length} 本）→ ${absOut}`));
+    } else {
+      process.stdout.write(output);
     }
   });
 

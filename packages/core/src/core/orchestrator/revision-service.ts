@@ -225,6 +225,7 @@ export async function executeReviseCommittedChapter(
   const volumeOutline = await ensureVolumeOutline(config, volumeNumber);
   const worldBible = await repo.readWorldBible();
   const styleGuide = await repo.readStyleGuide();
+  const styleReference = await repo.readStyleReference();
   const bookOutline = await repo.readBookOutline();
   const volumeSummaries = await repo.readVolumeSummaries();
   const sagaSummaries = await repo.readSagaSummaries();
@@ -339,6 +340,7 @@ export async function executeReviseCommittedChapter(
         criticReview: baseCritic,
         rollingBanlist,
         narrativeMode: config.style.narrativeMode,
+        styleReference,
         directorInstruction: instruction,
       });
       updatedBody = polished.body;
@@ -363,6 +365,7 @@ export async function executeReviseCommittedChapter(
         gateway,
         worldBible,
         styleGuide,
+        styleReference,
         bookOutline,
         volumeOutline,
         volumeSummaries,
@@ -400,6 +403,7 @@ export async function executeReviseCommittedChapter(
         gateway,
         worldBible,
         styleGuide,
+        styleReference,
         bookOutline,
         volumeOutline,
         volumeSummaries,

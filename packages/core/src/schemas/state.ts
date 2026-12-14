@@ -256,6 +256,65 @@ export const InitialProjectBundleSchema = z.object({
   whitelistEntities: z.array(z.string()).default([]),
 });
 
+export const StyleReferenceIntensitySchema = z.enum(["subtle", "balanced", "strong"]);
+
+export const StyleReferenceMetricsSchema = z.object({
+  wordCount: z.number().int().nonnegative(),
+  avgSentenceLength: z.number().nonnegative(),
+  shortSentenceRatio: z.number().min(0).max(1),
+  dialogueRatio: z.number().min(0).max(1),
+  avgParagraphLength: z.number().nonnegative(),
+});
+
+export const StyleReferenceSampleSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(80),
+  excerpt: z.string().min(40).max(4000),
+  metrics: StyleReferenceMetricsSchema.optional(),
+});
+
+export const StyleReferenceFingerprintSchema = z.object({
+  sentenceRhythm: z.string().min(1).max(300),
+  dictionTexture: z.string().min(1).max(300),
+  dialogueStyle: z.string().min(1).max(300),
+  narrativeDistance: z.string().min(1).max(300),
+  doList: z.array(z.string().min(1).max(160)).max(8).default([]),
+  avoidList: z.array(z.string().min(1).max(160)).max(8).default([]),
+  source: z.enum(["deterministic", "llm"]).default("deterministic"),
+  analyzedAt: z.string(),
+});
+
+export const StyleReferenceProfileSchema = z.object({
+  enabled: z.boolean().default(false),
+  intensity: StyleReferenceIntensitySchema.default("balanced"),
+  samples: z.array(StyleReferenceSampleSchema).max(3).default([]),
+  fingerprint: StyleReferenceFingerprintSchema.optional(),
+  updatedAt: z.string(),
+});
+
+export const VoiceCastEntrySchema = z.object({
+  voice: z.string().min(1).max(200),
+  speed: z.number().min(0.6).max(2.0).optional(),
+  instructions: z.string().max(400).optional(),
+});
+
+export const VoiceCastConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  narratorVoice: z.string().max(200).default(""),
+  defaultMaleVoice: z.string().max(200).optional(),
+  defaultFemaleVoice: z.string().max(200).optional(),
+  characterVoices: z.record(z.string(), VoiceCastEntrySchema).default({}),
+  updatedAt: z.string(),
+});
+
+export type StyleReferenceIntensity = z.infer<typeof StyleReferenceIntensitySchema>;
+export type StyleReferenceMetrics = z.infer<typeof StyleReferenceMetricsSchema>;
+export type StyleReferenceSample = z.infer<typeof StyleReferenceSampleSchema>;
+export type StyleReferenceFingerprint = z.infer<typeof StyleReferenceFingerprintSchema>;
+export type StyleReferenceProfile = z.infer<typeof StyleReferenceProfileSchema>;
+export type VoiceCastEntry = z.infer<typeof VoiceCastEntrySchema>;
+export type VoiceCastConfig = z.infer<typeof VoiceCastConfigSchema>;
+
 export type DirectorNoteScope = z.infer<typeof DirectorNoteScopeSchema>;
 export type DirectorNote = z.infer<typeof DirectorNoteSchema>;
 export type CanonicalFactCategory = z.infer<typeof CanonicalFactCategorySchema>;

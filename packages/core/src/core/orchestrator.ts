@@ -344,6 +344,7 @@ export class StoryOrchestrator {
     let volumeOutline = await this.ensureVolumeOutline(config, volumeNumber);
     const worldBible = await this.repo.readWorldBible();
     const styleGuide = await this.repo.readStyleGuide();
+    const styleReference = await this.repo.readStyleReference();
     const bookOutline = await this.repo.readBookOutline();
     const volumeSummaries = await this.repo.readVolumeSummaries();
     const sagaSummaries = await this.repo.readSagaSummaries();
@@ -507,6 +508,7 @@ export class StoryOrchestrator {
         config,
         worldBible,
         styleGuide,
+        styleReference,
         bookOutline,
         volumeOutline,
         volumeSummaries,
@@ -659,6 +661,7 @@ export class StoryOrchestrator {
             gateway: this.gateway,
             worldBible,
             styleGuide,
+            styleReference,
             bookOutline,
             volumeOutline,
             volumeSummaries,
@@ -686,6 +689,7 @@ export class StoryOrchestrator {
             gateway: this.gateway,
             worldBible,
             styleGuide,
+            styleReference,
             bookOutline,
             volumeOutline,
             volumeSummaries,
@@ -758,6 +762,7 @@ export class StoryOrchestrator {
           gateway: this.gateway,
           worldBible,
           styleGuide,
+          styleReference,
           bookOutline,
           volumeOutline,
           volumeSummaries,
@@ -913,6 +918,7 @@ export class StoryOrchestrator {
           criticReview,
           rollingBanlist,
           narrativeMode: config.style.narrativeMode,
+          styleReference,
           directorInstruction: directorDirectivesText,
         });
         if (polished.reasoning) {
@@ -978,6 +984,7 @@ export class StoryOrchestrator {
             criticReview: cleanupCritic,
             rollingBanlist,
             narrativeMode: config.style.narrativeMode,
+            styleReference,
           });
           const cleanedWords = countChineseWords(cleaned.body);
           const cleanedLint = lintChapter({

@@ -11,8 +11,16 @@ import {
   ProviderConfigSchema,
   StoryOrchestrator,
   StoryProposalSchema,
+  StyleReferenceProfileSchema,
+  VoiceCastConfigSchema,
+  analyzeStyleSamplesDeterministic,
+  analyzeStyleSamplesWithLLM,
+  autoSuggestVoiceCast,
   createDefaultNovelConfig,
+  enrichStyleReferenceSamples,
+  evaluateNovelRepository,
   extractEntityWhitelist,
+  formatNovelEvalMarkdown,
   generateStoryProposals,
   lintChapter,
   packZip,
@@ -1011,6 +1019,153 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     });
     await repo.writeConfig(nextConfig);
     return c.json({ ok: true, style: nextConfig.style });
+  });
+
+  // 8c-2. Style Reference Cloning (reference excerpts & authorial style fingerprint)
+  app.get("/api/novels/:slug/style-reference", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const profile = await repo.readStyleReference();
+    return c.json({ profile });
+  });
+
+  app.put("/api/novels/:slug/style-reference", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改参考样章文风" }, 409);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const candidate = (raw?.profile ?? raw) as Record<string, unknown> | null;
+    const parsed = StyleReferenceProfileSchema.safeParse({
+      ...(candidate ?? {}),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parsed.success) {
+      return c.json({ error: "样章文风配置校验失败", details: parsed.error.issues }, 400);
+    }
+    const enrichedSamples = enrichStyleReferenceSamples(parsed.data.samples);
+    const fingerprint =
+      parsed.data.fingerprint ??
+      (enrichedSamples.length > 0 ? analyzeStyleSamplesDeterministic(enrichedSamples) : undefined);
+    const nextProfile = {
+      ...parsed.data,
+      samples: enrichedSamples,
+      fingerprint,
+      updatedAt: new Date().toISOString(),
+    };
+    await repo.writeStyleReference(nextProfile);
+    return c.json({ ok: true, profile: nextProfile });
+  });
+
+  app.post("/api/novels/:slug/style-reference/analyze", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const raw = (await c.req.json().catch(() => ({}))) as {
+      mode?: "deterministic" | "llm";
+      profile?: unknown;
+    };
+    const mode = raw.mode === "llm" ? "llm" : "deterministic";
+    const existing = await repo.readStyleReference();
+    const sourceProfile = raw.profile
+      ? StyleReferenceProfileSchema.safeParse({
+          ...(raw.profile as Record<string, unknown>),
+          updatedAt: new Date().toISOString(),
+        })
+      : { success: true as const, data: existing };
+    if (!sourceProfile.success) {
+      return c.json({ error: "样章数据格式有误", details: sourceProfile.error.issues }, 400);
+    }
+    const enrichedSamples = enrichStyleReferenceSamples(sourceProfile.data.samples);
+    if (enrichedSamples.length === 0) {
+      return c.json({ error: "请先添加至少一段 40 字以上的参考样章后再提炼文风指纹" }, 400);
+    }
+    try {
+      let fingerprint;
+      if (mode === "llm") {
+        const config = await repo.readConfig();
+        const gateway = makeGateway(config);
+        const res = await analyzeStyleSamplesWithLLM({ gateway, samples: enrichedSamples });
+        fingerprint = res.fingerprint;
+      } else {
+        fingerprint = analyzeStyleSamplesDeterministic(enrichedSamples);
+      }
+      const nextProfile = {
+        ...sourceProfile.data,
+        samples: enrichedSamples,
+        fingerprint,
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.writeStyleReference(nextProfile);
+      return c.json({ ok: true, profile: nextProfile });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  });
+
+  // 8c-3. Multi-Voice AI Audiobook Voice Cast Configuration
+  app.get("/api/novels/:slug/voice-cast", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const [voiceCast, characters, ttsSettings] = await Promise.all([
+      repo.readVoiceCast(),
+      repo.readCharacters(),
+      settingsStore.getTtsSettings(),
+    ]);
+    const activePreset =
+      ttsSettings.presets.find((p) => p.id === ttsSettings.settings.presetId) ??
+      ttsSettings.presets[0];
+    const availableVoices = activePreset?.suggestedVoices ?? [];
+    const suggestedCast = autoSuggestVoiceCast({
+      characters,
+      availableVoices,
+      defaultNarratorVoice: ttsSettings.settings.voice,
+    });
+    return c.json({
+      voiceCast,
+      suggestedCast,
+      availableVoices,
+      characters: characters.map((ch) => ({
+        id: ch.id,
+        name: ch.name,
+        aliases: ch.aliases,
+        gender: ch.gender,
+        role: ch.role,
+      })),
+    });
+  });
+
+  app.put("/api/novels/:slug/voice-cast", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const candidate = (raw?.voiceCast ?? raw) as Record<string, unknown> | null;
+    const parsed = VoiceCastConfigSchema.safeParse({
+      ...(candidate ?? {}),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parsed.success) {
+      return c.json({ error: "多角色配音配置校验失败", details: parsed.error.issues }, 400);
+    }
+    await repo.writeVoiceCast(parsed.data);
+    return c.json({ ok: true, voiceCast: parsed.data });
+  });
+
+  // 8c-4. Automated 0-Token Quality & Consistency Eval Report
+  app.get("/api/novels/:slug/eval", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const report = await evaluateNovelRepository(repo);
+    return c.json({
+      report,
+      markdown: formatNovelEvalMarkdown(report),
+    });
   });
 
   // 8d. Extend target chapters / serialMode / optionally roll out next Saga outline (supports 500-2000 chapters)

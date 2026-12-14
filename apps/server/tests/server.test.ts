@@ -1762,4 +1762,98 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(delta.chapters[0]?.chapterNumber).toBe(3);
     expect(delta.chapters[0]?.body).toContain("旧提货单");
   });
+
+  it("supports style reference cloning, multi-voice audiobook casting, and automated eval APIs", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-v08-quality-"));
+    tempDirs.push(tmpRoot);
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    const rawDraft = [
+      "第一章 雾港旧档",
+      "深秋雨夜，林彻站在码头吊机下，盯着沾满油污的货单。",
+      "“这箱货的封条被人动过。”林彻冷声说。",
+      "“那你最好别声张。”温雨棠压低声音回道。",
+    ].join("\n");
+
+    const importRes = await app.request("/api/novels/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: "quality-harbor",
+        title: "质检雾港",
+        genre: "都市悬疑",
+        premise: "港口调查员追查暗账的悬疑故事",
+        rawText: rawDraft,
+        targetTotalChapters: 10,
+        chaptersPerVolume: 5,
+      }),
+    });
+    expect(importRes.status).toBe(201);
+
+    // 1. Style Reference Cloning: save & deterministic analyze
+    const sampleExcerpt =
+      "寒雨敲打着铁皮棚顶，林彻把旧账本翻到最后一页。纸角沾着淡淡机油味，数字一行行排列得像冰冷的铁轨。“谁签的字？”他头也没抬，声音低得几乎被雨声吞没。";
+    const analyzeRes = await app.request("/api/novels/quality-harbor/style-reference/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "deterministic",
+        profile: {
+          enabled: true,
+          intensity: "balanced",
+          samples: [{ id: "sr1", label: "冷峻悬疑样段", excerpt: sampleExcerpt }],
+        },
+      }),
+    });
+    expect(analyzeRes.status).toBe(200);
+    const analyzed = (await analyzeRes.json()) as {
+      ok: boolean;
+      profile: { enabled: boolean; fingerprint?: { source: string; sentenceRhythm: string } };
+    };
+    expect(analyzed.ok).toBe(true);
+    expect(analyzed.profile.enabled).toBe(true);
+    expect(analyzed.profile.fingerprint?.source).toBe("deterministic");
+
+    const getRefRes = await app.request("/api/novels/quality-harbor/style-reference");
+    expect(getRefRes.status).toBe(200);
+    expect(((await getRefRes.json()) as { profile: { samples: unknown[] } }).profile.samples).toHaveLength(1);
+
+    // 2. Multi-Voice Audiobook Casting
+    const getCastRes = await app.request("/api/novels/quality-harbor/voice-cast");
+    expect(getCastRes.status).toBe(200);
+    const castPayload = (await getCastRes.json()) as {
+      voiceCast: { enabled: boolean };
+      suggestedCast: { enabled: boolean; narratorVoice: string };
+      availableVoices: Array<{ id: string }>;
+    };
+    expect(castPayload.voiceCast.enabled).toBe(false);
+    expect(castPayload.availableVoices.length).toBeGreaterThan(0);
+
+    const saveCastRes = await app.request("/api/novels/quality-harbor/voice-cast", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        voiceCast: {
+          enabled: true,
+          narratorVoice: castPayload.availableVoices[0]!.id,
+          defaultMaleVoice: castPayload.availableVoices[1]?.id ?? castPayload.availableVoices[0]!.id,
+          characterVoices: {
+            林彻: { voice: castPayload.availableVoices[1]?.id ?? castPayload.availableVoices[0]!.id },
+          },
+        },
+      }),
+    });
+    expect(saveCastRes.status).toBe(200);
+
+    // 3. Automated Quality Eval API
+    const evalRes = await app.request("/api/novels/quality-harbor/eval");
+    expect(evalRes.status).toBe(200);
+    const evalData = (await evalRes.json()) as {
+      report: { chaptersEvaluated: number; consistency: { styleReferenceEnabled: boolean } };
+      markdown: string;
+    };
+    expect(evalData.report.chaptersEvaluated).toBe(1);
+    expect(evalData.report.consistency.styleReferenceEnabled).toBe(true);
+    expect(evalData.markdown).toContain("质检雾港");
+  });
 });

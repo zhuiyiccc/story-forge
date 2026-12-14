@@ -7,6 +7,7 @@ import {
   SkipForward,
   Sparkles,
   Square,
+  Users,
   X,
 } from "lucide-react";
 import { formatBrowserVoiceLabel, type useSpeechReader } from "../../hooks/useSpeechReader";
@@ -18,8 +19,11 @@ export interface ReaderAudioBarProps {
   paragraphsCount: number;
   speech: ReturnType<typeof useSpeechReader>;
   palette: ReaderPalette;
+  multiVoiceEnabled?: boolean;
+  isOffline?: boolean;
   dismissedVoiceTip: boolean;
   onDismissVoiceTip: () => void;
+  onOpenVoiceCast?: () => void;
   onOpenTtsSettings: () => void;
   onClose: () => void;
 }
@@ -29,8 +33,11 @@ export function ReaderAudioBar({
   paragraphsCount,
   speech,
   palette,
+  multiVoiceEnabled = false,
+  isOffline = false,
   dismissedVoiceTip,
   onDismissVoiceTip,
+  onOpenVoiceCast,
   onOpenTtsSettings,
   onClose,
 }: ReaderAudioBarProps) {
@@ -166,12 +173,19 @@ export function ReaderAudioBar({
               <div className="max-w-[150px] truncate text-xs font-semibold sm:max-w-[200px]">
                 第{detail.chapterNumber}章 {detail.title}
               </div>
-              <div className={`text-[11px] ${palette.muted}`}>
-                {speech.loadingAudio
-                  ? "正在合成 AI 语音..."
-                  : speech.activeIndex >= 0
-                    ? `第 ${speech.activeIndex + 1} / ${paragraphsCount} 段`
-                    : `准备朗读（共 ${paragraphsCount} 段）`}
+              <div className={`flex items-center gap-1.5 text-[11px] ${palette.muted}`}>
+                <span>
+                  {speech.loadingAudio
+                    ? "正在合成 AI 语音..."
+                    : speech.activeIndex >= 0
+                      ? `第 ${speech.activeIndex + 1} / ${paragraphsCount} 段`
+                      : `准备朗读（共 ${paragraphsCount} 段）`}
+                </span>
+                {speech.engine === "ai" && multiVoiceEnabled && speech.activeSpeaker && (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    🎙 {speech.activeSpeaker}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -273,6 +287,24 @@ export function ReaderAudioBar({
               />
               <span className="whitespace-nowrap text-[11px]">连播下章</span>
             </label>
+
+            {!isOffline && onOpenVoiceCast && (
+              <button
+                type="button"
+                onClick={onOpenVoiceCast}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:bg-stone-500/10 ${
+                  multiVoiceEnabled
+                    ? "border-emerald-500/70 bg-emerald-500/10 text-emerald-700"
+                    : `${palette.border} ${palette.muted}`
+                }`}
+                title="配置多人有声剧（旁白与各角色专属 AI 音色）"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {multiVoiceEnabled ? "多人配音·开" : "多角色配音"}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

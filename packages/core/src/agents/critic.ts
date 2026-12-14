@@ -10,6 +10,7 @@ import {
   type NarrativeMode,
   type SagaSummary,
   type StyleLintReport,
+  type StyleReferenceProfile,
   type TimelineState,
   type VolumeOutline,
   type VolumeSummary,
@@ -74,6 +75,7 @@ export interface ReviewChapterInput {
   gateway: LLMGateway;
   worldBible: string;
   styleGuide: string;
+  styleReference?: StyleReferenceProfile | null;
   bookOutline: BookOutline;
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
@@ -101,6 +103,7 @@ export async function reviewChapter(
     roleInstruction: CRITIC_SYSTEM_PROMPT,
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
+    styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
   });

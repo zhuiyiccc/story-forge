@@ -14,7 +14,9 @@ import {
   NovelConfigSchema,
   RunStateSchema,
   SagaSummarySchema,
+  StyleReferenceProfileSchema,
   TimelineStateSchema,
+  VoiceCastConfigSchema,
   VolumeOutlineSchema,
   VolumeSummarySchema,
   WorldLedgerSchema,
@@ -30,12 +32,15 @@ import {
   type NovelConfig,
   type RunState,
   type SagaSummary,
+  type StyleReferenceProfile,
   type TimelineState,
+  type VoiceCastConfig,
   type VolumeOutline,
   type VolumeSummary,
   type WorldLedger,
 } from "../schemas/index.js";
 import { z } from "zod";
+import { createEmptyStyleReferenceProfile } from "../core/style-reference.js";
 import { createEmptyWorldLedger } from "../core/world-ledger.js";
 import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
 
@@ -102,6 +107,12 @@ export interface NovelRepository {
 
   readStyleGuide(): Promise<string>;
   writeStyleGuide(markdown: string): Promise<void>;
+
+  readStyleReference(): Promise<StyleReferenceProfile>;
+  writeStyleReference(profile: StyleReferenceProfile): Promise<void>;
+
+  readVoiceCast(): Promise<VoiceCastConfig>;
+  writeVoiceCast(cast: VoiceCastConfig): Promise<void>;
 
   readBookOutline(): Promise<BookOutline>;
   writeBookOutline(outline: BookOutline): Promise<void>;
@@ -309,6 +320,52 @@ export class FileSystemNovelRepository implements NovelRepository {
 
   async writeStyleGuide(markdown: string): Promise<void> {
     await atomicWrite(this.p("bible", "style-guide.md"), markdown.trim() + "\n");
+  }
+
+  async readStyleReference(): Promise<StyleReferenceProfile> {
+    const filePath = this.p("bible", "style-reference.json");
+    if (!(await fileExists(filePath))) return createEmptyStyleReferenceProfile();
+    try {
+      const data = JSON.parse(await fs.readFile(filePath, "utf8")) as unknown;
+      const parsed = StyleReferenceProfileSchema.safeParse(data);
+      return parsed.success ? parsed.data : createEmptyStyleReferenceProfile();
+    } catch {
+      return createEmptyStyleReferenceProfile();
+    }
+  }
+
+  async writeStyleReference(profile: StyleReferenceProfile): Promise<void> {
+    const validated = StyleReferenceProfileSchema.parse(profile);
+    await atomicWrite(
+      this.p("bible", "style-reference.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readVoiceCast(): Promise<VoiceCastConfig> {
+    const empty: VoiceCastConfig = {
+      enabled: false,
+      narratorVoice: "",
+      characterVoices: {},
+      updatedAt: new Date(0).toISOString(),
+    };
+    const filePath = this.p("state", "voice-cast.json");
+    if (!(await fileExists(filePath))) return empty;
+    try {
+      const data = JSON.parse(await fs.readFile(filePath, "utf8")) as unknown;
+      const parsed = VoiceCastConfigSchema.safeParse(data);
+      return parsed.success ? parsed.data : empty;
+    } catch {
+      return empty;
+    }
+  }
+
+  async writeVoiceCast(cast: VoiceCastConfig): Promise<void> {
+    const validated = VoiceCastConfigSchema.parse(cast);
+    await atomicWrite(
+      this.p("state", "voice-cast.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
   }
 
   async readBookOutline(): Promise<BookOutline> {

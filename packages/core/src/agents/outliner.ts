@@ -10,6 +10,7 @@ import {
   type NarrativeMode,
   type NovelConfig,
   type SagaSummary,
+  type StyleReferenceProfile,
   type TimelineState,
   type VolumeOutline,
   type VolumeSummary,
@@ -174,6 +175,7 @@ export interface GenerateBeatsInput {
   config: NovelConfig;
   worldBible: string;
   styleGuide: string;
+  styleReference?: StyleReferenceProfile | null;
   bookOutline: BookOutline;
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
@@ -199,6 +201,7 @@ export async function generateChapterBeats(
     roleInstruction: OUTLINER_SYSTEM_PROMPT,
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
+    styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.config.style.narrativeMode,
   });

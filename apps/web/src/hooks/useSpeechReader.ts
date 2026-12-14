@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import type { GlobalTtsSettingsPayload, TtsVoiceOption } from "../types";
+import {
+  resolveSegmentVoice,
+  splitChapterParagraphsToSegments,
+} from "../speech/dialogueSegments";
+import type {
+  GlobalTtsSettingsPayload,
+  TtsVoiceOption,
+  VoiceCastCharacterHint,
+  VoiceCastConfigData,
+} from "../types";
 
 export type SpeechStatus = "idle" | "playing" | "paused";
 export type SpeechEngine = "ai" | "browser";
@@ -12,6 +21,8 @@ interface UseSpeechReaderOptions {
   chapterTitle: string;
   paragraphs: string[];
   hasNextChapter: boolean;
+  voiceCast?: VoiceCastConfigData | null;
+  characters?: VoiceCastCharacterHint[];
   onRequestNextChapter?: () => void;
 }
 
@@ -246,6 +257,8 @@ export function useSpeechReader({
   chapterTitle,
   paragraphs,
   hasNextChapter,
+  voiceCast,
+  characters = [],
   onRequestNextChapter,
 }: UseSpeechReaderOptions) {
   const browserSpeechSupported =
@@ -263,6 +276,15 @@ export function useSpeechReader({
 
   const [status, setStatus] = useState<SpeechStatus>("idle");
   const [activeIndex, setActiveIndex] = useState<number>(-1);
+  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+  const voiceCastRef = useRef<VoiceCastConfigData | null | undefined>(voiceCast);
+  voiceCastRef.current = voiceCast;
+  const chapterSegments = useMemo(
+    () => splitChapterParagraphsToSegments(paragraphs, characters),
+    [paragraphs, characters],
+  );
+  const chapterSegmentsRef = useRef(chapterSegments);
+  chapterSegmentsRef.current = chapterSegments;
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [rate, setRateState] = useState<number>(() => loadSavedNumber(RATE_STORAGE_KEY, 1.0));
   const [voiceURI, setVoiceURIState] = useState<string>(() => {
@@ -510,16 +532,35 @@ export function useSpeechReader({
     [makeClipCacheKey],
   );
 
-  const prefetchAiParagraph = useCallback(
-    (nextIndex: number) => {
+  const resolveCuesForParagraph = useCallback(
+    (paraIndex: number): Array<{ text: string; voice: string; speakerLabel: string }> => {
       const list = paragraphsRef.current;
-      if (nextIndex < 0 || nextIndex >= list.length) return;
-      const rawText = list[nextIndex]?.trim();
-      if (!rawText) return;
-      const normalized = normalizeSpeechText(rawText);
-      if (!normalized) return;
-      const voice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
-      const nextCacheKey = makeClipCacheKey(normalized, voice);
+      const rawText = list[paraIndex]?.trim() ?? "";
+      const fallbackVoice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
+      const cast = voiceCastRef.current;
+      if (cast?.enabled) {
+        const segs = chapterSegmentsRef.current[paraIndex] ?? [];
+        const resolved = segs
+          .map((seg) => {
+            const norm = normalizeSpeechText(seg.text);
+            if (!norm) return null;
+            const picked = resolveSegmentVoice(seg, cast, fallbackVoice);
+            return { text: norm, voice: picked.voice, speakerLabel: picked.speakerLabel };
+          })
+          .filter((x): x is { text: string; voice: string; speakerLabel: string } => x !== null);
+        if (resolved.length > 0) return resolved;
+      }
+      const norm = normalizeSpeechText(rawText);
+      if (!norm) return [];
+      const narrator = cast?.narratorVoice?.trim() || fallbackVoice;
+      return [{ text: norm, voice: narrator, speakerLabel: "旁白" }];
+    },
+    [],
+  );
+
+  const prefetchAiCue = useCallback(
+    (text: string, voice: string) => {
+      const nextCacheKey = makeClipCacheKey(text, voice);
       if (clipCacheRef.current.has(nextCacheKey) || inflightClipsRef.current.has(nextCacheKey)) {
         return;
       }
@@ -527,11 +568,23 @@ export function useSpeechReader({
       const ctrl = new AbortController();
       prefetchAbortRef.current = ctrl;
       prefetchCacheKeyRef.current = nextCacheKey;
-      void fetchAiClipUrl(normalized, voice, ctrl.signal).catch(() => {
-        // Prefetch errors are silently ignored; real errors surface if user plays that paragraph
+      void fetchAiClipUrl(text, voice, ctrl.signal).catch(() => {
+        // Prefetch errors are silently ignored; real errors surface if user plays that segment
       });
     },
     [fetchAiClipUrl, makeClipCacheKey],
+  );
+
+  const prefetchAiParagraph = useCallback(
+    (nextIndex: number) => {
+      const list = paragraphsRef.current;
+      if (nextIndex < 0 || nextIndex >= list.length) return;
+      const cues = resolveCuesForParagraph(nextIndex);
+      if (cues[0]) {
+        prefetchAiCue(cues[0].text, cues[0].voice);
+      }
+    },
+    [prefetchAiCue, resolveCuesForParagraph],
   );
 
   const speakAt = useCallback(
@@ -575,7 +628,7 @@ export function useSpeechReader({
       clearTimer();
       setError(null);
 
-      // AI Neural TTS Engine
+      // AI Neural TTS Engine (supports single-narrator and multi-voice dialogue casting)
       if (engineRef.current === "ai") {
         if (browserSpeechSupported) {
           try {
@@ -584,10 +637,11 @@ export function useSpeechReader({
             // ignore
           }
         }
-        const voice = aiVoiceRef.current || ttsConfigRef.current?.settings.voice || "";
-        const targetCacheKey = makeClipCacheKey(cleanText, voice);
-        // Preserve in-flight prefetch if the user/player just advanced to the exact prefetched paragraph!
-        stopAudioElement(targetCacheKey);
+        const cues = resolveCuesForParagraph(index);
+        if (cues.length === 0) {
+          speakAt(index + 1, { fromNaturalAdvance: true });
+          return;
+        }
 
         const audioEl = ensureAudioElement();
         if (!audioEl) {
@@ -596,82 +650,115 @@ export function useSpeechReader({
           return;
         }
 
-        const abortCtrl = new AbortController();
-        activeFetchAbortRef.current = abortCtrl;
-
         setActiveIndex(index);
         setStatus("playing");
         statusRef.current = "playing";
-        setLoadingAudio(true);
 
-        void fetchAiClipUrl(cleanText, voice, abortCtrl.signal)
-          .then((clipUrl) => {
-            if (tokenRef.current !== token || !clipUrl) return;
-            setLoadingAudio(false);
-
-            // Start prefetching the next paragraph immediately while current plays
-            prefetchAiParagraph(index + 1);
-
-            audioEl.src = clipUrl;
-            audioEl.playbackRate = rateRef.current;
-            const audioWithPitch = audioEl as HTMLAudioElement & {
-              preservesPitch?: boolean;
-              webkitPreservesPitch?: boolean;
-            };
-            if ("preservesPitch" in audioWithPitch) {
-              audioWithPitch.preservesPitch = true;
-            }
-            if ("webkitPreservesPitch" in audioWithPitch) {
-              audioWithPitch.webkitPreservesPitch = true;
-            }
-
-            audioEl.onended = () => {
+        const playCue = (cueIdx: number) => {
+          if (tokenRef.current !== token) return;
+          const cue = cues[cueIdx];
+          if (!cue) {
+            pendingNextIndexRef.current = index + 1;
+            const pauseMs = Math.round(300 / Math.max(0.8, rateRef.current));
+            timerRef.current = window.setTimeout(() => {
               if (tokenRef.current !== token) return;
-              pendingNextIndexRef.current = index + 1;
-              const pauseMs = Math.round(300 / Math.max(0.8, rateRef.current));
-              timerRef.current = window.setTimeout(() => {
-                if (tokenRef.current !== token) return;
-                pendingNextIndexRef.current = null;
-                speakAt(index + 1, { fromNaturalAdvance: true });
-              }, pauseMs);
-            };
+              pendingNextIndexRef.current = null;
+              speakAt(index + 1, { fromNaturalAdvance: true });
+            }, pauseMs);
+            return;
+          }
 
-            audioEl.onerror = () => {
-              if (tokenRef.current !== token) return;
+          const targetCacheKey = makeClipCacheKey(cue.text, cue.voice);
+          stopAudioElement(targetCacheKey);
+
+          const abortCtrl = new AbortController();
+          activeFetchAbortRef.current = abortCtrl;
+          setActiveSpeaker(voiceCastRef.current?.enabled ? cue.speakerLabel : null);
+          setLoadingAudio(true);
+
+          void fetchAiClipUrl(cue.text, cue.voice, abortCtrl.signal)
+            .then((clipUrl) => {
+              if (tokenRef.current !== token || !clipUrl) return;
               setLoadingAudio(false);
-              setError("音频解码播放失败，请尝试切换语音格式或检查接口返回。");
-              setStatus("idle");
-            };
 
-            // If user paused while synthesis was in-flight, keep clip loaded without playing out loud!
-            if (statusRef.current === "paused") {
-              return;
-            }
+              // Prefetch next cue within paragraph, or first cue of next paragraph
+              const nextCueInPara = cues[cueIdx + 1];
+              if (nextCueInPara) {
+                prefetchAiCue(nextCueInPara.text, nextCueInPara.voice);
+              } else {
+                prefetchAiParagraph(index + 1);
+              }
 
-            const playPromise = audioEl.play();
-            if (playPromise && typeof playPromise.catch === "function") {
-              playPromise.catch((err) => {
+              audioEl.src = clipUrl;
+              audioEl.playbackRate = rateRef.current;
+              const audioWithPitch = audioEl as HTMLAudioElement & {
+                preservesPitch?: boolean;
+                webkitPreservesPitch?: boolean;
+              };
+              if ("preservesPitch" in audioWithPitch) {
+                audioWithPitch.preservesPitch = true;
+              }
+              if ("webkitPreservesPitch" in audioWithPitch) {
+                audioWithPitch.webkitPreservesPitch = true;
+              }
+
+              audioEl.onended = () => {
+                if (tokenRef.current !== token) return;
+                if (cueIdx + 1 < cues.length) {
+                  const turnPauseMs = Math.round(90 / Math.max(0.8, rateRef.current));
+                  timerRef.current = window.setTimeout(() => {
+                    playCue(cueIdx + 1);
+                  }, turnPauseMs);
+                } else {
+                  pendingNextIndexRef.current = index + 1;
+                  const pauseMs = Math.round(300 / Math.max(0.8, rateRef.current));
+                  timerRef.current = window.setTimeout(() => {
+                    if (tokenRef.current !== token) return;
+                    pendingNextIndexRef.current = null;
+                    speakAt(index + 1, { fromNaturalAdvance: true });
+                  }, pauseMs);
+                }
+              };
+
+              audioEl.onerror = () => {
                 if (tokenRef.current !== token) return;
                 setLoadingAudio(false);
-                const msg = err instanceof Error ? err.message : String(err);
-                setError(`浏览器阻止了自动播放或音频无法播放：${msg}`);
+                setError("音频解码播放失败，请尝试切换语音格式或检查接口返回。");
                 setStatus("idle");
-              });
-            }
-          })
-          .catch((err) => {
-            if (tokenRef.current !== token) return;
-            if (
-              abortCtrl.signal.aborted ||
-              (err instanceof Error && err.name === "AbortError")
-            ) {
-              return;
-            }
-            setLoadingAudio(false);
-            const msg = err instanceof Error ? err.message : String(err);
-            setError(msg);
-            setStatus("idle");
-          });
+              };
+
+              // If user paused while synthesis was in-flight, keep clip loaded without playing out loud!
+              if (statusRef.current === "paused") {
+                return;
+              }
+
+              const playPromise = audioEl.play();
+              if (playPromise && typeof playPromise.catch === "function") {
+                playPromise.catch((err) => {
+                  if (tokenRef.current !== token) return;
+                  setLoadingAudio(false);
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setError(`浏览器阻止了自动播放或音频无法播放：${msg}`);
+                  setStatus("idle");
+                });
+              }
+            })
+            .catch((err) => {
+              if (tokenRef.current !== token) return;
+              if (
+                abortCtrl.signal.aborted ||
+                (err instanceof Error && err.name === "AbortError")
+              ) {
+                return;
+              }
+              setLoadingAudio(false);
+              const msg = err instanceof Error ? err.message : String(err);
+              setError(msg);
+              setStatus("idle");
+            });
+        };
+
+        playCue(0);
         return;
       }
 
@@ -773,7 +860,9 @@ export function useSpeechReader({
       ensureAudioElement,
       fetchAiClipUrl,
       makeClipCacheKey,
+      prefetchAiCue,
       prefetchAiParagraph,
+      resolveCuesForParagraph,
     ],
   );
 
@@ -1097,6 +1186,7 @@ export function useSpeechReader({
     clearError,
     status,
     activeIndex,
+    activeSpeaker,
     voices,
     browserVoiceQuality,
     isRoboticBrowserVoice,

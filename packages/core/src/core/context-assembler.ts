@@ -7,6 +7,7 @@ import type {
   ForeshadowingItem,
   NarrativeMode,
   SagaSummary,
+  StyleReferenceProfile,
   TimelineState,
   VolumeOutline,
   VolumeSummary,
@@ -15,6 +16,7 @@ import type {
 import type { HistorySearchHit } from "../storage/novel-repository.js";
 import { formatNarrativeModeSystemDirective } from "./narrative-mode.js";
 import { selectRelevantCanonicalFacts } from "./memory-selector.js";
+import { formatStyleReferenceForPrompt } from "./style-reference.js";
 import { formatWorldLedgerForPrompt } from "./world-ledger.js";
 
 /**
@@ -27,6 +29,7 @@ export function buildStaticSystemPrefix(input: {
   roleInstruction: string;
   worldBible: string;
   styleGuide: string;
+  styleReference?: StyleReferenceProfile | null;
   bookOutline: BookOutline;
   narrativeMode?: NarrativeMode;
 }): string {
@@ -42,12 +45,21 @@ export function buildStaticSystemPrefix(input: {
     })
     .join("\n");
 
+  const styleReferenceBlock = formatStyleReferenceForPrompt(input.styleReference);
+
   return [
     "================ 固定设定：世界观与规则（World Bible） ================",
     input.worldBible.trim(),
     "",
     "================ 固定设定：文风规范（Style Guide） ================",
     input.styleGuide.trim(),
+    ...(styleReferenceBlock
+      ? [
+          "",
+          "================ 固定设定：参考样章文风锚点（Style Reference） ================",
+          styleReferenceBlock,
+        ]
+      : []),
     "",
     "================ 固定设定：全书总纲与结局锚点（L1） ================",
     `核心卖点：${input.bookOutline.premise}`,

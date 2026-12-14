@@ -695,3 +695,69 @@ export interface StreamBufferedEvent {
   timestamp: string;
   event: Record<string, unknown> & { type: string };
 }
+
+export type StyleReferenceIntensity = "subtle" | "balanced" | "strong";
+
+export interface StyleReferenceMetricsData {
+  wordCount: number;
+  avgSentenceLength: number;
+  shortSentenceRatio: number;
+  dialogueRatio: number;
+  avgParagraphLength: number;
+}
+
+export interface StyleReferenceSampleData {
+  id: string;
+  label: string;
+  excerpt: string;
+  metrics?: StyleReferenceMetricsData;
+}
+
+export interface StyleReferenceFingerprintData {
+  sentenceRhythm: string;
+  dictionTexture: string;
+  dialogueStyle: string;
+  narrativeDistance: string;
+  doList: string[];
+  avoidList: string[];
+  source: "deterministic" | "llm";
+  analyzedAt: string;
+}
+
+export interface StyleReferenceProfileData {
+  enabled: boolean;
+  intensity: StyleReferenceIntensity;
+  samples: StyleReferenceSampleData[];
+  fingerprint?: StyleReferenceFingerprintData;
+  updatedAt: string;
+}
+
+export interface VoiceCastEntryData {
+  voice: string;
+  speed?: number;
+  instructions?: string;
+}
+
+export interface VoiceCastConfigData {
+  enabled: boolean;
+  narratorVoice: string;
+  defaultMaleVoice?: string;
+  defaultFemaleVoice?: string;
+  characterVoices: Record<string, VoiceCastEntryData>;
+  updatedAt: string;
+}
+
+export interface VoiceCastCharacterHint {
+  id: string;
+  name: string;
+  aliases: string[];
+  gender?: "male" | "female" | "other" | "unknown";
+  role: string;
+}
+
+export interface VoiceCastPayload {
+  voiceCast: VoiceCastConfigData;
+  suggestedCast: VoiceCastConfigData;
+  availableVoices: TtsVoiceOption[];
+  characters: VoiceCastCharacterHint[];
+}

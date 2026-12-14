@@ -9,6 +9,7 @@ import type {
   NarrativeMode,
   SagaSummary,
   StyleLintReport,
+  StyleReferenceProfile,
   TimelineState,
   VolumeOutline,
   VolumeSummary,
@@ -31,6 +32,7 @@ export interface DraftChapterInput {
   gateway: LLMGateway;
   worldBible: string;
   styleGuide: string;
+  styleReference?: StyleReferenceProfile | null;
   bookOutline: BookOutline;
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
@@ -81,6 +83,7 @@ export async function draftChapter(
     roleInstruction: WRITER_SYSTEM_PROMPT,
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
+    styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
   });
@@ -141,6 +144,7 @@ export async function reviseChapter(
     roleInstruction: WRITER_SYSTEM_PROMPT,
     worldBible: input.worldBible,
     styleGuide: input.styleGuide,
+    styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
   });

@@ -9,10 +9,12 @@ import {
   Layers,
   Plus,
   Save,
+  Sparkles,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
+import { StyleReferencePanel } from "./bible/StyleReferencePanel";
 import { ModelSettingsModal } from "./ModelSettingsModal";
 import type {
   BiblePayload,
@@ -26,7 +28,7 @@ interface BibleEditorViewProps {
   onSaved: () => void;
 }
 
-type SubTab = "world" | "style" | "outlines" | "models" | "config";
+type SubTab = "world" | "style" | "styleRef" | "outlines" | "models" | "config";
 type RoleKey = "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor";
 
 const ROLE_META: Array<{ key: RoleKey; label: string; desc: string }> = [
@@ -173,6 +175,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
           {[
             { id: "world" as const, label: "世界观 Bible", icon: BookMarked },
             { id: "style" as const, label: "文风规范", icon: FileText },
+            { id: "styleRef" as const, label: "样章克隆", icon: Sparkles },
             { id: "outlines" as const, label: "总纲与分卷", icon: Layers },
             { id: "models" as const, label: "多模型路由", icon: Cpu },
             { id: "config" as const, label: "配置 YAML", icon: FileCode2 },
@@ -199,7 +202,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
           })}
         </div>
 
-        {tab !== "outlines" && (
+        {tab !== "outlines" && tab !== "styleRef" && (
           <button
             type="button"
             disabled={saving}
@@ -251,6 +254,8 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
           />
         </div>
       )}
+
+      {tab === "styleRef" && <StyleReferencePanel slug={slug} onSaved={onSaved} />}
 
       {tab === "models" && models && (
         <div className="space-y-5">

@@ -4,10 +4,12 @@ import type {
   CriticReview,
   NarrativeMode,
   StyleLintReport,
+  StyleReferenceProfile,
 } from "../schemas/index.js";
 import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { formatFeaturedCharacters } from "../core/context-assembler.js";
 import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import { formatStyleReferenceForPrompt } from "../core/style-reference.js";
 import { LINE_EDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 import { splitParagraphs } from "../quality/text-utils.js";
 
@@ -20,6 +22,7 @@ export interface PolishChapterInput {
   criticReview: CriticReview;
   rollingBanlist: string[];
   narrativeMode?: NarrativeMode;
+  styleReference?: StyleReferenceProfile | null;
   directorInstruction?: string;
 }
 
@@ -94,12 +97,17 @@ export async function polishChapter(
     input.beats.featuredCharacters,
   );
 
+  const styleRefCue = formatStyleReferenceForPrompt(input.styleReference);
+
   const userPrompt = [
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
     ...(input.beats.payoffPoint ? [`核心爽点/情绪兑现底线：${input.beats.payoffPoint}`] : []),
     "",
     formatNarrativeModeSystemDirective(input.narrativeMode),
+    ...(styleRefCue
+      ? ["", "【参考样章文风锚点（精修时保持该文风质感与节奏，切勿洗成平淡 AI 腔）】", styleRefCue]
+      : []),
     "",
     "【出场角色声线参考（润色对白与修正 OOC 时务必严格贴合）】",
     featuredVoices,

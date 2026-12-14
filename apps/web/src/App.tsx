@@ -37,6 +37,7 @@ import type {
   FontSize,
   HealthInfo,
   JobSnapshot,
+  LiveStreamPreview,
   NovelListItem,
   NovelOverview,
   ReadingTheme,
@@ -57,6 +58,7 @@ export function App() {
   const [selectedChapter, setSelectedChapter] = useState<number>(1);
   const [skipReaderRestore, setSkipReaderRestore] = useState<boolean>(false);
   const [liveJob, setLiveJob] = useState<JobSnapshot | null>(null);
+  const [livePreview, setLivePreview] = useState<LiveStreamPreview | null>(null);
   const [streamEvents, setStreamEvents] = useState<StreamBufferedEvent[]>([]);
   const chapterInitSlugRef = useRef<string | null>(null);
   const selectedSlugRef = useRef<string | null>(null);
@@ -241,11 +243,13 @@ export function App() {
     if (!selectedSlug) {
       setOverview(null);
       setLiveJob(null);
+      setLivePreview(null);
       setStreamEvents([]);
       return;
     }
 
     setStreamEvents([]);
+    setLivePreview(null);
     void refreshOverview(selectedSlug);
 
     if (isOffline) {
@@ -257,14 +261,78 @@ export function App() {
     const close = api.openStream(selectedSlug, {
       onSnapshot: (job) => {
         setLiveJob(job);
+        setLivePreview(job?.livePreview ?? null);
       },
       onEvent: (item) => {
+        const t = item.event.type;
+        if (t === "text_stream_start") {
+          setLivePreview({
+            chapterNumber: Number(item.event.chapterNumber ?? 0),
+            stage: item.event.stage === "POLISH" ? "POLISH" : "DRAFT",
+            attempt: typeof item.event.attempt === "number" ? item.event.attempt : undefined,
+            label: typeof item.event.label === "string" ? item.event.label : undefined,
+            text: "",
+            charCount: 0,
+            streaming: true,
+            updatedAt: item.timestamp,
+          });
+          return;
+        }
+        if (t === "text_stream_delta") {
+          const delta = typeof item.event.delta === "string" ? item.event.delta : "";
+          const chNum = Number(item.event.chapterNumber ?? 0);
+          const stage = item.event.stage === "POLISH" ? "POLISH" : "DRAFT";
+          const accumulatedChars = Number(item.event.accumulatedChars ?? 0);
+          setLivePreview((prev) => {
+            if (!prev || prev.chapterNumber !== chNum || prev.stage !== stage) {
+              return {
+                chapterNumber: chNum,
+                stage,
+                text: delta,
+                charCount: accumulatedChars || delta.length,
+                streaming: true,
+                updatedAt: item.timestamp,
+              };
+            }
+            const nextText = prev.text + delta;
+            return {
+              ...prev,
+              text: nextText.length > 60_000 ? nextText.slice(-60_000) : nextText,
+              charCount: accumulatedChars || nextText.length,
+              streaming: true,
+              updatedAt: item.timestamp,
+            };
+          });
+          return;
+        }
+        if (t === "text_stream_end") {
+          const totalChars = Number(item.event.totalChars ?? 0);
+          setLivePreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  streaming: false,
+                  charCount: totalChars > 0 ? totalChars : prev.charCount,
+                  updatedAt: item.timestamp,
+                }
+              : prev,
+          );
+          return;
+        }
+
         setStreamEvents((prev) => {
           const incomingKey = eventKey(item);
           if (prev.some((x) => eventKey(x) === incomingKey)) return prev;
           return [...prev.slice(-299), item];
         });
-        const t = item.event.type;
+        if (
+          t === "chapter_started" ||
+          t === "chapter_committed" ||
+          t === "chapter_revised" ||
+          t === "job_finished"
+        ) {
+          setLivePreview(null);
+        }
         if (t === "job_started") {
           setLiveJob({
             jobId: String(item.event.jobId ?? item.jobId ?? "running"),
@@ -585,6 +653,7 @@ export function App() {
             slug={selectedSlug}
             overview={overview}
             job={liveJob}
+            livePreview={livePreview}
             events={streamEvents}
             onRefreshOverview={() => void refreshOverview(selectedSlug)}
             onOpenBible={() => setActiveTab("bible")}

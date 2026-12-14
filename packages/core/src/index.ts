@@ -24,4 +24,15 @@ export {
   type GenerateProposalsInput,
 } from "./agents/architect.js";
 export { buildPacingAndContinuityDirectives } from "./agents/outliner.js";
+export {
+  INLINE_REWRITE_PRESETS,
+  InlineRewriteActionSchema,
+  cleanInlineRewriteOutput,
+  locateSelectionSpan,
+  rewriteParagraphSelection,
+  type InlineRewriteAction,
+  type InlineRewriteInput,
+  type InlineRewriteResult,
+  type LocatedSelectionSpan,
+} from "./agents/inline-editor.js";
 export * from "./export/epub.js";

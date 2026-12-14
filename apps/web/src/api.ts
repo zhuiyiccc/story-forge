@@ -16,6 +16,8 @@ import type {
   HealthInfo,
   ImageSettingsData,
   ImportedNovelResult,
+  InlineRewriteAction,
+  InlineRewriteResponse,
   JobSnapshot,
   LibrarySettingsInfo,
   LintReport,
@@ -514,6 +516,22 @@ export const api = {
   saveChapter: (slug: string, num: number, payload: { title?: string; body: string }) =>
     requestJson<{ ok: boolean; lintReport: LintReport }>(`/api/novels/${slug}/chapters/${num}`, {
       method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  inlineRewriteChapter: (
+    slug: string,
+    num: number,
+    payload: {
+      selectedText: string;
+      startOffset?: number;
+      endOffset?: number;
+      action: InlineRewriteAction;
+      instruction?: string;
+    },
+  ) =>
+    requestJson<InlineRewriteResponse>(`/api/novels/${slug}/chapters/${num}/inline-rewrite`, {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 

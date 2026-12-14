@@ -18,6 +18,17 @@ export interface StoryProposalItem {
   toneKeywords: string[];
 }
 
+export interface LiveStreamPreview {
+  chapterNumber: number;
+  stage: "DRAFT" | "POLISH";
+  attempt?: number;
+  label?: string;
+  text: string;
+  charCount: number;
+  streaming: boolean;
+  updatedAt: string;
+}
+
 export interface JobSnapshot {
   jobId: string;
   slug: string;
@@ -28,6 +39,7 @@ export interface JobSnapshot {
   error?: string;
   targetChapters?: number;
   stopRequested: boolean;
+  livePreview?: LiveStreamPreview | null;
 }
 
 export interface DirectorNoteItem {
@@ -760,4 +772,19 @@ export interface VoiceCastPayload {
   suggestedCast: VoiceCastConfigData;
   availableVoices: TtsVoiceOption[];
   characters: VoiceCastCharacterHint[];
+}
+
+export type InlineRewriteAction = "expand" | "tighten" | "dialogue" | "sensory" | "custom";
+
+export interface InlineRewriteResponse {
+  ok: boolean;
+  chapterNumber: number;
+  action: InlineRewriteAction;
+  originalText: string;
+  rewrittenText: string;
+  startOffset: number;
+  endOffset: number;
+  wordCountBefore: number;
+  wordCountAfter: number;
+  previewFullBody: string;
 }

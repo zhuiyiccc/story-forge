@@ -9,6 +9,26 @@ export type EngineEvent =
   | { type: "stage_started"; chapterNumber: number; stage: RunStage; attempt?: number }
   | { type: "stage_completed"; chapterNumber: number; stage: RunStage; detail?: string }
   | {
+      type: "text_stream_start";
+      chapterNumber: number;
+      stage: "DRAFT" | "POLISH";
+      attempt?: number;
+      label?: string;
+    }
+  | {
+      type: "text_stream_delta";
+      chapterNumber: number;
+      stage: "DRAFT" | "POLISH";
+      delta: string;
+      accumulatedChars: number;
+    }
+  | {
+      type: "text_stream_end";
+      chapterNumber: number;
+      stage: "DRAFT" | "POLISH";
+      totalChars: number;
+    }
+  | {
       type: "lint_completed";
       chapterNumber: number;
       phase: "draft" | "post_polish";

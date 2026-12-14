@@ -5,6 +5,7 @@ import YAML from "yaml";
 import { z } from "zod";
 import {
   FileSystemNovelRepository,
+  InlineRewriteActionSchema,
   ModelRouteSchema,
   NarrativeModeSchema,
   NovelConfigSchema,
@@ -23,7 +24,9 @@ import {
   formatNovelEvalMarkdown,
   generateStoryProposals,
   lintChapter,
+  locateSelectionSpan,
   packZip,
+  rewriteParagraphSelection,
   type ZipEntry,
 } from "@story-forge/core";
 import {
@@ -169,6 +172,19 @@ const UpdateChapterBodySchema = z.object({
   title: z.string().min(1).optional(),
   body: z.string().min(1),
 });
+
+const InlineRewriteBodySchema = z
+  .object({
+    selectedText: z.string().min(4, "请至少选中 4 个字符再进行局部精修").max(3000, "单次局部精修最多支持 3000 字"),
+    startOffset: z.number().int().min(0).optional(),
+    endOffset: z.number().int().min(1).optional(),
+    action: InlineRewriteActionSchema.default("expand"),
+    instruction: z.string().max(1000).optional(),
+  })
+  .refine(
+    (data) => data.action !== "custom" || Boolean(data.instruction?.trim()),
+    { message: "自定义精修模式需要填写具体修改指令", path: ["instruction"] },
+  );
 
 const UpdateModelsBodySchema = z.object({
   providers: z.record(z.string(), ProviderConfigSchema),
@@ -885,6 +901,117 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       title,
       lintReport,
     });
+  });
+
+  // 6b. Reader inline AI co-writing (selection / paragraph-level surgical rewrite with before/after preview)
+  app.post("/api/novels/:slug/chapters/:num/inline-rewrite", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请等待完成或暂停后再进行局部精修" }, 409);
+    }
+    const parsed = InlineRewriteBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues[0]?.message ?? "局部精修参数校验失败",
+          details: parsed.error.issues,
+        },
+        400,
+      );
+    }
+
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [body, config, worldBible, styleGuide, styleReference, chars, beats, summaries, runState] =
+      await Promise.all([
+        repo.readChapterText(num),
+        repo.readConfig(),
+        repo.readWorldBible(),
+        repo.readStyleGuide(),
+        repo.readStyleReference(),
+        repo.readCharacters(),
+        repo.readChapterBeats(num),
+        repo.readChapterSummaries(),
+        repo.readRunState(),
+      ]);
+
+    if (body === null) {
+      return c.json({ error: `第 ${num} 章不存在` }, 404);
+    }
+
+    const span = locateSelectionSpan(
+      body,
+      parsed.data.selectedText,
+      parsed.data.startOffset,
+      parsed.data.endOffset,
+    );
+    if (!span) {
+      return c.json({ error: "无法在本章正文中定位所选片段，请刷新章节后重试" }, 400);
+    }
+
+    const existingSum = summaries.find((s) => s.chapterNumber === num);
+    const chapterTitle = existingSum?.title ?? beats?.title ?? `第${num}章`;
+    const contextBefore = body.slice(Math.max(0, span.startOffset - 450), span.startOffset);
+    const contextAfter = body.slice(span.endOffset, Math.min(body.length, span.endOffset + 450));
+
+    try {
+      const gateway = makeGateway(config);
+      gateway.loadUsage(runState.usage);
+      const result = await rewriteParagraphSelection({
+        gateway,
+        chapterNumber: num,
+        chapterTitle,
+        genre: config.genre,
+        pov: config.style.pov,
+        worldBible,
+        styleGuide,
+        styleReference,
+        narrativeMode: config.style.narrativeMode,
+        characters: chars,
+        featuredCharacters: beats?.featuredCharacters,
+        contextBefore,
+        selectedText: span.matchedText,
+        contextAfter,
+        action: parsed.data.action,
+        instruction: parsed.data.instruction?.trim() || undefined,
+      });
+
+      await repo.writeRunState({
+        ...runState,
+        usage: gateway.getUsage(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      if (!result.rewrittenText) {
+        return c.json({ error: "模型未返回有效改写内容，请重试或换一个指令" }, 502);
+      }
+
+      const previewFullBody =
+        body.slice(0, span.startOffset) + result.rewrittenText + body.slice(span.endOffset);
+
+      return c.json({
+        ok: true,
+        chapterNumber: num,
+        action: parsed.data.action,
+        originalText: span.matchedText,
+        rewrittenText: result.rewrittenText,
+        startOffset: span.startOffset,
+        endOffset: span.endOffset,
+        wordCountBefore: result.wordCountBefore,
+        wordCountAfter: result.wordCountAfter,
+        previewFullBody,
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : String(err) },
+        500,
+      );
+    }
   });
 
   // 7. Read Bible, Outlines & Config YAML

@@ -6,11 +6,21 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.7.1 质量、超长篇架构与安全加固演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.8.0 质量、超长篇架构、流式共创与离线体验演进记录）
 
 ---
 
-## 核心能力（v0.7.1）
+## 核心能力（v0.8.0）
+
+- **正文实时流式生成 & 阅读器划词 AI 局部精修（v0.8.0 新增）**：
+  - **实时写作直播（Live Token Streaming）**：`Writer`（初稿/返工）与 `LineEditor`（手术精修）全链路打通 OpenAI 兼容真流式输出，自动跨 chunk 过滤 `<think>...</think>` 思考过程、保留完整 usage/缓存统计并兼容非标准节点降级；控制台内置衬线稿纸**「实时写作直播」**预览区，流式片段不污染里程碑事件重放队列，断线重连仍即时恢复当前已写正文。
+  - **阅读器划词 / 段落局部精修（Inline AI Co-Writing）**：阅读正文时鼠标/触屏划词或点击段落右上角**「局部精修」**，即可一键执行 `扩写细节 / 压精去水 / 打磨对白 / 增强画面` 或自定义指令；自动注入前后 ~450 字衔接上下文、角色声线、世界观与样章文风指纹，支持在弹窗内对比原句/改写建议、二次微调后原位替换并自动留存 Diff、运行 0-token 文风质检与刷新全文索引。
+- **样章文风克隆、多角色分声线 AI 听书 & 0-Token 质量评估（v0.8.0 新增）**：
+  - **样章文风克隆（Style Reference · 学神不抄形）**：在「设定大纲 → 样章克隆」上传 1–3 段 100–1500 字参考样段，支持 0-Token 本地句式/对话比统计提炼或 LLM 深度提取抽象文风指纹（节奏、词质感、对白腔调、叙事距离、Do/Avoid 清单），按 `subtle / balanced / strong` 三档注入 `Outliner / Writer / Critic / LineEditor` 且严格禁止照抄原句。
+  - **多角色分声线 AI 听书（Multi-Voice Audiobook）**：听书条内置「多角色配音」面板，支持按角色性别与定位一键自动分配旁白/男声/女声及单角专属音色、语速与演绎指令；播放时自动切分旁白与引号内角色台词（精准过滤非对白修饰引号）、归因说话人并在听书条实时显示当前播讲角色。
+  - **自动化 0-Token 质量回归评估（Quality Eval Harness）**：提供 `npm run eval`、CLI `eval` 命令与 `GET /api/novels/:slug/eval` 接口，一键输出全书 Linter/Critic/人味均分、高/低分章、词汇多样性、样章文风状态与角色/伏笔/硬事实一致性体检报告（支持 Markdown / JSON）。
+- **PWA 真离线追更与重连进度同步（v0.8.0 新增）**：
+  - 书架卡片与阅读器顶部支持一键**「缓存离线」**（基于 IndexedDB + 分批增量拉取接口 `/offline-bundle`），离开电脑局域网或彻底断网后仍可浏览已缓存书架、跨章流畅阅读正文、使用本地离线全文搜索；离线阅读进度暂存本机队列，连回局域网后自动同步回电脑宿主。
 
 - **百万字级超长篇连载架构（支持 500–2000 章）**：
   - **四层滚动篇章规划（篇章 Saga → 卷 Volume → 章 Chapter → 拍 Beat）**：体量超过 5 卷时自动按大篇章滚动规划，每 4 卷自动压缩归档为高密度**篇章大事纪（`SagaSummary`）**；支持「固定终卷 / 开放长连载」两种模式与控制台/CLI 随时**追加新卷动态扩容**（扩容后自动解除历史终局收官锁）。
@@ -82,10 +92,10 @@ npm start
 - **开启手机 / 平板局域网 PWA 追更**：在电脑端工作台右上角点击 **「手机扫码」→「开启局域网手机追更」**（无需重启服务即自动热切换监听局域网网卡，也可通过 `HOST=0.0.0.0 npm start` 启动），同一 Wi-Fi 下用手机相机扫描弹窗二维码（或打开局域网地址输入弹窗显示的 **6 位配对码**）即可完成安全配对；浏览器点「添加到主屏幕」即可以 PWA 形态追更阅读、AI 听书、审阅细纲、下达导演指令与远程启停生成，任务跑在电脑后台，手机锁屏不断线。
 
 工作台内置四大视图：
-- **创作控制台**：启停连载、实时 SSE 流水线日志、**动态追加新卷/扩容（最高 2000 章）**、**叙事节奏模式热切换**、初始化完成后的下一步创作引导、**二段式细纲审阅/编辑（Outline-Gate，支持直接修改开局承接/核心冲突/中段转折/爽点兑现）** 与 **分层导演指令面板**。
-- **沉浸阅读器**：阅读正文、**可收起目录栏（`⌘\`）**、**跨端阅读进度记忆与续读**、**AI 神经语音听书（CosyVoice2 / Qwen3-TTS / OpenAI / 本地 Kokoro，逐段高亮/连播下章）**、**`⌘K` 全书跨章检索**、**LineEditor / 手改精修 Diff 视图**、**AI 章节插画**、审校与 Beat 详情检视、直接触发 **导演返工（精修/重写）** 与 **手改后账本重同步**。
+- **创作控制台**：启停连载、**实时写作直播（Token Streaming 稿纸预览）**、实时 SSE 流水线日志、**动态追加新卷/扩容（最高 2000 章）**、**叙事节奏模式热切换**、初始化完成后的下一步创作引导、**二段式细纲审阅/编辑（Outline-Gate，支持直接修改开局承接/核心冲突/中段转折/爽点兑现）** 与 **分层导演指令面板**。
+- **沉浸阅读器**：阅读正文、**划词 / 段落 AI 局部精修（扩写/压精/对白/画面/自定义 + 原位替换留 Diff）**、**一键离线缓存与断网追更/离线搜索**、**可收起目录栏（`⌘\`）**、**跨端阅读进度记忆与续读**、**多角色分声线 AI 神经语音听书（CosyVoice2 / Qwen3-TTS / OpenAI / 本地 Kokoro，旁白与角色对白自动切音色、逐段高亮/连播下章）**、**`⌘K` 全书跨章检索**、**LineEditor / 手改精修 Diff 视图**、**AI 章节插画**、审校与 Beat 详情检视、直接触发 **导演返工（精修/重写）** 与 **手改后账本重同步**。
 - **图谱与账本**：**全书质量仪表盘**（得分折线/字数情绪柱图/人物活跃度）、**可拖拽人物关系图谱**，以及角色档案（含 `coreFacts` 与归档物品）、伏笔状态、**硬事实台账（Canonical Facts）**、时间线与卷中审计禁用套路。
-- **设定与多模型路由**：编辑世界观、文风指南与各角色模型/思考开关/`maxTokens`。
+- **设定与多模型路由**：编辑世界观、文风指南、**样章文风克隆（Style Reference）**与各角色模型/思考开关/`maxTokens`。
 
 开发调试模式（前端热更新）：
 
@@ -196,6 +206,10 @@ npm run cli -- status ./novels/fog-harbor
 # 0 Token 独立运行双向文风检测器（可测项目章节，也可测任意 .md/.txt）
 npm run cli -- lint ./novels/fog-harbor --chapter 1
 
+# 0 Token 全书自动化质量回归评估（支持 --json 输出结构化报告）
+npm run eval -- ./novels/fog-harbor
+npm run cli -- eval ./novels/fog-harbor --json
+
 # 安全回滚到指定章节快照（自动恢复人物/伏笔/硬事实/时间线账本）
 npm run cli -- rollback ./novels/fog-harbor --to 1
 
@@ -210,13 +224,13 @@ npm run cli -- export ./novels/fog-harbor --format txt
 
 ```text
 packages/
-  core/     # 7-Agent 流水线、StyleLinter、状态合并、硬事实/导演指令与 SQLite FTS5 混合检索存储
-  cli/      # story-forge 命令行工具（proposals/init/run/extend/director/revise/resync/facts/lint/rollback/export）
+  core/     # 7-Agent 流式流水线、划词局部精修、样章文风克隆、StyleLinter/Eval、状态合并与 SQLite FTS5 混合检索
+  cli/      # story-forge 命令行工具（proposals/init/run/extend/director/revise/resync/facts/lint/eval/rollback/export）
 apps/
-  server/   # 本地 Hono HTTP + SSE 服务宿主、局域网扫码/PIN 鉴权、AI 语音/生图网关与任务管理
-  web/      # React + Vite 跨端响应式 Web / PWA 工作台
+  server/   # 模块化 Hono HTTP + SSE 服务宿主、离线增量打包、局域网扫码/PIN 鉴权、AI 语音/生图网关与任务管理
+  web/      # React + Vite 跨端响应式 Web / PWA 工作台（含 IndexedDB 离线阅读器与多角色分声线听书）
   desktop/  # Electron 跨平台桌面客户端壳层（含自动更新与 SHA-512/Bundle 校验）
-scripts/    # 发版多处版本号与 Git Tag 一致性门禁、E2E 前端产物自动刷新脚本
+scripts/    # 发版多处版本号与 Git Tag 一致性门禁、0-Token 质量评估脚本、E2E 前端产物自动刷新脚本
 e2e/        # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
 docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4 优化路线图
 AGENTS.md   # 本仓库 AI 编程助手项目级上下文规范（研发/PR/CI/发版流程）

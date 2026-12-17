@@ -53,7 +53,7 @@ test.describe("书架与全局设置中心", () => {
     await expect(page.getByRole("heading", { name: "新建中长篇小说项目" })).toBeVisible();
     await expect(page.getByRole("button", { name: "生成 3 个不同类别的大纲方案" })).toBeVisible();
     await page.getByRole("button", { name: "跳过构思，直接填书名与设定" }).click();
-    await expect(page.getByText("强剧情高追读（推荐）")).toBeVisible();
+    await expect(page.getByText(/强剧情高追读（推荐）/)).toBeVisible();
     await expect(page.getByRole("button", { name: "创建并自动初始化蓝本" })).toBeVisible();
     await page.getByRole("button", { name: "关闭新建弹窗" }).click();
 
@@ -453,7 +453,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByRole("button", { name: "自动创作" }).click();
     await expect(page.getByText("导演指令", { exact: false }).first()).toBeVisible();
 
-    // Switch narrative mode live in RunConsoleView and verify API persistence
+    // Switch narrative mode live in RunConsoleView and verify API persistence + 1-click style guide reshape
     const modeSelect = page.locator("select").filter({ hasText: "强剧情高追读" }).first();
     await expect(modeSelect).toBeVisible();
     const styleUpdatePromise = page.waitForResponse(
@@ -461,10 +461,23 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     );
     await modeSelect.selectOption("high_payoff");
     expect((await styleUpdatePromise).status()).toBe(200);
-    await expect(page.getByText(/已切换叙事模式为「强爽点快节奏」/)).toBeVisible();
+    await expect(page.getByText(/已切换叙事模式为「网文爽文 · 强爽点快节奏」/)).toBeVisible();
+
+    const reshapePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/novels/e2e-harbor/style/reshape-guide") &&
+        res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "重塑文风手册" }).click();
+    expect((await reshapePromise).status()).toBe(200);
+    await expect(
+      page.getByText(/已按「网文爽文 · 强爽点快节奏」一键重塑并写入 bible\/style-guide\.md/),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "设定大纲" }).click();
     await expect(page.getByText("世界观", { exact: false }).first()).toBeVisible();
+    await page.getByRole("button", { name: "文风规范" }).click();
+    await expect(page.locator("textarea").first()).toHaveValue(/high_payoff重塑版/);
 
     await page.getByRole("button", { name: "图谱与账本" }).click();
     await expect(page.getByText("陈砚", { exact: false }).first()).toBeVisible();

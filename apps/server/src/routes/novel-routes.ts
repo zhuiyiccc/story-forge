@@ -26,6 +26,7 @@ import {
   lintChapter,
   locateSelectionSpan,
   packZip,
+  reshapeStyleGuideForMode,
   rewriteParagraphSelection,
   type ZipEntry,
 } from "@story-forge/core";
@@ -86,6 +87,7 @@ const GenerateProposalsBodySchema = z.object({
   chaptersPerVolume: z.number().int().min(3).max(100).default(15),
   count: z.number().int().min(2).max(4).default(3),
   refinementHint: z.string().max(600).optional(),
+  preferredNarrativeMode: NarrativeModeSchema.optional(),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
   fastThinking: z.boolean().optional(),
@@ -101,6 +103,12 @@ const RenameNovelBodySchema = z.object({
 const UpdateStyleBodySchema = z.object({
   narrativeMode: NarrativeModeSchema.optional(),
   pov: z.enum(["third_limited", "first_person"]).optional(),
+});
+
+const ReshapeStyleGuideBodySchema = z.object({
+  narrativeMode: NarrativeModeSchema.optional(),
+  customHint: z.string().max(800).optional(),
+  saveToNovel: z.boolean().default(true),
 });
 
 const ImportDraftBodySchema = z.object({
@@ -298,6 +306,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         chaptersPerVolume: body.chaptersPerVolume,
         count: body.count,
         refinementHint: body.refinementHint,
+        preferredNarrativeMode: body.preferredNarrativeMode,
         role: "outliner",
       });
       return c.json({ proposals, usage: gateway.getUsage() });
@@ -1146,6 +1155,92 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     });
     await repo.writeConfig(nextConfig);
     return c.json({ ok: true, style: nextConfig.style });
+  });
+
+  // 8c-1b. Reshape existing novel's style-guide.md to match a target NarrativeMode
+  app.post("/api/novels/:slug/style/reshape-guide", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再重塑文风手册" }, 409);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = ReshapeStyleGuideBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "文风重塑参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [existingConfig, currentStyleGuide, worldBible, characters] = await Promise.all([
+      repo.readConfig(),
+      repo.readStyleGuide().catch(() => ""),
+      repo.readWorldBible().catch(() => ""),
+      repo.readCharacters().catch(() => []),
+    ]);
+
+    const targetMode = parsed.data.narrativeMode ?? existingConfig.style.narrativeMode;
+    const characterSummary = characters
+      .slice(0, 6)
+      .map((ch) => `- ${ch.name}（${ch.role}）：${ch.speechStyle}`)
+      .join("\n");
+
+    const gatewayConfig = NovelConfigSchema.parse({
+      ...existingConfig,
+      models: {
+        ...existingConfig.models,
+        outliner: {
+          ...existingConfig.models.outliner,
+          maxTokens: Math.max(existingConfig.models.outliner.maxTokens, 4096),
+        },
+      },
+    });
+
+    try {
+      const gateway = makeGateway(gatewayConfig);
+      const { styleGuideMarkdown } = await reshapeStyleGuideForMode({
+        gateway,
+        title: existingConfig.title,
+        genre: existingConfig.genre,
+        premise: existingConfig.premise,
+        pov: existingConfig.style.pov,
+        targetMode,
+        currentStyleGuide,
+        worldBible,
+        characterSummary,
+        customHint: parsed.data.customHint,
+        role: "outliner",
+      });
+
+      let updatedStyle = existingConfig.style;
+      if (parsed.data.saveToNovel) {
+        await repo.writeStyleGuide(styleGuideMarkdown);
+        if (parsed.data.narrativeMode && parsed.data.narrativeMode !== existingConfig.style.narrativeMode) {
+          const nextConfig = NovelConfigSchema.parse({
+            ...existingConfig,
+            style: {
+              ...existingConfig.style,
+              narrativeMode: targetMode,
+            },
+          });
+          await repo.writeConfig(nextConfig);
+          updatedStyle = nextConfig.style;
+        }
+      }
+
+      return c.json({
+        ok: true,
+        targetMode,
+        saved: parsed.data.saveToNovel,
+        styleGuideMarkdown,
+        style: updatedStyle,
+        usage: gateway.getUsage(),
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : `重塑文风手册失败：${String(err)}` },
+        500,
+      );
+    }
   });
 
   // 8c-2. Style Reference Cloning (reference excerpts & authorial style fingerprint)

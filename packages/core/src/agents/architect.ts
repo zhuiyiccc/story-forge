@@ -14,9 +14,13 @@ import {
   type VolumeSummary,
   type WorldLedger,
 } from "../schemas/index.js";
-import type { LLMGateway } from "../llm/gateway.js";
+import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
-import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import {
+  formatNarrativeModeRoleDirective,
+  formatNarrativeModeSystemDirective,
+  getNarrativeModePreset,
+} from "../core/narrative-mode.js";
 import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
 import {
   ARCHITECT_SYSTEM_PROMPT,
@@ -136,6 +140,7 @@ export interface GenerateProposalsInput {
   chaptersPerVolume?: number;
   count?: number;
   refinementHint?: string;
+  preferredNarrativeMode?: NarrativeMode;
   role?: "architect" | "outliner";
 }
 
@@ -153,6 +158,9 @@ export async function generateStoryProposals(
     ...(input.genre?.trim() ? [`- 大致题材：${input.genre.trim()}`] : []),
     ...(input.title?.trim() ? [`- 备选书名参考：${input.title.trim()}（各方案也可给出更贴合各自风味的书名）`] : []),
     `- 预计篇幅：约 ${totalChapters} 章（分 ${numVolumes} 卷，每卷约 ${volSize} 章）`,
+    ...(input.preferredNarrativeMode
+      ? ["", formatNarrativeModeRoleDirective(input.preferredNarrativeMode, "proposal")]
+      : []),
     ...(input.refinementHint?.trim()
       ? [`- 作者补充偏好（务必落实）：${input.refinementHint.trim()}`]
       : []),
@@ -225,6 +233,8 @@ export async function generateInitialProjectBundle(
     "",
     formatNarrativeModeSystemDirective(config.style.narrativeMode),
     "",
+    formatNarrativeModeRoleDirective(config.style.narrativeMode, "architect"),
+    "",
     `要求：`,
     `1. 第一卷覆盖第 1 至第 ${vol1End} 章，生成全部 ${vol1End} 条 chapterSketches，相邻章因果紧咬、冲突模式多样，前 3 章内完成首次明确破局回报。`,
     `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples。`,
@@ -291,6 +301,8 @@ export async function extendBookOutlineSaga(input: {
       : []),
     "",
     formatNarrativeModeSystemDirective(input.narrativeMode),
+    "",
+    formatNarrativeModeRoleDirective(input.narrativeMode, "architect"),
     "",
     "【世界观摘要】",
     input.worldBible.slice(0, 2200),
@@ -370,6 +382,8 @@ export async function generateNextVolumeOutline(input: {
     "",
     formatNarrativeModeSystemDirective(input.narrativeMode),
     "",
+    formatNarrativeModeRoleDirective(input.narrativeMode, "architect"),
+    "",
     "【世界观摘要】",
     input.worldBible.slice(0, 2500),
     "",
@@ -414,6 +428,82 @@ export async function generateNextVolumeOutline(input: {
 
   return {
     volumeOutline: result.data,
+    reasoning: result.reasoningContent,
+  };
+}
+
+export interface ReshapeStyleGuideInput {
+  gateway: LLMGateway;
+  title: string;
+  genre: string;
+  premise: string;
+  pov: "third_limited" | "first_person";
+  targetMode: NarrativeMode;
+  currentStyleGuide: string;
+  worldBible?: string;
+  characterSummary?: string;
+  customHint?: string;
+  role?: "architect" | "outliner";
+}
+
+function cleanMarkdownResponse(raw: string): string {
+  let text = stripInlineThinkBlocks(raw).content.trim();
+  const fenced = text.match(/^```(?:markdown|md|txt)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced?.[1]) {
+    text = fenced[1].trim();
+  }
+  return normalizeEscapedMarkdown(text).trim();
+}
+
+export async function reshapeStyleGuideForMode(
+  input: ReshapeStyleGuideInput,
+): Promise<{ styleGuideMarkdown: string; reasoning?: string }> {
+  const preset = getNarrativeModePreset(input.targetMode);
+  const systemPrompt = [
+    "你是资深中文长篇小说总编与文风架构师。",
+    "你的任务是在**不破坏原书世界观硬设定与角色核心辨识度**的前提下，将一本已建小说的《叙事与文风手册（style-guide.md）》彻底重塑适配为作者新选定的目标创作模式。",
+    "直接输出完整、条理清晰的 Markdown 正文（以 `# ` 一级标题开头，不少于 220 字），严禁输出代码块围栏以外的多余寒暄或解释。",
+  ].join("\n");
+
+  const userPrompt = [
+    `请将《${input.title}》（题材：${input.genre}｜叙事人称：${input.pov === "first_person" ? "第一人称" : "第三人称限知视角"}）的《文风手册》重塑为：**${preset.label}**`,
+    `- 全书核心卖点：${input.premise}`,
+    "",
+    formatNarrativeModeSystemDirective(input.targetMode),
+    "",
+    formatNarrativeModeRoleDirective(input.targetMode, "style_guide_reshape"),
+    ...(input.customHint?.trim()
+      ? ["", `【作者额外微调要求（最高优先级）】\n${input.customHint.trim()}`]
+      : []),
+    ...(input.characterSummary?.trim()
+      ? ["", "【现有主要角色与声线锚点（保留其差异化说话习惯）】", input.characterSummary.trim()]
+      : []),
+    ...(input.worldBible?.trim()
+      ? ["", "【世界观摘要（仅作专有名词与舞台对齐参考）】", input.worldBible.trim().slice(0, 1400)]
+      : []),
+    "",
+    "================ 旧版《文风手册》（请彻底清理其中与新模式冲突的旧惯性条款） ================",
+    input.currentStyleGuide.trim() || "（当前为空）",
+    "",
+    "请直接输出重塑后的新版 Markdown《叙事与语感手册》：",
+  ].join("\n");
+
+  const result = await input.gateway.complete({
+    role: input.role ?? "outliner",
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    label: `architect:reshape-style:${input.targetMode}`,
+  });
+
+  const cleaned = cleanMarkdownResponse(result.content);
+  if (cleaned.length < 80) {
+    throw new Error("重塑后的文风手册内容过短，请重试");
+  }
+
+  return {
+    styleGuideMarkdown: cleaned,
     reasoning: result.reasoningContent,
   };
 }

@@ -634,6 +634,10 @@ export interface BiblePayload {
       "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor",
       ModelRouteItem
     >;
+    style?: {
+      pov?: string;
+      narrativeMode?: NarrativeMode;
+    };
   };
   configYaml: string;
 }

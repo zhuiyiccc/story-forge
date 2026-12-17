@@ -25,6 +25,7 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
+import { formatNarrativeModeRoleDirective } from "../core/narrative-mode.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
 import { WRITER_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
@@ -125,6 +126,7 @@ export async function draftChapter(
         content: [
           dynamicCtx,
           closingDirective ? `\n${closingDirective}` : "",
+          `\n${formatNarrativeModeRoleDirective(input.narrativeMode, "writer")}`,
           `\n请现在开始撰写第 ${input.beats.chapterNumber} 章《${input.beats.title}》的完整正文。直接从正文第一段开始，不要写章节标题，不要使用 Markdown 粗体符号（**）。`,
         ].join("\n"),
       },
@@ -239,6 +241,8 @@ export async function reviseChapter(
           "",
           "================ 必须修正的问题清单 ================",
           problemLines.join("\n"),
+          "",
+          formatNarrativeModeRoleDirective(input.narrativeMode, "writer"),
           "",
           "请针对以上问题重写/修订本章，保留原本写得自然鲜活的对话与画面细节，彻底修复逻辑漏洞、套话复读与机械感，直接输出完整章节正文（不加章节标题，不使用 ** 粗体符号）。",
         ].join("\n"),

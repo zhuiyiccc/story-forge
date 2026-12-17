@@ -6,11 +6,16 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.8.0 质量、超长篇架构、流式共创与离线体验演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.9.0 质量、超长篇架构、全链路模式解耦与流式离线演进记录）
 
 ---
 
-## 核心能力（v0.8.0）
+## 核心能力（v0.9.0）
+
+- **三档全链路解耦创作模式、来龙去脉防谜语人引擎 & 老书一键重塑（v0.9.0 新增）**：
+  - **三档全链路模式隔离（互不污染）**：将 `high_payoff`（**网文爽文 · 强爽点快节奏**，起点/番茄爽文风）、`engaging_plot`（**精品剧情 · 强剧情高追读**，均衡网文风）、`literary_suspense`（**悬疑质感 · 克制悬疑质感**，冷峻留白风）升级为贯通 **提案 → 架构师 → 细纲 → 执笔 → StyleLinter → Critic 审稿人格 → LineEditor 精修** 的全栈配置。爽文模式下自动启用 `sensory_wall` 静态景物墙拦截、豁免主角直白利害算账词、硬性剥离 `missing_sensory_anchor` 防强塞环境道具，并严打“狼狈逃命充当爽点”；悬疑质感模式则完整保留潜台词机锋与器物感官锚点。
+  - **「来龙去脉白话铺垫 + 零背景纯读者盲测」防谜语人机制**：L3 细纲新增 `contextGrounding`（必讲前因白话清单），在上下文组装层严格隔离「后台角色设定卡」与「正文读者已知信息」，严禁拿未公开后台设定当半截黑话直甩或用“光点、细线、岔线”等抽象符号代叙；`Critic` 新增纯读者盲测 `unexplained_jump`（前因缺失/时空跳帧）与 `riddle_speak` 硬性返工闸门（`clarityScore < 75` 或双处跳步自动打回补齐前因）。
+  - **老书实时覆盖 & 一键按模式重塑《文风手册》**：中途切换模式下一章即刻高优先级覆盖生效，并在控制台与「设定大纲 → 文风规范」提供 `POST /api/novels/:slug/style/reshape-guide` 一键重塑能力，保留原书世界观与人物声线的同时洗净旧手册冲突惯性；同步升级 macOS / Windows / PWA 全端「墨工坊」专属立体雕塑应用图标。
 
 - **正文实时流式生成 & 阅读器划词 AI 局部精修（v0.8.0 新增）**：
   - **实时写作直播（Live Token Streaming）**：`Writer`（初稿/返工）与 `LineEditor`（手术精修）全链路打通 OpenAI 兼容真流式输出，自动跨 chunk 过滤 `<think>...</think>` 思考过程、保留完整 usage/缓存统计并兼容非标准节点降级；控制台内置衬线稿纸**「实时写作直播」**预览区，流式片段不污染里程碑事件重放队列，断线重连仍即时恢复当前已写正文。

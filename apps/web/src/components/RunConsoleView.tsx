@@ -192,6 +192,7 @@ export function RunConsoleView({
     overview.config.style.narrativeMode ?? "engaging_plot",
   );
   const [savingMode, setSavingMode] = useState(false);
+  const [reshapingStyleGuide, setReshapingStyleGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [notes, setNotes] = useState<DirectorNoteItem[]>([]);
@@ -285,24 +286,46 @@ export function RunConsoleView({
       ? ((usage.totalCacheHitTokens / usage.totalPromptTokens) * 100).toFixed(1)
       : "0.0";
 
+  const modeLabelMap: Record<NarrativeMode, string> = {
+    high_payoff: "网文爽文 · 强爽点快节奏",
+    engaging_plot: "精品剧情 · 强剧情高追读",
+    literary_suspense: "悬疑质感 · 克制悬疑质感",
+  };
+
   const handleChangeNarrativeMode = async (nextMode: NarrativeMode) => {
     setNarrativeMode(nextMode);
     setSavingMode(true);
     setNotice(null);
     try {
       await api.saveNovelStyle(slug, { narrativeMode: nextMode });
-      const labelMap: Record<NarrativeMode, string> = {
-        engaging_plot: "强剧情高追读",
-        high_payoff: "强爽点快节奏",
-        literary_suspense: "克制悬疑质感",
-      };
-      setNotice(`已切换叙事模式为「${labelMap[nextMode]}」，下一章规划、写作与审校即刻生效。`);
+      setNotice(
+        `已切换叙事模式为「${modeLabelMap[nextMode]}」，下一章细纲、Linter 与审校即刻覆盖生效；若老书旧版《文风手册》存在冲突，可点旁侧「重塑文风手册」一键重写。`,
+      );
       onRefreshOverview();
     } catch (err) {
       setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingMode(false);
+    }
+  };
+
+  const handleReshapeStyleGuide = async () => {
+    setReshapingStyleGuide(true);
+    setNotice(null);
+    try {
+      await api.reshapeStyleGuide(slug, {
+        narrativeMode,
+        saveToNovel: true,
+      });
+      setNotice(
+        `已按「${modeLabelMap[narrativeMode]}」一键重塑并写入 bible/style-guide.md，后续章节将全面按新模式创作与审校。`,
+      );
+      onRefreshOverview();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReshapingStyleGuide(false);
     }
   };
 
@@ -647,17 +670,33 @@ export function RunConsoleView({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">叙事节奏模式</label>
-            <select
-              value={narrativeMode}
-              disabled={isRunning || savingMode}
-              onChange={(e) => void handleChangeNarrativeMode(e.target.value as NarrativeMode)}
-              className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-50"
-            >
-              <option value="engaging_plot">强剧情高追读（推荐）</option>
-              <option value="high_payoff">强爽点快节奏</option>
-              <option value="literary_suspense">克制悬疑质感</option>
-            </select>
+            <label className="mb-1 block text-xs font-medium text-stone-600">创作与审校模式</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={narrativeMode}
+                disabled={isRunning || savingMode || reshapingStyleGuide}
+                onChange={(e) => void handleChangeNarrativeMode(e.target.value as NarrativeMode)}
+                className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-50"
+              >
+                <option value="engaging_plot">精品剧情 · 强剧情高追读（推荐）</option>
+                <option value="high_payoff">网文爽文 · 强爽点快节奏</option>
+                <option value="literary_suspense">悬疑质感 · 克制悬疑质感</option>
+              </select>
+              <button
+                type="button"
+                disabled={isRunning || savingMode || reshapingStyleGuide}
+                onClick={() => void handleReshapeStyleGuide()}
+                title="按当前所选模式一键重写 bible/style-guide.md，清理老书旧版手册里的冲突文风条款"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                {reshapingStyleGuide ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                )}
+                {reshapingStyleGuide ? "重塑中..." : "重塑文风手册"}
+              </button>
+            </div>
           </div>
 
           <label className="inline-flex items-center gap-1.5 pb-2 text-xs text-stone-700">

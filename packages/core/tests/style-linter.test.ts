@@ -360,4 +360,48 @@ describe("Bidirectional StyleLinter & Rolling Banlist", () => {
     ).toBe(true);
     expect(hardBanReport.verdict).toBe("HARD_FAIL");
   });
+
+  it("isolates StyleLinter rules by narrativeMode: high_payoff flags sensory_wall and allows direct stakes accounting, while literary_suspense preserves pure narration and enforces strict anti-telling", () => {
+    const pureEnvAndStakesProse = [
+      "灰蒙蒙的雾气沿着潮湿的青石路面一点点漫过排水铁栅，屋檐残破的瓦片缝隙里不断滴下混着煤烟气息的冷水，把巷口废弃木桶边缘浸出一圈深浅不一的暗痕。远处钟楼顶端的铜铃在北风里偶尔轻颤，细微的金属余响被层层叠叠的砖墙吞没，连路边灯笼纸罩里透出的昏黄光晕都显得格外凝滞而阴冷。",
+      "墙角散落着昨夜铁马车碾碎的炉渣与生锈钉帽，积水潭表面浮着一层薄薄的灰白油膜，每当巷尾穿堂风掠过，水面便漾开几道极细的波纹，倒映出上方横错交织的铁索与晾衣竹竿。石阶第三级有一道寸许深的旧凿痕，边缘早已被经年累月的靴底磨得发亮，缝隙间嵌满了洗不净的暗黑泥垢。",
+      "他贴着冰凉渗水的砖缝缓步向前挪动，左手按在腰侧磨得发乌的铜柄短刃上。他心里很清楚这一趟暗仓交易背后藏着两拨人的试探，这意味着只要对方敢在秤码上动手脚，他就能顺势拿住管事私吞税银的把柄；更重要的是东街巡逻队半个时辰内绝不会绕回这条死胡同。",
+      "窖口上方悬挂的铁皮风灯随着气流左右摇摆，把断墙投下的锯齿状黑影一遍遍拉长又缩短。说到底今晚谁先沉不住气亮出底牌谁就输了一半，事实上他明白只要守住暗河闸口那把备用铁锁，接下来三天的主动权都会稳稳落回自己掌心，要知道城里已经没人能替对方补上这笔亏空。",
+      "“账本带来了就搁在石台上，”阴影里终于传出沙哑的嗓音，“别在巷口耗着。”",
+    ].join("\n\n");
+
+    const highPayoffStyle = StyleConfigSchema.parse({
+      narrativeMode: "high_payoff",
+      targetWords: { min: 800, ideal: 1000, max: 1600 },
+      antiDryness: { minWordsPerBeat: 180 },
+    });
+
+    const literaryStyle = StyleConfigSchema.parse({
+      narrativeMode: "literary_suspense",
+      targetWords: { min: 800, ideal: 1000, max: 1600 },
+      antiDryness: { minWordsPerBeat: 180 },
+    });
+
+    const shuangwenReport = lintChapter({
+      body: pureEnvAndStakesProse,
+      styleConfig: highPayoffStyle,
+      beatCount: 2,
+    });
+    // 4 consecutive dialogue-free paragraphs (>520 chars) trigger sensory_wall in high_payoff
+    expect(shuangwenReport.metrics.sensoryWallCount).toBe(1);
+    expect(shuangwenReport.issues.some((i) => i.code === "sensory_wall")).toBe(true);
+    // Crisp protagonist stakes accounting ("他心里很清楚/这意味着/更重要的是/说到底/他明白") is exempted in high_payoff!
+    expect(shuangwenReport.issues.some((i) => i.code === "telling_density_high")).toBe(false);
+
+    const literaryReport = lintChapter({
+      body: pureEnvAndStakesProse,
+      styleConfig: literaryStyle,
+      beatCount: 2,
+    });
+    // In literary_suspense, pure narration atmospheric runs are NEVER flagged as sensory_wall
+    expect(literaryReport.metrics.sensoryWallCount).toBe(0);
+    expect(literaryReport.issues.some((i) => i.code === "sensory_wall")).toBe(false);
+    // Conversely, literary_suspense strictly flags direct telling / mental accounting connectors
+    expect(literaryReport.issues.some((i) => i.code === "telling_density_high")).toBe(true);
+  });
 });

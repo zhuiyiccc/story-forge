@@ -2015,4 +2015,76 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(diffData.diff?.source).toBe("manual_edit");
     expect(diffData.diff?.afterBody).toContain("半小时前这里有人拉过电闸");
   });
+
+  it("reshapes an existing novel style-guide.md and syncs narrativeMode via POST /api/novels/:slug/style/reshape-guide", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-reshape-style-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "reshape-book");
+
+    let capturedPrompt = "";
+    const mockReshapeGateway: LLMGateway = {
+      complete: async (req): Promise<LLMCallResult> => {
+        capturedPrompt = req.messages.map((m) => m.content).join("\n");
+        return {
+          content:
+            "# 叙事与语感手册（网文爽文重塑版）\n\n## 一、强主控与直给爽点\n1. 环境描写极简（单处不超过两句），冲突与赌注摊牌直给，允许主角陈砚直白犀利的内心算账。\n2. 每次破局必须正面压制对手并交付明确筹码收获落袋，拒绝谜语人与放虎归山。",
+          model: "mock-chat",
+          promptTokens: 200,
+          completionTokens: 110,
+          cacheHitTokens: 0,
+          cacheMissTokens: 200,
+          costUsd: 0.001,
+          latencyMs: 8,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 200,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 110,
+        estimatedCostUsd: 0.001,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      gatewayFactory: () => mockReshapeGateway,
+    });
+
+    const reshapeRes = await app.request("/api/novels/reshape-book/style/reshape-guide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        narrativeMode: "high_payoff",
+        customHint: "砍掉多余港口雾气景物，冲突更爽利",
+        saveToNovel: true,
+      }),
+    });
+    expect(reshapeRes.status).toBe(200);
+    const reshapeData = (await reshapeRes.json()) as {
+      ok: boolean;
+      targetMode: string;
+      saved: boolean;
+      styleGuideMarkdown: string;
+      style: { narrativeMode: string };
+    };
+    expect(reshapeData.ok).toBe(true);
+    expect(reshapeData.targetMode).toBe("high_payoff");
+    expect(reshapeData.saved).toBe(true);
+    expect(reshapeData.style.narrativeMode).toBe("high_payoff");
+    expect(reshapeData.styleGuideMarkdown).toContain("网文爽文重塑版");
+    expect(capturedPrompt).toContain("砍掉多余港口雾气景物");
+    expect(capturedPrompt).toContain("陈砚");
+
+    // Verify persisted on disk via GET /api/novels/:slug/bible
+    const bibleAfter = (await (
+      await app.request("/api/novels/reshape-book/bible")
+    ).json()) as {
+      styleGuideMarkdown: string;
+      config: { style: { narrativeMode: string } };
+    };
+    expect(bibleAfter.styleGuideMarkdown).toContain("网文爽文重塑版");
+    expect(bibleAfter.config.style.narrativeMode).toBe("high_payoff");
+  });
 });

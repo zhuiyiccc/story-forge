@@ -839,4 +839,257 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     ]);
     expect(rawUncompressed.length).toBeGreaterThan(epub.length);
   });
+
+  it("decouples role directives across all 3 narrativeModes, strips missing_sensory_anchor in high_payoff Critic, and reshapes style-guide.md", async () => {
+    const {
+      ChapterBeatsSchema,
+      CriticReviewSchema,
+      formatDynamicChapterContext,
+      formatNarrativeModeRoleDirective,
+      reshapeStyleGuideForMode,
+      StyleConfigSchema,
+      lintChapter,
+    } = await import("../src/index.js");
+    const { reviewChapter } = await import("../src/agents/critic.js");
+
+    // 0. Cold-reader contextGrounding & backstage-vs-reader boundary isolation
+    const parsedBeats = ChapterBeatsSchema.parse({
+      chapterNumber: 2,
+      volumeNumber: 1,
+      title: "破锁",
+      povCharacter: "布雷克",
+      openingType: "action",
+      endingType: "reveal",
+      emotionalBeat: "payoff",
+      conflictPattern: "绝境反杀",
+      featuredCharacters: ["布雷克"],
+      beats: [
+        { order: 1, sceneLocation: "废矿口", characters: ["布雷克"], action: "迎敌", delta: "击退追兵突破包围" },
+        { order: 2, sceneLocation: "废矿内", characters: ["布雷克"], action: "熔矛", delta: "锻成新矛战力跃升" },
+        { order: 3, sceneLocation: "废矿口", characters: ["布雷克"], action: "逼问镇长", delta: "揭开贪墨灭口真相" },
+      ],
+      contextGrounding: [
+        "须用白话交代布雷克上月替镇长修库房铁锁时撞见过私吞补贴银箱，镇长才急着吊死他灭口",
+      ],
+      doNotRecap: ["第1章绞刑架挣断铁索细节"],
+      targetWordRange: [2000, 3000],
+    });
+    expect(parsedBeats.contextGrounding).toHaveLength(1);
+
+    const assembledCtx = formatDynamicChapterContext({
+      chapterNumber: 2,
+      timeline: { currentDay: 1, timeOfDay: "正午", seasonOrDate: "深秋", recentEvents: [] },
+      characters: [
+        {
+          id: "char_brak",
+          name: "布雷克",
+          gender: "male",
+          aliases: [],
+          role: "major",
+          status: "alive",
+          location: "废矿口",
+          personalityCore: "硬骨头",
+          speechStyle: "短硬",
+          voiceSamples: ["排队。"],
+          currentGoal: "反杀追兵",
+          inventory: [],
+          knownFacts: ["镇长库房藏有未入账补贴"],
+          relationships: {},
+          lastAppearedChapter: 1,
+        },
+      ],
+      featuredNamesOrIds: ["布雷克"],
+      relevantForeshadowing: [],
+      recentSummaries: [],
+      beats: parsedBeats,
+    });
+    expect(assembledCtx).toContain("读者看不见此后台卡片");
+    expect(assembledCtx).toContain("本章来龙去脉白话铺垫清单");
+    expect(assembledCtx).toContain("修库房铁锁时撞见过私吞补贴银箱");
+
+    const parsedJumpReview = CriticReviewSchema.parse({
+      pass: false,
+      overallScore: 68,
+      naturalnessScore: 82,
+      clarityScore: 65,
+      engagementScore: 76,
+      engagementIssues: [
+        {
+          paragraphIndex: 3,
+          type: "unexplained_jump",
+          fixAdvice: "普通读者没看过后台卡片，请补两句白话说明铁匠如何得知补贴贪墨。",
+        },
+      ],
+      beatCoverage: { coveredCount: 3, missingBeats: [] },
+      revisionInstructions: "补齐前因",
+    });
+    expect(parsedJumpReview.engagementIssues[0]?.type).toBe("unexplained_jump");
+
+    // 1. Role directives isolate shuangwen vs literary_suspense without cross-pollination
+    const criticHigh = formatNarrativeModeRoleDirective("high_payoff", "critic");
+    const criticLit = formatNarrativeModeRoleDirective("literary_suspense", "critic");
+    expect(criticHigh).toContain("禁止使用 `missing_sensory_anchor`");
+    expect(criticHigh).toContain("纯读者盲测");
+    expect(criticHigh).toContain("严禁误删必要前因/算账");
+    expect(criticLit).toContain("守护冷峻质感与留白");
+
+    // 2. Critic deterministically strips rogue missing_sensory_anchor ONLY in high_payoff
+    const mockCriticJson = JSON.stringify({
+      pass: true,
+      overallScore: 88,
+      naturalnessScore: 86,
+      clarityScore: 90,
+      engagementScore: 89,
+      continuityErrors: [],
+      oocIssues: [],
+      bloatIssues: [],
+      naturalnessIssues: [
+        {
+          paragraphIndex: 1,
+          type: "missing_sensory_anchor",
+          quote: "他冷冷开口质问。",
+          polishAdvice: "补一个烛火或发针道具锚点。",
+        },
+        {
+          paragraphIndex: 2,
+          type: "robotic_dialogue",
+          quote: "请汇报情况。",
+          polishAdvice: "改成口语打断。",
+        },
+      ],
+      engagementIssues: [],
+      beatCoverage: { coveredCount: 2, missingBeats: [] },
+      revisionInstructions: "",
+    });
+
+    const makeMockGateway = (reply: string): LLMGateway => ({
+      complete: async () => ({
+        content: reply,
+        model: "mock-model",
+        promptTokens: 100,
+        completionTokens: 50,
+        cacheHitTokens: 0,
+        cacheMissTokens: 100,
+        costUsd: 0.001,
+        latencyMs: 5,
+      }),
+      getUsage: () => ({
+        totalPromptTokens: 100,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 50,
+        estimatedCostUsd: 0.001,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    });
+
+    const baseBeats = {
+      chapterNumber: 1,
+      volumeNumber: 1,
+      title: "破局",
+      povCharacter: "林恩",
+      openingType: "action" as const,
+      endingType: "reversal" as const,
+      emotionalBeat: "payoff" as const,
+      conflictPattern: "正面反制",
+      chapterHook: "神座点亮第二格",
+      forbiddenClosingMotifs: [],
+      featuredCharacters: ["林恩"],
+      beats: [
+        { order: 1, sceneLocation: "神座", characters: ["林恩"], action: "赐种破局", delta: "反杀强敌并收割反哺" },
+      ],
+      doNotRecap: ["无"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [1500, 2500] as [number, number],
+    };
+
+    const draftBody = "林恩俯瞰人间，一指落下源质火种。“跪下。”对手当场崩碎，百倍源质轰然回流神座。";
+    const lintReport = lintChapter({
+      body: draftBody,
+      styleConfig: StyleConfigSchema.parse({ narrativeMode: "high_payoff" }),
+      beatCount: 1,
+    });
+
+    const commonReviewArgs = {
+      gateway: makeMockGateway(mockCriticJson),
+      worldBible: "# 世界观",
+      styleGuide: "# 文风",
+      bookOutline: {
+        premise: "幕后造神",
+        theme: "主宰",
+        protagonistArc: "登神",
+        endingAnchor: "重塑神界",
+        volumes: [{ volumeNumber: 1, title: "卷一", chapterRange: [1, 10] as [number, number], goal: "起步", climax: "决战", keyTurningPoint: "晋升" }],
+      },
+      volumeOutline: {
+        volumeNumber: 1,
+        title: "卷一",
+        mainConflict: "打破垄断",
+        milestones: [],
+        chapterSketches: [],
+      },
+      volumeSummaries: [],
+      beats: baseBeats,
+      timeline: { currentDay: 1, timeOfDay: "清晨", seasonOrDate: "深秋", recentEvents: [] },
+      characters: [],
+      relevantForeshadowing: [],
+      recentSummaries: [],
+      draftBody,
+      lintReport,
+    };
+
+    const highPayoffReview = await reviewChapter({
+      ...commonReviewArgs,
+      narrativeMode: "high_payoff",
+    });
+    expect(highPayoffReview.review.naturalnessIssues).toHaveLength(1);
+    expect(highPayoffReview.review.naturalnessIssues[0]?.type).toBe("robotic_dialogue");
+
+    const literaryReview = await reviewChapter({
+      ...commonReviewArgs,
+      narrativeMode: "literary_suspense",
+    });
+    expect(literaryReview.review.naturalnessIssues).toHaveLength(2);
+    expect(
+      literaryReview.review.naturalnessIssues.some((n) => n.type === "missing_sensory_anchor"),
+    ).toBe(true);
+
+    // 3. reshapeStyleGuideForMode strips <think> & markdown fences and injects target mode rules
+    let capturedPrompt = "";
+    const reshapeGateway: LLMGateway = {
+      ...makeMockGateway(""),
+      complete: async (req) => {
+        capturedPrompt = req.messages.map((m) => m.content).join("\n");
+        return {
+          content:
+            "<think>先剔除旧版煤灰环境堆砌与禁主角条款</think>\n```markdown\n# 叙事与语感手册（网文爽文版）\n\n## 一、主控视角与反哺爽感\n- 清晰呈现林恩幕后落子与成倍源质反哺到账，环境描写每次不超过两句，冲突摊牌直给，拒绝谜语人与憋屈放虎归山。保留托林、诺拉鲜明声线差异与铁砧城核心设定，每次破局给足现场震撼反差与实力跃升结算。\n```",
+          model: "mock-model",
+          promptTokens: 120,
+          completionTokens: 80,
+          cacheHitTokens: 0,
+          cacheMissTokens: 120,
+          costUsd: 0.001,
+          latencyMs: 5,
+        };
+      },
+    };
+
+    const reshaped = await reshapeStyleGuideForMode({
+      gateway: reshapeGateway,
+      title: "帷幕神座",
+      genre: "西幻幕后造神",
+      premise: "幕后赐种收割反哺",
+      pov: "third_limited",
+      targetMode: "high_payoff",
+      currentStyleGuide: "# 旧手册\n严禁林恩出场，多写煤灰与黑水。",
+      customHint: "强化林恩主控感",
+    });
+    expect(capturedPrompt).toContain("网文爽文 · 强爽点快节奏");
+    expect(capturedPrompt).toContain("强化林恩主控感");
+    expect(reshaped.styleGuideMarkdown.startsWith("# 叙事与语感手册（网文爽文版）")).toBe(true);
+    expect(reshaped.styleGuideMarkdown).not.toContain("<think>");
+    expect(reshaped.styleGuideMarkdown).not.toContain("```");
+  });
 });

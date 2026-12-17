@@ -119,6 +119,7 @@ export const ChapterBeatsSchema = z.object({
   forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
   beats: z.array(ChapterBeatSchema).min(3).max(5),
+  contextGrounding: z.array(z.string().min(1)).optional(),
   doNotRecap: z.array(z.string().min(1)).min(1),
   secretsDoNotRevealYet: z.array(z.string()).default([]),
   foreshadowingToPlant: z.array(z.string()).default([]),

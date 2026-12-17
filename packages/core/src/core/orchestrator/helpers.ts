@@ -105,6 +105,7 @@ export interface LineEditorGuardInput {
   maxSafeTrimRatio: number;
   maxSafeExpandRatio: number;
   maxScoreDrop: number;
+  targetMinWords?: number;
 }
 
 export interface LineEditorGuardResult {
@@ -121,12 +122,19 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
     maxSafeTrimRatio,
     maxSafeExpandRatio,
     maxScoreDrop,
+    targetMinWords,
   } = input;
 
   const trimRatio =
     wordCountBefore > 0 ? (wordCountBefore - wordCountAfter) / wordCountBefore : 0;
   const expandRatio =
     wordCountBefore > 0 ? (wordCountAfter - wordCountBefore) / wordCountBefore : 0;
+  const safeMaxExpandedWords = Math.max(
+    Math.ceil(wordCountBefore * (1 + maxSafeExpandRatio)),
+    targetMinWords && wordCountBefore < targetMinWords
+      ? Math.ceil(targetMinWords * (1 + maxSafeExpandRatio))
+      : 0,
+  );
 
   if (candidateLint.issues.some((i) => i.code === "truncated_ending")) {
     return { allow: false, reason: "精修稿疑似截断" };
@@ -137,7 +145,7 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
       reason: `精修过度缩水 ${(trimRatio * 100).toFixed(1)}% > 上限 ${(maxSafeTrimRatio * 100).toFixed(0)}%（防削成干瘪提纲）`,
     };
   }
-  if (expandRatio > maxSafeExpandRatio) {
+  if (expandRatio > maxSafeExpandRatio && wordCountAfter > safeMaxExpandedWords) {
     return {
       allow: false,
       reason: `精修违规扩写 +${(expandRatio * 100).toFixed(1)}%`,

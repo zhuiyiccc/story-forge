@@ -8,6 +8,7 @@ import {
   createDefaultNovelConfig,
   type ChapterBeats,
   type ChapterReviewLog,
+  type LLMGateway,
   type StyleLintReport,
 } from "@story-forge/core";
 import { createServerApp } from "../apps/server/src/app.js";
@@ -348,6 +349,42 @@ async function main() {
     { num: 1, title: "轨道信标", keyword: "引力透镜校准", beat: "buildup" },
   ]);
 
+  const mockOfflineGateway: LLMGateway = {
+    complete: async (req) => {
+      if (req.label?.startsWith("architect:reshape-style:")) {
+        const modeTag = req.label.replace("architect:reshape-style:", "");
+        return {
+          content: `# 叙事与语感手册（${modeTag}重塑版）\n\n## 一、核心叙事准则\n1. 环境描写极简功能化（单处不超过两句），冲突与赌注摊牌直给，允许主角陈砚干脆利落的内心利害算账。\n2. 每次破局交付正面压制与明确收获结算，拒绝谜语人对白与无效拉扯，保留陈砚与邵家栋鲜明声线对比。`,
+          model: "e2e-mock-model",
+          promptTokens: 180,
+          completionTokens: 95,
+          cacheHitTokens: 0,
+          cacheMissTokens: 180,
+          costUsd: 0.0005,
+          latencyMs: 5,
+        };
+      }
+      return {
+        content: "离线 E2E 模拟响应文本。",
+        model: "e2e-mock-model",
+        promptTokens: 50,
+        completionTokens: 20,
+        cacheHitTokens: 0,
+        cacheMissTokens: 50,
+        costUsd: 0.0001,
+        latencyMs: 5,
+      };
+    },
+    getUsage: () => ({
+      totalPromptTokens: 180,
+      totalCacheHitTokens: 0,
+      totalCompletionTokens: 95,
+      estimatedCostUsd: 0.0005,
+    }),
+    loadUsage: () => {},
+    setEventListener: () => {},
+  };
+
   const env: Record<string, string | undefined> = {};
   const app = createServerApp({
     novelsRootDir,
@@ -355,11 +392,12 @@ async function main() {
     env,
     envFilePath,
     settingsFilePath,
+    gatewayFactory: () => mockOfflineGateway,
     updateFetcher: async () =>
       new Response(
         JSON.stringify({
-          tag_name: "v0.8.0",
-          html_url: "https://github.com/zhuiyiccc/story-forge/releases/tag/v0.8.0",
+          tag_name: "v0.9.0",
+          html_url: "https://github.com/zhuiyiccc/story-forge/releases/tag/v0.9.0",
           body: "",
           assets: [],
         }),

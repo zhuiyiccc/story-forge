@@ -135,6 +135,9 @@ export function buildVolumeContextMessage(input: {
   }
 
   parts.push(`【当前分卷大纲：第${input.volumeOutline.volumeNumber}卷《${input.volumeOutline.title}》】`);
+  parts.push(
+    "（后台蓝图提示：普通读者从未读过以下卷纲！凡尚未在已发布章节正文中向读者交代过的人物来头、事件前因或利益纠葛，首次写进正文时必须用直白人话把来龙去脉讲清楚，严禁默认读者已知而跳步甩暗号。）",
+  );
   parts.push(`核心矛盾：${input.volumeOutline.mainConflict}`);
   if (input.volumeOutline.milestones.length > 0) {
     parts.push("关键里程碑：");
@@ -195,7 +198,9 @@ export function formatFeaturedCharacters(
         lines.push(`  核心恒定事实（永久锁定，严禁遗忘或前后矛盾）：${c.coreFacts.join("；")}`);
       }
       if (c.knownFacts.length > 0) {
-        lines.push(`  已知近期情报（认知边界，未列入者严禁提前知晓）：${c.knownFacts.slice(-12).join("；")}`);
+        lines.push(
+          `  角色后台认知边界（未列入者该角色严禁提前知晓；重要提醒：读者看不见此后台卡片！若某条旧事/暗账尚未在前文正文中向读者讲明，角色首次提及它时必须顺带点清前因来路，严禁没头没脑甩半截黑话）：${c.knownFacts.slice(-12).join("；")}`,
+        );
       }
       const relEntries = Object.entries(c.relationships);
       if (relEntries.length > 0) {
@@ -350,6 +355,12 @@ export function formatDynamicChapterContext(input: {
       sections.push(`本章禁用收尾意象：${input.beats.forbiddenClosingMotifs.join("、")}`);
     }
     sections.push(`弹性字数参考：${input.beats.targetWordRange[0]}–${input.beats.targetWordRange[1]} 字（以把节拍写透、写活为准，既不凑字注水也不压成提纲）`);
+    if (input.beats.contextGrounding && input.beats.contextGrounding.length > 0) {
+      sections.push(
+        `【本章来龙去脉白话铺垫清单（纯读者视角必讲前因，正文中必须用 1–3 句白话自然讲透，严禁省略跳步）】：\n` +
+          input.beats.contextGrounding.map((g) => `  - ${g}`).join("\n"),
+      );
+    }
     sections.push("核心节拍（按顺序展开，确保每个阻力、转折、潜台词与 delta 清晰落地）：");
     for (const beat of input.beats.beats) {
       const extras = [

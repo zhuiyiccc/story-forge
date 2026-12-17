@@ -577,6 +577,19 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     });
     expect(bigDropReverted.allow).toBe(false);
     expect(bigDropReverted.reason).toContain("得分下降 (88 → 70)");
+
+    // Under-length pre-polish draft (1228 < targetMinWords=2000) expanding toward targetMinWords (1630) is allowed
+    const underMinRecovery = evaluateLineEditorGuard({
+      beforeLint: makeLint(52, "HARD_FAIL"),
+      candidateLint: makeLint(95, "NEEDS_POLISH"),
+      wordCountBefore: 1228,
+      wordCountAfter: 1630,
+      maxSafeTrimRatio: 0.25,
+      maxSafeExpandRatio: 0.12,
+      maxScoreDrop: 12,
+      targetMinWords: 2000,
+    });
+    expect(underMinRecovery.allow).toBe(true);
   });
 
   it("injects previousChapterTail into Critic, forces rewrite on broken_opening_seam/low clarity, and routes engagementIssues to LineEditor", async () => {

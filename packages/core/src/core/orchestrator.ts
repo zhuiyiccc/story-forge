@@ -863,10 +863,14 @@ export class StoryOrchestrator {
         const criticalErrors = criticReview.continuityErrors.filter(
           (e) => e.severity === "critical",
         );
+        const jumpOrRiddleCount = (criticReview.engagementIssues ?? []).filter(
+          (e) => e.type === "unexplained_jump" || e.type === "riddle_speak",
+        ).length;
         const hasSevereReadabilityFailure =
-          (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 70) ||
+          (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 75) ||
           (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < 70) ||
-          (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam");
+          (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam") ||
+          jumpOrRiddleCount >= 2;
 
         const canRouteLocalCriticalToLineEditor =
           !criticReview.pass &&
@@ -1038,7 +1042,17 @@ export class StoryOrchestrator {
         const maxScoreDrop = hasHighValueCriticFixes ? 12 : 8;
         const initialTruncated = candidateLint.issues.some((i) => i.code === "truncated_ending");
         const initialOverTrimmed = trimRatio > config.style.antiRepetition.maxSafeTrimRatio;
-        const initialOverExpanded = expandRatio > config.style.antiRepetition.maxSafeExpandRatio;
+        const safeExpandedCap = Math.max(
+          Math.ceil(wordCountBeforePolish * (1 + config.style.antiRepetition.maxSafeExpandRatio)),
+          wordCountBeforePolish < config.style.targetWords.min
+            ? Math.ceil(
+                config.style.targetWords.min * (1 + config.style.antiRepetition.maxSafeExpandRatio),
+              )
+            : 0,
+        );
+        const initialOverExpanded =
+          expandRatio > config.style.antiRepetition.maxSafeExpandRatio &&
+          candidateWords > safeExpandedCap;
         const initialNeedsCleanup =
           candidateLint.score < lintReport.score - 8 ||
           candidateLint.verdict === "HARD_FAIL";
@@ -1113,6 +1127,7 @@ export class StoryOrchestrator {
             maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
             maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
             maxScoreDrop,
+            targetMinWords: config.style.targetWords.min,
           });
           if (cleanedGuard.allow && cleanedLint.score > candidateLint.score) {
             candidateBody = cleaned.body;
@@ -1136,6 +1151,7 @@ export class StoryOrchestrator {
           maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
           maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
           maxScoreDrop,
+          targetMinWords: config.style.targetWords.min,
         });
 
         if (!guard.allow) {

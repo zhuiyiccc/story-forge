@@ -167,7 +167,7 @@ export function createDefaultNovelConfig(
         model: fastModel,
         thinking: false,
         temperature: 0.65,
-        maxTokens: 4096,
+        maxTokens: 8192,
       },
       writer: {
         provider: "deepseek",
@@ -195,7 +195,7 @@ export function createDefaultNovelConfig(
         model: fastModel,
         thinking: false,
         temperature: 0.2,
-        maxTokens: 4096,
+        maxTokens: 6144,
       },
       auditor: {
         provider: "deepseek",

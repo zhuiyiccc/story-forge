@@ -18,6 +18,7 @@ export const LintIssueCodeSchema = z.enum([
   "dry_summary_pacing",
   "micro_tic_over_budget",
   "ending_motif_repeat",
+  "sensory_wall",
 ]);
 
 export const LintIssueSchema = z.object({
@@ -46,12 +47,14 @@ export const StyleLintReportSchema = z.object({
     avgWordsPerBeat: z.number().nonnegative(),
     microTicCount: z.number().int().nonnegative().default(0),
     endingMotifEchoCount: z.number().int().nonnegative().default(0),
+    sensoryWallCount: z.number().int().nonnegative().optional(),
   }),
   issues: z.array(LintIssueSchema),
 });
 
 export const EngagementIssueTypeSchema = z.enum([
   "unclear_plot",
+  "unexplained_jump",
   "riddle_speak",
   "sensory_bloat",
   "passive_protagonist",

@@ -21,7 +21,9 @@ export {
   extendBookOutlineSaga,
   formatSelectedProposalDirective,
   generateStoryProposals,
+  reshapeStyleGuideForMode,
   type GenerateProposalsInput,
+  type ReshapeStyleGuideInput,
 } from "./agents/architect.js";
 export { buildPacingAndContinuityDirectives } from "./agents/outliner.js";
 export {

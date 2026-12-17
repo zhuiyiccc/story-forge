@@ -7,6 +7,7 @@ import {
   FileText,
   KeyRound,
   Layers,
+  Loader2,
   Plus,
   Save,
   Sparkles,
@@ -19,6 +20,7 @@ import { ModelSettingsModal } from "./ModelSettingsModal";
 import type {
   BiblePayload,
   ModelRouteItem,
+  NarrativeMode,
   ProviderConfigItem,
   ProviderPreset,
 } from "../types";
@@ -55,6 +57,9 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsProviderId, setSettingsProviderId] = useState<string | undefined>();
+  const [reshapeMode, setReshapeMode] = useState<NarrativeMode>("engaging_plot");
+  const [reshapeHint, setReshapeHint] = useState("");
+  const [reshapingGuide, setReshapingGuide] = useState(false);
 
   const openProviderSettings = (providerId?: string) => {
     setSettingsProviderId(providerId);
@@ -71,6 +76,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
         setConfigYaml(res.configYaml);
         setProviders(res.config.providers);
         setModels(res.config.models);
+        setReshapeMode(res.config.style?.narrativeMode ?? "engaging_plot");
         setPresets(presetRes.presets);
       })
       .catch((err) => {
@@ -102,6 +108,34 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
       setStatusMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleReshapeStyleGuide = async () => {
+    setReshapingGuide(true);
+    setStatusMsg(null);
+    try {
+      const res = await api.reshapeStyleGuide(slug, {
+        narrativeMode: reshapeMode,
+        customHint: reshapeHint.trim() || undefined,
+        saveToNovel: true,
+      });
+      setStyleMd(res.styleGuideMarkdown);
+      const labelMap: Record<NarrativeMode, string> = {
+        high_payoff: "网文爽文 · 强爽点快节奏",
+        engaging_plot: "精品剧情 · 强剧情高追读",
+        literary_suspense: "悬疑质感 · 克制悬疑质感",
+      };
+      setStatusMsg({
+        ok: true,
+        text: `已按「${labelMap[res.targetMode]}」一键重塑《文风手册》并同步切换本书创作模式。`,
+      });
+      loadAll();
+      onSaved();
+    } catch (err) {
+      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setReshapingGuide(false);
     }
   };
 
@@ -242,16 +276,63 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
       )}
 
       {tab === "style" && (
-        <div className="rounded-2xl border border-stone-200 bg-white p-5">
-          <p className="mb-3 text-xs text-stone-500">
-            对应文件：<code className="rounded bg-stone-100 px-1.5 py-0.5">bible/style-guide.md</code>
-          </p>
-          <textarea
-            rows={22}
-            value={styleMd}
-            onChange={(e) => setStyleMd(e.target.value)}
-            className="w-full rounded-xl border border-stone-200 bg-stone-50 p-4 font-mono text-sm leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
-          />
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-stone-900">
+                  按目标创作模式一键重塑《文风手册》
+                </h3>
+                <p className="mt-0.5 text-[11px] text-stone-600">
+                  老书切换模式后，可用 AI 自动洗去旧版手册里的冲突要求（如过多环境铺陈、潜台词哑谜或主角隐身限制），同时保留原书专有名词与角色声线。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={reshapeMode}
+                  disabled={reshapingGuide}
+                  onChange={(e) => setReshapeMode(e.target.value as NarrativeMode)}
+                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-800"
+                >
+                  <option value="high_payoff">网文爽文 · 强爽点快节奏</option>
+                  <option value="engaging_plot">精品剧情 · 强剧情高追读（推荐）</option>
+                  <option value="literary_suspense">悬疑质感 · 克制悬疑质感</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={reshapingGuide}
+                  onClick={() => void handleReshapeStyleGuide()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {reshapingGuide ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {reshapingGuide ? "正在重塑手册..." : "按所选模式一键重塑手册"}
+                </button>
+              </div>
+            </div>
+            <input
+              value={reshapeHint}
+              disabled={reshapingGuide}
+              onChange={(e) => setReshapeHint(e.target.value)}
+              placeholder="可选额外要求，例如：强化幕后主角林恩的决策存在感与神力反哺直观增长，砍掉煤灰泥水等景物堆砌"
+              className="mt-2.5 w-full rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs text-stone-800 focus:border-amber-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="rounded-2xl border border-stone-200 bg-white p-5">
+            <p className="mb-3 text-xs text-stone-500">
+              对应文件：<code className="rounded bg-stone-100 px-1.5 py-0.5">bible/style-guide.md</code>
+            </p>
+            <textarea
+              rows={22}
+              value={styleMd}
+              onChange={(e) => setStyleMd(e.target.value)}
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 p-4 font-mono text-sm leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
       )}
 

@@ -21,12 +21,13 @@ import type {
 } from "../../types";
 
 const GENRE_PRESETS = [
+  "男频升级爽文",
+  "幕后造神流",
+  "高燃仙侠",
   "西幻群像",
   "都市悬疑",
-  "高燃仙侠",
-  "低魔奇幻",
-  "近未来科幻",
   "古风权谋",
+  "近未来科幻",
   "无限流惊悚",
 ];
 
@@ -87,9 +88,9 @@ const SCALE_PRESETS: Array<{
 ];
 
 const NARRATIVE_MODE_BADGES: Record<NarrativeMode, string> = {
-  engaging_plot: "强剧情高追读",
-  high_payoff: "强爽点快节奏",
-  literary_suspense: "克制悬疑质感",
+  high_payoff: "网文爽文 · 强爽点快节奏",
+  engaging_plot: "精品剧情 · 强剧情高追读",
+  literary_suspense: "悬疑质感 · 克制悬疑质感",
 };
 
 const CREATE_WIZARD_STEPS = [
@@ -104,19 +105,19 @@ const NARRATIVE_MODE_OPTIONS: Array<{
   desc: string;
 }> = [
   {
-    id: "engaging_plot",
-    label: "强剧情高追读（推荐）",
-    desc: "因果清晰直给、冲突紧凑、每 2 章内必有主动破局与情绪兑现，拒绝谜语人",
+    id: "high_payoff",
+    label: "网文爽文 · 强爽点快节奏",
+    desc: "起点/番茄爽文风：强主控代入、冲突与利益算账直给、极简环境、干脆清算与收获到账结算",
   },
   {
-    id: "high_payoff",
-    label: "强爽点快节奏",
-    desc: "黄金三章强钩子、高频反制打脸/智斗获利、主角强主动性、极少慢热铺垫",
+    id: "engaging_plot",
+    label: "精品剧情 · 强剧情高追读（推荐）",
+    desc: "均衡高追读风：因果清晰不谜语、兼顾故事厚度与阶段破局爽感、环境服务动作不堆砌",
   },
   {
     id: "literary_suspense",
-    label: "克制悬疑质感",
-    desc: "保留冷峻氛围与留白层次，但依然严守剧情清晰、正面交锋与章间硬衔接",
+    label: "悬疑质感 · 克制悬疑质感",
+    desc: "冷峻留白风：保留空间光影与器物感官锚点、潜台词机锋与草蛇灰线阶梯式揭秘",
   },
 ];
 
@@ -166,6 +167,7 @@ export function CreateNovelWizardModal({
   const [openEnding, setOpenEnding] = useState(false);
   const [pov, setPov] = useState<"third_limited" | "first_person">("third_limited");
   const [narrativeMode, setNarrativeMode] = useState<NarrativeMode>("engaging_plot");
+  const [step1PreferredMode, setStep1PreferredMode] = useState<NarrativeMode | "auto">("auto");
   const [maxBudgetUsd, setMaxBudgetUsd] = useState(5);
   const [proposals, setProposals] = useState<StoryProposalItem[]>([]);
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
@@ -185,6 +187,7 @@ export function CreateNovelWizardModal({
     setSelectedProposalId(null);
     setEditedProposal(null);
     setRefinementHint("");
+    setStep1PreferredMode("auto");
     setError(null);
   }, [open]);
 
@@ -225,7 +228,9 @@ export function CreateNovelWizardModal({
     });
     setTitle(p.suggestedTitle);
     setGenre(p.suggestedGenre);
-    setNarrativeMode(p.recommendedNarrativeMode);
+    setNarrativeMode(
+      step1PreferredMode !== "auto" ? step1PreferredMode : p.recommendedNarrativeMode,
+    );
   };
 
   const handleGenerateProposals = async () => {
@@ -244,6 +249,8 @@ export function CreateNovelWizardModal({
         chaptersPerVolume,
         count: 3,
         refinementHint: refinementHint.trim() || undefined,
+        preferredNarrativeMode:
+          step1PreferredMode !== "auto" ? step1PreferredMode : undefined,
         fastProvider: modelProfile.fastProvider,
         fastModel: modelProfile.fastModel,
         fastThinking: modelProfile.fastThinking,
@@ -572,7 +579,52 @@ export function CreateNovelWizardModal({
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-stone-800">
-                  4. 一句话补充偏好（选填）
+                  4. 目标创作与审校模式（全链路切换：大纲构思 + 文风手册 + Linter + 审稿人格）
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => setStep1PreferredMode("auto")}
+                    className={`rounded-xl border px-3 py-2 text-left transition ${
+                      step1PreferredMode === "auto"
+                        ? "border-amber-500 bg-amber-50/80 ring-1 ring-amber-400"
+                        : "border-stone-200 bg-white hover:border-stone-300"
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-stone-900">多风味自动推荐</div>
+                    <div className="mt-0.5 text-[10px] leading-snug text-stone-500">
+                      由 AI 给出不同模式的 3 套方案供对比
+                    </div>
+                  </button>
+                  {NARRATIVE_MODE_OPTIONS.map((opt) => {
+                    const active = step1PreferredMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setStep1PreferredMode(opt.id);
+                          setNarrativeMode(opt.id);
+                        }}
+                        className={`rounded-xl border px-3 py-2 text-left transition ${
+                          active
+                            ? "border-amber-500 bg-amber-50/80 ring-1 ring-amber-400"
+                            : "border-stone-200 bg-white hover:border-stone-300"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-stone-900">{opt.label}</div>
+                        <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-stone-500">
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-stone-800">
+                  5. 一句话补充偏好（选填）
                 </label>
                 <input
                   value={refinementHint}

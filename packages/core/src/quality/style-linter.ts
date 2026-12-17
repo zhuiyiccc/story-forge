@@ -5,6 +5,10 @@ import type {
 } from "../schemas/index.js";
 import { dedupeSuperstrings, extractNarrationNgrams } from "./banlist-tracker.js";
 import {
+  DIRECT_STAKES_ACCOUNTING_CONNECTORS,
+  getNarrativeModeLinterProfile,
+} from "../core/narrative-mode.js";
+import {
   COMMON_SENTENCE_OPENERS,
   DEFAULT_MICRO_ACTION_TICS,
   DEFAULT_TIER1_CLICHES,
@@ -41,6 +45,19 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
   const { body, styleConfig } = input;
   const antiRep = styleConfig.antiRepetition;
   const antiDry = styleConfig.antiDryness;
+  const modeLinter = getNarrativeModeLinterProfile(styleConfig.narrativeMode);
+  const effectiveMinWordsPerBeat = Math.round(
+    antiDry.minWordsPerBeat * modeLinter.minWordsPerBeatMultiplier,
+  );
+  const effectiveMaxExpositionWallChars = Math.round(
+    antiRep.maxExpositionWallChars * modeLinter.expositionWallMultiplier,
+  );
+  const effectiveMaxTellingPer1kChars = Number(
+    (antiRep.maxTellingPer1kChars * modeLinter.tellingDensityMultiplier).toFixed(2),
+  );
+  const activeTellingConnectors = modeLinter.allowDirectStakesAccounting
+    ? TELLING_CONNECTORS.filter((c) => !DIRECT_STAKES_ACCOUNTING_CONNECTORS.has(c))
+    : TELLING_CONNECTORS;
   const whitelist = [
     ...(input.whitelistEntities ?? []),
     ...antiRep.customWhitelistEntities,
@@ -97,13 +114,13 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     });
   }
 
-  if (avgWordsPerBeat < antiDry.minWordsPerBeat && wordCount < styleConfig.targetWords.min) {
+  if (avgWordsPerBeat < effectiveMinWordsPerBeat && wordCount < styleConfig.targetWords.min) {
     issues.push({
       code: "dry_summary_pacing",
       severity: wordCount < severeLow ? "hard" : "warn",
       channel: "chapter",
       snippet: `均节拍 ${avgWordsPerBeat} 字`,
-      detail: `平均每节拍不足 ${antiDry.minWordsPerBeat} 字，场景展开过薄，疑似退化为提纲流水账`,
+      detail: `平均每节拍不足 ${effectiveMinWordsPerBeat} 字，场景展开过薄，疑似退化为提纲流水账`,
     });
   }
 
@@ -119,6 +136,31 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
   let lectureDialogueCount = 0;
   let microTicCount = 0;
   let endingMotifEchoCount = 0;
+  let sensoryWallCount = 0;
+  let pureNarrationRunParas = 0;
+  let pureNarrationRunWords = 0;
+  let pureNarrationRunStartIdx = 0;
+
+  const flushPureNarrationRun = () => {
+    if (
+      modeLinter.maxPureNarrationRunParagraphs > 0 &&
+      pureNarrationRunParas >= modeLinter.maxPureNarrationRunParagraphs &&
+      pureNarrationRunWords >= modeLinter.maxPureNarrationRunWords
+    ) {
+      sensoryWallCount += 1;
+      const samplePara = paragraphs[pureNarrationRunStartIdx] ?? "";
+      issues.push({
+        code: "sensory_wall",
+        severity: "warn",
+        channel: "narration",
+        paragraphIndex: pureNarrationRunStartIdx,
+        snippet: samplePara.slice(0, 48) + (samplePara.length > 48 ? "…" : ""),
+        detail: `连续 ${pureNarrationRunParas} 段（共 ${pureNarrationRunWords} 字）纯旁白/景物铺陈无对白交锋，当前模式下请精简静态环境描写，切入人物交锋或主角决断`,
+      });
+    }
+    pureNarrationRunParas = 0;
+    pureNarrationRunWords = 0;
+  };
 
   const tier2PerPhrase = new Map<string, number>();
   const microTicPerPhrase = new Map<string, { count: number; firstPara: number }>();
@@ -197,7 +239,7 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
 
     // 6. Telling / preachy connectors & exposition wall (narration only)
     let paraTelling = 0;
-    for (const conn of TELLING_CONNECTORS) {
+    for (const conn of activeTellingConnectors) {
       const hits = countOccurrences(narr, conn);
       if (hits > 0) {
         tellingTotal += hits;
@@ -206,7 +248,7 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     }
     if (
       channels.dialogueParts.length === 0 &&
-      narrWords >= antiRep.maxExpositionWallChars &&
+      narrWords >= effectiveMaxExpositionWallChars &&
       paraTelling >= 2
     ) {
       expositionWallCount += 1;
@@ -218,6 +260,17 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
         snippet: para.slice(0, 48) + "…",
         detail: `纯旁白解释墙（${narrWords} 字无对话，含 ${paraTelling} 处议论/心理说教词）`,
       });
+    }
+
+    // 6b. Consecutive pure-narration / static sensory wall tracker (mode-sensitive)
+    if (channels.dialogueParts.length === 0 && narrWords > 0) {
+      if (pureNarrationRunParas === 0) {
+        pureNarrationRunStartIdx = pIdx;
+      }
+      pureNarrationRunParas += 1;
+      pureNarrationRunWords += narrWords;
+    } else if (channels.dialogueParts.length > 0) {
+      flushPureNarrationRun();
     }
 
     // 7. Sentence opener repetition & anti-dryness telegraphic prose (narration only)
@@ -287,6 +340,8 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
       }
     }
   });
+
+  flushPureNarrationRun();
 
   // Emit one deduplicated issue per unique rolling-ban phrase hit
   for (const [phrase, info] of rollingHitMap.entries()) {
@@ -374,14 +429,14 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
   if (
     narrationWordTotal >= 200 &&
     tellingTotal >= 3 &&
-    tellingPer1kChars > antiRep.maxTellingPer1kChars
+    tellingPer1kChars > effectiveMaxTellingPer1kChars
   ) {
     issues.push({
       code: "telling_density_high",
       severity: "warn",
       channel: "narration",
       snippet: `解释/议论词 ${tellingPer1kChars}/千字`,
-      detail: `旁白解释性/说教连接词密度过高（阈值 ${antiRep.maxTellingPer1kChars}/千字）`,
+      detail: `旁白解释性/说教连接词密度过高（阈值 ${effectiveMaxTellingPer1kChars}/千字）`,
     });
   }
 
@@ -581,6 +636,7 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
       avgWordsPerBeat,
       microTicCount,
       endingMotifEchoCount,
+      sensoryWallCount,
     },
     issues,
   };

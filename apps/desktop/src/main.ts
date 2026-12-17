@@ -318,6 +318,12 @@ async function createMainWindow() {
 
   installDesktopMenu(paths, activePort);
 
+  const devIconPath = path.join(currentDir, "..", "build", "icon.png");
+  const hasDevIcon = !app.isPackaged && existsSync(devIconPath);
+  if (hasDevIcon && process.platform === "darwin") {
+    app.dock?.setIcon(devIconPath);
+  }
+
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,
@@ -325,6 +331,7 @@ async function createMainWindow() {
     minHeight: 620,
     title: "Story Forge · 墨工坊",
     backgroundColor: "#fafaf9",
+    ...(hasDevIcon ? { icon: devIconPath } : {}),
     webPreferences: {
       preload: path.join(currentDir, "..", "preload.cjs"),
       contextIsolation: true,

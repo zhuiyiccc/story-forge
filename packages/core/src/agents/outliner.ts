@@ -28,14 +28,32 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
-import { getNarrativeModePreset } from "../core/narrative-mode.js";
+import {
+  formatNarrativeModeRoleDirective,
+  getNarrativeModePreset,
+} from "../core/narrative-mode.js";
 import {
   selectActiveCharactersForContext,
   selectRelevantForeshadowing,
 } from "../core/memory-selector.js";
 import { OUTLINER_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
-const CHAPTER_BEATS_HINT = `{
+function buildChapterBeatsHint(mode?: NarrativeMode): string {
+  const resolved = mode ?? "engaging_plot";
+  const payoffDesc =
+    resolved === "high_payoff"
+      ? "本章真爽点与收获兑现（正面压制/反杀清算 + 对手失态或旁观震撼反差 + 明确实力/反哺/筹码落袋结算，严禁拿狼狈逃命充数）"
+      : resolved === "literary_suspense"
+        ? "本章阶段性线索突破、拆招反制或认知翻转（保持冷峻张力但必须有实质推进）"
+        : "本章给读者的具体爽点或情绪回报（主角反制/打脸/巧用规则破局/拿回主动权/关键收获）";
+  const subtextDesc =
+    resolved === "high_payoff"
+      ? "主角掌握的信息差优势或打脸铺垫（服务正面反差，严禁写成双方打哑谜的谜语对白）"
+      : resolved === "literary_suspense"
+        ? "人物没说出口的算计、顾忌或情绪暗流（藏进动作停顿与言外之意）"
+        : "人物未明说的盘算或顾忌（自然服务博弈，不遮蔽核心冲突与阅读理解）";
+
+  return `{
   "chapterNumber": 1,
   "volumeNumber": 1,
   "title": "精炼有画面感的章节名",
@@ -48,28 +66,32 @@ const CHAPTER_BEATS_HINT = `{
   "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么拼死阻拦 + 失败的直接后果/赌注",
   "protagonistGoal": "主角在本章必须主动推进的具体目标（拒绝被动旁观）",
   "midChapterTurn": "中段加速点（第2-3拍，约40%-60%处发生的正面碰撞、线索拼合或阶段性反转，严禁拖到最后10行）",
-  "payoffPoint": "本章给读者的具体爽点或情绪回报（主角反制/打脸/巧用规则破局/拿回主动权/关键收获）",
+  "payoffPoint": "${payoffDesc}",
   "chapterHook": "本章章末具体的悬念落点或下章追读钩子(具象动作/信息差，严禁空泛标签)",
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "beats": [
     {
       "order": 1,
-      "sceneLocation": "具体地点",
+      "sceneLocation": "具体地点（单章聚焦1个前台主战场一气呵成，严禁单章跨多城无过渡碎切；若人物较上章换了地点，必须交代怎么过来的）",
       "characters": ["人物A", "人物B"],
-      "action": "本节拍发生的具体动作或交锋",
+      "action": "本节拍发生的具体动作或交锋（首次提及后台旧怨/新物证/新威胁时，顺带向读者讲清来路）",
       "obstacle": "对手反制、环境限制或人情阻力(至少核心节拍必须填写)",
       "turn": "本节拍内的意外转折、反杀或信息差揭露(全章至少2拍要有清晰turn)",
-      "subtext": "人物没说出口的算计、顾忌或情绪暗流",
+      "subtext": "${subtextDesc}",
       "delta": "必须达成的实质变化（局势/关系/认知/物品，不少于10字）"
     }
   ],
-  "doNotRecap": ["本章严禁重复科普或复述的已知前情/设定（至少1条）"],
-  "secretsDoNotRevealYet": ["仅放真正的大底牌、深层代价与幕后真相（不锁住主角当下的行动目标）"],
-  "foreshadowingToPlant": ["本章计划自然埋设的新伏笔简述"],
+  "contextGrounding": [
+    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/暗账/新机制/新怪物/人物换地图过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
+  ],
+  "doNotRecap": ["仅限【前文正文已经向读者明确写过】的旧情节禁重复啰嗦（后台设定卡里有但正文尚未向读者讲过的前因严禁放此处，必须放进 contextGrounding 讲清楚！）"],
+  "secretsDoNotRevealYet": ["仅放真正留待中后期的大底牌与终极真相（严禁锁住本章眼前冲突的来龙去脉与人物当下动机）"],
+  "foreshadowingToPlant": ["本章埋设的远期真伏笔（必须是读者看得懂的具象异常或明确远期疑问，严禁把眼前正在发生的剧情写成半截谜语充当伏笔）"],
   "foreshadowingToAdvanceOrResolve": ["计划推进或回收的既有伏笔ID及方式"],
   "targetWordRange": [2200, 3200]
 }`;
+}
 
 export interface PacingRegulationInput {
   chapterNumber: number;
@@ -162,9 +184,11 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
     }
   }
 
-  // 4. Mid-chapter escalation + single-POV discipline
+  // 4. Mid-chapter escalation + single-arena lens order + cold-reader context grounding
   directives.push(
-    "【中段推进与视角纪律】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；默认紧跟 povCharacter 单视角推进，新人物交代清楚来路。",
+    "【中段推进与单主线镜头秩序】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；单章严格锚定 1 个前台主现场围绕 povCharacter 一气呵成（严禁单章在三四个地点/支线间来回乱切；人物若较上章换了位置，第 1 拍必须写清转移过渡）。",
+    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、暗账、专有机制、新物证/新怪物，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前这一仗的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前对线写成对暗号或谜语人！",
+    formatNarrativeModeRoleDirective(mode, "outliner"),
   );
 
   return directives;
@@ -321,7 +345,8 @@ export async function generateChapterBeats(
     }
   }
 
-  directives.push("", "严格按以下 JSON 结构输出：", CHAPTER_BEATS_HINT);
+  const beatsHint = buildChapterBeatsHint(input.config.style.narrativeMode);
+  directives.push("", "严格按以下 JSON 结构输出：", beatsHint);
 
   const result = await generateStructured({
     gateway: input.gateway,
@@ -332,7 +357,7 @@ export async function generateChapterBeats(
       { role: "user", content: `${dynamicCtx}\n\n【本次策划任务】\n${directives.join("\n")}` },
     ],
     schema: ChapterBeatsSchema,
-    schemaHint: CHAPTER_BEATS_HINT,
+    schemaHint: beatsHint,
     label: `outliner:ch-${input.chapterNumber}`,
   });
 

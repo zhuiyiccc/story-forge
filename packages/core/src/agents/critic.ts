@@ -28,10 +28,23 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
+import { formatNarrativeModeRoleDirective } from "../core/narrative-mode.js";
 import { CRITIC_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 import { splitParagraphs } from "../quality/text-utils.js";
 
-const CRITIC_REVIEW_HINT = `{
+function buildCriticReviewHint(mode?: NarrativeMode): string {
+  const isHighPayoff = mode === "high_payoff";
+  const naturalnessTypes = isHighPayoff
+    ? "robotic_dialogue | telegraphic_summary | same_voice_characters"
+    : "robotic_dialogue | telegraphic_summary | same_voice_characters | missing_sensory_anchor";
+  const naturalnessAdvice = isHighPayoff
+    ? "如何改成更像活人交锋或更干脆利落（禁止要求补充无关环境景物道具）"
+    : "如何改成更像活人说的话或更有画面呼吸感";
+  const trimAdvice = isHighPayoff
+    ? "如何删改水分或冗余景物（严禁误删主角直白利害算账与收获结算句）"
+    : "如何删改水分";
+
+  return `{
   "pass": true,
   "overallScore": 86,
   "naturalnessScore": 85,
@@ -48,28 +61,29 @@ const CRITIC_REVIEW_HINT = `{
       "paragraphIndex": 2,
       "type": "recap | semantic_repeat | over_explaining | filler_dialogue | preachy_ending",
       "quote": "原句摘录(20-50字)",
-      "trimAdvice": "如何删改水分"
+      "trimAdvice": "${trimAdvice}"
     }
   ],
   "naturalnessIssues": [
     {
       "paragraphIndex": 4,
-      "type": "robotic_dialogue | telegraphic_summary | same_voice_characters | missing_sensory_anchor",
+      "type": "${naturalnessTypes}",
       "quote": "原句摘录(20-50字)",
-      "polishAdvice": "如何改成更像活人说的话或更有画面呼吸感"
+      "polishAdvice": "${naturalnessAdvice}"
     }
   ],
   "engagementIssues": [
     {
       "paragraphIndex": 0,
-      "type": "unclear_plot | riddle_speak | sensory_bloat | passive_protagonist | weak_conflict | missing_payoff | broken_opening_seam | late_payoff_drag",
+      "type": "unclear_plot | unexplained_jump | riddle_speak | sensory_bloat | passive_protagonist | weak_conflict | missing_payoff | broken_opening_seam | late_payoff_drag",
       "quote": "问题句段摘录(可选)",
-      "fixAdvice": "如何改得剧情清晰、承上顺畅、冲突锋利或爽感落地"
+      "fixAdvice": "如何站在没看过后台设定的普通读者视角补齐1-3句白话前因/转场过渡、消除谜语黑话或让爽感落地"
     }
   ],
   "beatCoverage": { "coveredCount": 4, "missingBeats": [] },
   "revisionInstructions": "若 pass=false，写给 Writer 的具体返工指令；若 pass=true 可留空"
 }`;
+}
 
 export interface ReviewChapterInput {
   gateway: LLMGateway;
@@ -148,6 +162,8 @@ export async function reviewChapter(
     ? formatClosingModeDirective(input.closingContext, "critic")
     : null;
 
+  const reviewHint = buildCriticReviewHint(input.narrativeMode);
+
   const result = await generateStructured({
     gateway: input.gateway,
     role: "critic",
@@ -160,6 +176,8 @@ export async function reviewChapter(
           dynamicCtx,
           closingDirective ? `\n${closingDirective}` : "",
           "",
+          formatNarrativeModeRoleDirective(input.narrativeMode, "critic"),
+          "",
           `【0 Token StyleLinter 扫描报告（得分 ${input.lintReport.score}/100，判定 ${input.lintReport.verdict}）】`,
           lintSummary,
           "",
@@ -167,17 +185,28 @@ export async function reviewChapter(
           numberedDraft,
           "",
           "请严格按以下 JSON 结构输出审校报告（paragraphIndex 请使用上面的 P 编号）：",
-          CRITIC_REVIEW_HINT,
+          reviewHint,
         ].join("\n"),
       },
     ],
     schema: CriticReviewSchema,
-    schemaHint: CRITIC_REVIEW_HINT,
+    schemaHint: reviewHint,
     label: `critic:ch-${input.beats.chapterNumber}`,
   });
 
+  // Deterministic mode guard: in high_payoff shuangwen mode, never let LineEditor inject extra sensory/prop clutter
+  const normalizedReview: CriticReview =
+    input.narrativeMode === "high_payoff"
+      ? {
+          ...result.data,
+          naturalnessIssues: result.data.naturalnessIssues.filter(
+            (n) => n.type !== "missing_sensory_anchor",
+          ),
+        }
+      : result.data;
+
   return {
-    review: result.data,
+    review: normalizedReview,
     reasoning: result.reasoningContent,
   };
 }

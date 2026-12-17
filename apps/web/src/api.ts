@@ -446,6 +446,7 @@ export const api = {
     chaptersPerVolume?: number;
     count?: number;
     refinementHint?: string;
+    preferredNarrativeMode?: NarrativeMode;
     fastProvider?: string;
     fastModel?: string;
     fastThinking?: boolean;
@@ -569,6 +570,26 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+
+  reshapeStyleGuide: (
+    slug: string,
+    payload: {
+      narrativeMode?: NarrativeMode;
+      customHint?: string;
+      saveToNovel?: boolean;
+    },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      targetMode: NarrativeMode;
+      saved: boolean;
+      styleGuideMarkdown: string;
+      style: NovelOverview["config"]["style"];
+      usage: { estimatedCostUsd: number };
+    }>(`/api/novels/${encodeURIComponent(slug)}/style/reshape-guide`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getStyleReference: (slug: string) =>
     requestJson<{ profile: StyleReferenceProfileData }>(

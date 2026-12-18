@@ -1,5 +1,6 @@
 import type {
   LintIssue,
+  NumericResourceEntry,
   StyleConfig,
   StyleLintReport,
 } from "../schemas/index.js";
@@ -8,6 +9,7 @@ import {
   DIRECT_STAKES_ACCOUNTING_CONNECTORS,
   getNarrativeModeLinterProfile,
 } from "../core/narrative-mode.js";
+import { verifyProseAgainstLedger } from "../core/numeric-ledger.js";
 import {
   COMMON_SENTENCE_OPENERS,
   DEFAULT_MICRO_ACTION_TICS,
@@ -36,6 +38,9 @@ export interface LintChapterInput {
   recentChapters?: Array<{ chapterNumber: number; body: string }>;
   /** Optional wider window of recent chapter endings (e.g. last 10 chapters) for closing motif echo check */
   recentChapterEndings?: Array<{ chapterNumber: number; tail: string }>;
+  /** Optional TypeScript-verified numeric ledger before/after chapter for deterministic 0-token math gate */
+  ledgerBeforeResources?: NumericResourceEntry[];
+  ledgerAfterResources?: NumericResourceEntry[];
 }
 
 const VALID_ENDING_CHARS = /[。！？…”」』’）》"—…!?"'\u4e00-\u9fff]$/;
@@ -582,6 +587,28 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
     }
   }
 
+  // Deterministic Numeric Ledger Verification (0-Token prose arithmetic & balance gate)
+  let ledgerMismatchCount = 0;
+  if (
+    (input.ledgerBeforeResources && input.ledgerBeforeResources.length > 0) ||
+    (input.ledgerAfterResources && input.ledgerAfterResources.length > 0)
+  ) {
+    const beforeRes = input.ledgerBeforeResources ?? [];
+    const afterRes = input.ledgerAfterResources ?? beforeRes;
+    const ledgerMismatches = verifyProseAgainstLedger(paragraphs, beforeRes, afterRes);
+    ledgerMismatchCount = ledgerMismatches.length;
+    for (const mm of ledgerMismatches) {
+      issues.push({
+        code: "ledger_math_mismatch",
+        severity: "hard",
+        channel: "narration",
+        paragraphIndex: mm.paragraphIndex,
+        snippet: mm.snippet,
+        detail: mm.detail,
+      });
+    }
+  }
+
   // Compute composite score (0-100); cap rolling_ban_hit total penalty so rolling-ban hits
   // route smoothly to surgical LineEditor instead of discarding an otherwise strong draft.
   let penalty = 0;
@@ -637,6 +664,7 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
       microTicCount,
       endingMotifEchoCount,
       sensoryWallCount,
+      ledgerMismatchCount,
     },
     issues,
   };

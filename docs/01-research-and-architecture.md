@@ -1,4 +1,4 @@
-# 01. 调研结论与系统总体架构（演进至 v0.9.0）
+# 01. 调研结论与系统总体架构（演进至 v0.10.0）
 
 > 定位：面向**中文中长篇与百万字级超长篇小说**（支持 **3–2000 章** 四层滚动篇章规划）的**本地优先、核壳分离跨端创作系统**，基于 **TypeScript + 多模型路由（DeepSeek / OpenAI / 通义千问 / 硅基流动 / 本地 Ollama 等）** 构建，完整覆盖 `CLI → 本地 Server + Web/PWA（局域网扫码/PIN 配对鉴权）→ Electron 桌面客户端`，追求低成本、可断点续跑、防吃书、低重复、有人味。
 
@@ -224,7 +224,7 @@ novels/<book-slug>/
 
 ---
 
-## 6. 演进历程与当前状态（全部阶段已落地 · v0.9.0）
+## 6. 演进历程与当前状态（全部阶段已落地 · v0.10.0）
 
 - **Phase 1（已完成）— Monorepo 核心引擎 + CLI 闭环**：7-Agent 确定性状态机、双向 `StyleLinter`、角色声线分化、`LineEditor` 手术式精修与原子快照回滚。
 - **Phase 2（已完成）— 跨端 Web / PWA 工作台与导演共创**：Hono HTTP + SSE 服务、React + Tailwind v4 响应式工作台、二段式细纲闸门、分层导演指令、硬事实账本、关系图谱与质量仪表盘。
@@ -232,3 +232,4 @@ novels/<book-slug>/
 - **Phase 4（已完成 · v0.7–v0.7.1）— 500–2000 章超长篇架构与全链路安全加固**：四层滚动篇章规划与活世界账本、三步多类别大纲头脑风暴、二字中文 FTS5 混合召回、本机默认隔离 + 局域网扫码/PIN 配对鉴权、宿主机目录保护、SSRF 防护、安装包 SHA-512 校验与 CI 发版版本一致性门禁。
 - **Phase 5（已完成 · v0.8.0）— 实时流式共创、PWA 真离线与有声/文风升级**：核心/服务端/前端大文件模块化拆分、IndexedDB 离线整书缓存与断网追更/重连同步进度、样章文风克隆（学神不抄形）、多角色分声线 AI 听书、0-Token 自动化质量评估套件（Eval Harness）、`Writer`/`LineEditor` 正文实时 Token Streaming 直播，以及阅读器划词/段落 AI 局部精修闭环。
 - **Phase 6（已完成 · v0.9.0）— 三档全链路模式解耦、纯读者防谜语引擎与品牌视觉升级**：贯通 7 角色与 `StyleLinter` 的三大创作模式隔离（网文爽文 / 精品剧情 / 悬疑质感）、细纲 `contextGrounding` 来龙去脉铺垫与「后台设定 vs 读者已知」隔离、`Critic` 零背景纯读者盲测（`unexplained_jump` / `riddle_speak` 硬性返工闸门）、老书一键按模式重塑 `bible/style-guide.md`，以及 macOS / Windows / PWA 全平台品牌图标换新。
+- **Phase 7（已完成 · v0.10.0）— 代码级硬数值账本、状态机硬门禁与长程记忆卫生治理**：TypeScript 确定性 `NumericLedger` 守恒推算与 0-Token `StyleLinter` 正文算术硬校验（`ledger_math_mismatch`）、8 类 `ResolutionType` 破局机制滑动冷却锁与防贴牌复读门禁、反派阶位与超限强制清算退场状态机（`AntagonistLifecycle`）、`coreFacts`/实体道具/时效硬事实自动去污过期，以及分卷 `chapterRange` 硬对齐与卷末章 `COMMIT` 即时归档 `VolumeSummary`。

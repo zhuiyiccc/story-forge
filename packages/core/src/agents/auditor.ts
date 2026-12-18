@@ -1,5 +1,6 @@
 import {
   ArcAuditReportSchema,
+  RESOLUTION_TYPE_LABELS,
   type ArcAuditReport,
   type BookOutline,
   type ChapterSummary,
@@ -16,6 +17,10 @@ import {
   selectRelevantForeshadowing,
 } from "../core/memory-selector.js";
 import { AUDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+import {
+  computeCooldownLockedResolutionTypes,
+  inferResolutionTypeFromSummary,
+} from "./outliner.js";
 
 const ARC_AUDIT_HINT = `{
   "auditedAtChapter": 6,
@@ -78,10 +83,23 @@ export async function auditStoryArc(
           .map((c) => {
             const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
             const fac = c.faction ? `，势力:${c.faction}` : "";
-            return `- ${c.name}（${c.id}，性别:${g}，身份:${c.role}${fac}，状态:${c.status}）`;
+            const antag =
+              c.role === "antagonist"
+                ? `，反派阶位:${c.antagonistTier ?? "elite"}，已败:${c.defeatCount ?? 0}次，退场状态:${c.antagonistLifecycle ?? "active"}`
+                : "";
+            return `- ${c.name}（${c.id}，性别:${g}，身份:${c.role}${fac}${antag}，状态:${c.status}）`;
           })
           .join("\n")
       : "";
+
+  const lockedResTypes = computeCooldownLockedResolutionTypes(input.recentSummaries, 4, 2);
+  const mustRetireChars = (input.characters ?? []).filter(
+    (c) =>
+      c.role === "antagonist" &&
+      c.antagonistLifecycle === "must_retire" &&
+      c.status !== "dead" &&
+      c.status !== "captured",
+  );
 
   const userPrompt = [
     `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移与爽感节奏复盘：`,
@@ -96,14 +114,25 @@ export async function auditStoryArc(
       .map((m) => `- 约第${m.targetChapter}章：${m.event}（伏笔：${m.mustResolveForeshadowing.join(",") || "无"}）`)
       .join("\n"),
     "",
-    "【近期实际已写章节摘要、情绪节拍与桥段标签（请重点核查是否连续缺少真正的主角破局 payoff 爽点、是否存在章节断层或谜语人拖沓）】",
+    "【近期实际已写章节摘要、情绪节拍与破局机制（重点核查破局手段是否陷入单一套路复读、超限反派是否该强制下线、格局是否迟迟不推进）】",
     input.recentSummaries
       .slice(-8)
-      .map(
-        (s) =>
-          `- 第${s.chapterNumber}章《${s.title}》[情绪:${s.emotionalBeat ?? "buildup"}/开篇:${s.openingType}/收尾:${s.endingType}/桥段:${s.conflictPattern}]：${s.summary}`,
-      )
+      .map((s) => {
+        const rt = inferResolutionTypeFromSummary(s);
+        const rtTag = rt ? `/破局:${rt}(${RESOLUTION_TYPE_LABELS[rt]})` : "";
+        return `- 第${s.chapterNumber}章《${s.title}》[情绪:${s.emotionalBeat ?? "buildup"}${rtTag}/开篇:${s.openingType}/收尾:${s.endingType}/桥段:${s.conflictPattern}]：${s.summary}`;
+      })
       .join("\n"),
+    ...(lockedResTypes.length > 0
+      ? [
+          `【破局机制过热预警】近 4 章已连续高频复用：${lockedResTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。若改写未来简纲 updatedUpcomingSketches，必须彻底换用武力碾压、能力克制、战术设局、阵营借刀或异象威慑等不同解法，并将其写入 bannedConflictPatterns！`,
+        ]
+      : []),
+    ...(mustRetireChars.length > 0
+      ? [
+          `【超限反派清退硬要求】以下反派挫败已达上限（must_retire）：${mustRetireChars.map((c) => `${c.name}(已败${c.defeatCount}次)`).join("、")}。接下来简纲必须立刻安排其彻底退场清算（击杀/废黜/收押/换更高层对手），严禁再写反复拉扯暂缓！`,
+        ]
+      : []),
     "",
     "【尚未回收的伏笔清单】",
     openFs.length > 0

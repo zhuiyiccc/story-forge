@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   BookOutlineSagaExtensionSchema,
   InitialProjectBundleSchema,
@@ -5,6 +6,7 @@ import {
   VolumeOutlineSchema,
   type BookOutline,
   type BookOutlineSagaExtension,
+  type BookOutlineVolume,
   type InitialProjectBundle,
   type NarrativeMode,
   type NovelConfig,
@@ -131,6 +133,36 @@ function normalizeEscapedMarkdown(raw: string): string {
   return raw;
 }
 
+export function computeExpectedVolumeRange(
+  volumeNumber: number,
+  chaptersPerVolume: number,
+  targetTotalChapters: number,
+): [number, number] {
+  const start = (volumeNumber - 1) * chaptersPerVolume + 1;
+  const end = Math.min(targetTotalChapters, volumeNumber * chaptersPerVolume);
+  return [start, Math.max(start, end)];
+}
+
+export function normalizeAlignedVolumes(
+  volumes: BookOutlineVolume[],
+  fromVolume: number,
+  maxVolumesCount: number,
+  chaptersPerVolume: number,
+  targetTotalChapters: number,
+): BookOutlineVolume[] {
+  const totalPossibleVols = Math.max(1, Math.ceil(targetTotalChapters / chaptersPerVolume));
+  const remainingVols = Math.max(1, totalPossibleVols - fromVolume + 1);
+  const cap = Math.min(maxVolumesCount, remainingVols);
+  return volumes.slice(0, cap).map((v, idx) => {
+    const volNum = fromVolume + idx;
+    return {
+      ...v,
+      volumeNumber: volNum,
+      chapterRange: computeExpectedVolumeRange(volNum, chaptersPerVolume, targetTotalChapters),
+    };
+  });
+}
+
 export interface GenerateProposalsInput {
   gateway: LLMGateway;
   idea: string;
@@ -215,16 +247,28 @@ export async function generateInitialProjectBundle(
   const vol1End = Math.min(config.targetTotalChapters, config.chaptersPerVolume);
   const isRollingLongSerial = totalVolumes > initialPlannedVolumes;
 
+  const volumeRangeSpecLines = Array.from({ length: initialPlannedVolumes }, (_, idx) => {
+    const vNum = idx + 1;
+    const [s, e] = computeExpectedVolumeRange(
+      vNum,
+      config.chaptersPerVolume,
+      config.targetTotalChapters,
+    );
+    return `  - 第 ${vNum} 卷：chapterRange 必须严格为 [${s}, ${e}]`;
+  });
+
   const userPrompt = [
     `请为以下中长篇小说创建完整初始设定与第一卷大纲：`,
     `- 书名：《${config.title}》`,
     `- 题材：${config.genre}`,
     `- 创意种子：${config.premise}`,
     `- 叙事人称：${config.style.pov === "first_person" ? "第一人称" : "第三人称限知视角"}`,
-    `- 预计总章数：${config.targetTotalChapters} 章（预计共 ${totalVolumes} 卷，每卷约 ${config.chaptersPerVolume} 章${config.serialMode === "ongoing" ? "，开放式长连载模式" : ""}）`,
+    `- 预计总章数：${config.targetTotalChapters} 章（预计共 ${totalVolumes} 卷，每卷严格 ${config.chaptersPerVolume} 章${config.serialMode === "ongoing" ? "，开放式长连载模式" : ""}）`,
+    `- 本次 bookOutline.volumes 必须包含第 1 至第 ${initialPlannedVolumes} 卷，各卷起止章号严格如下（代码校验，越界将打回）：`,
+    ...volumeRangeSpecLines,
     ...(isRollingLongSerial
       ? [
-          `- 【超长篇滚动篇章规划】本书体量较大（共 ${totalVolumes} 卷），本次 bookOutline.volumes 只需精细规划**第一大篇章（第 1 至第 ${initialPlannedVolumes} 卷，覆盖第 1–${Math.min(config.targetTotalChapters, initialPlannedVolumes * config.chaptersPerVolume)} 章）**，严禁把 10+ 卷写成空泛流水账；后续大篇章将在进入下一阶段时由 Architect 结合真实剧情演进滚动规划。`,
+          `- 【超长篇滚动篇章规划】本书体量较大（共 ${totalVolumes} 卷），本次只需精细规划第一大篇章（第 1–${initialPlannedVolumes} 卷），后续卷将在跨卷时结合剧情演进滚动规划。`,
         ]
       : []),
     ...(options?.selectedProposal
@@ -256,10 +300,36 @@ export async function generateInitialProjectBundle(
     label: "architect:init",
   });
 
+  const alignedVolumes = normalizeAlignedVolumes(
+    result.data.bookOutline.volumes,
+    1,
+    initialPlannedVolumes,
+    config.chaptersPerVolume,
+    config.targetTotalChapters,
+  );
+  const clampedVol1Sketches = result.data.firstVolumeOutline.chapterSketches.filter(
+    (s) => s.chapterNumber >= 1 && s.chapterNumber <= vol1End,
+  );
+
   const normalizedBundle: InitialProjectBundle = {
     ...result.data,
     worldMarkdown: normalizeEscapedMarkdown(result.data.worldMarkdown),
     styleGuideMarkdown: normalizeEscapedMarkdown(result.data.styleGuideMarkdown),
+    bookOutline: {
+      ...result.data.bookOutline,
+      volumes: alignedVolumes,
+    },
+    firstVolumeOutline: {
+      ...result.data.firstVolumeOutline,
+      volumeNumber: 1,
+      chapterSketches:
+        clampedVol1Sketches.length > 0
+          ? clampedVol1Sketches
+          : result.data.firstVolumeOutline.chapterSketches.slice(0, vol1End).map((s, idx) => ({
+              ...s,
+              chapterNumber: idx + 1,
+            })),
+    },
   };
 
   return {
@@ -349,7 +419,16 @@ export async function extendBookOutlineSaga(input: {
   });
 
   return {
-    extension: result.data,
+    extension: {
+      ...result.data,
+      newVolumes: normalizeAlignedVolumes(
+        result.data.newVolumes,
+        input.fromVolume,
+        Math.max(1, input.toVolume - input.fromVolume + 1),
+        input.chaptersPerVolume,
+        input.targetTotalChapters,
+      ),
+    },
     reasoning: result.reasoningContent,
   };
 }
@@ -414,6 +493,19 @@ export async function generateNextVolumeOutline(input: {
     NEXT_VOLUME_HINT,
   ].join("\n");
 
+  const nextVolGateSchema = VolumeOutlineSchema.superRefine((vol, ctx) => {
+    const outOfBounds = vol.chapterSketches
+      .map((s) => s.chapterNumber)
+      .filter((ch) => ch < input.startChapter || ch > input.endChapter);
+    if (outOfBounds.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["chapterSketches"],
+        message: `第 ${input.volumeNumber} 卷 chapterSketches 存在超出本卷范围 [${input.startChapter}, ${input.endChapter}] 的章号：${outOfBounds.join("、")}`,
+      });
+    }
+  });
+
   const result = await generateStructured({
     gateway: input.gateway,
     role: "architect",
@@ -421,13 +513,17 @@ export async function generateNextVolumeOutline(input: {
       { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
       { role: "user", content: userPrompt },
     ],
-    schema: VolumeOutlineSchema,
+    schema: nextVolGateSchema,
     schemaHint: NEXT_VOLUME_HINT,
+    maxRepairAttempts: 3,
     label: `architect:vol-${input.volumeNumber}`,
   });
 
   return {
-    volumeOutline: result.data,
+    volumeOutline: {
+      ...result.data,
+      volumeNumber: input.volumeNumber,
+    },
     reasoning: result.reasoningContent,
   };
 }

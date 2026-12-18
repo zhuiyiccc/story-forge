@@ -5,6 +5,7 @@ import type {
   NarrativeMode,
   StyleLintReport,
   StyleReferenceProfile,
+  WorldLedger,
 } from "../schemas/index.js";
 import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { formatFeaturedCharacters } from "../core/context-assembler.js";
@@ -12,6 +13,7 @@ import {
   formatNarrativeModeRoleDirective,
   formatNarrativeModeSystemDirective,
 } from "../core/narrative-mode.js";
+import { formatNumericLedgerForPrompt } from "../core/numeric-ledger.js";
 import { formatStyleReferenceForPrompt } from "../core/style-reference.js";
 import { LINE_EDITOR_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 import { splitParagraphs } from "../quality/text-utils.js";
@@ -26,6 +28,7 @@ export interface PolishChapterInput {
   rollingBanlist: string[];
   narrativeMode?: NarrativeMode;
   styleReference?: StyleReferenceProfile | null;
+  worldLedger?: WorldLedger | null;
   directorInstruction?: string;
   onStreamDelta?: (delta: string, accumulated: string) => void;
 }
@@ -102,11 +105,17 @@ export async function polishChapter(
   );
 
   const styleRefCue = formatStyleReferenceForPrompt(input.styleReference);
+  const ledgerCue = formatNumericLedgerForPrompt(
+    input.worldLedger?.resources ?? [],
+    input.beats.plannedLedgerDeltas,
+    input.beats.chapterNumber,
+  );
 
   const userPrompt = [
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
     ...(input.beats.payoffPoint ? [`核心爽点/情绪兑现底线：${input.beats.payoffPoint}`] : []),
+    ...(ledgerCue ? ["", ledgerCue] : []),
     "",
     formatNarrativeModeSystemDirective(input.narrativeMode),
     formatNarrativeModeRoleDirective(input.narrativeMode, "lineEditor"),

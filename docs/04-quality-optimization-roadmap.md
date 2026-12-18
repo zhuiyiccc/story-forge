@@ -1,6 +1,6 @@
-# 04. Story Forge 墨工坊 — 生成质量、超长篇架构与安全加固演进记录（v0.4 → v0.9.0）
+# 04. Story Forge 墨工坊 — 生成质量、超长篇架构与安全加固演进记录（v0.4 → v0.10.0）
 
-本文档记录墨工坊从 `v0.4` 写作质量与导演共创体系，到 `v0.5–v0.7` 跨端视听工作台与百万字超长篇架构，`v0.7.1` 全链路安全与稳定性加固，`v0.8.0` 实时流式共创与真离线追更，再到 `v0.9.0` 三档全链路模式解耦与纯读者防谜语引擎升级的完整演进脉络。
+本文档记录墨工坊从 `v0.4` 写作质量与导演共创体系，到 `v0.5–v0.7` 跨端视听工作台与百万字超长篇架构，`v0.7.1` 全链路安全与稳定性加固，`v0.8.0` 实时流式共创与真离线追更，`v0.9.0` 三档全链路模式解耦与纯读者防谜语引擎，再到 `v0.10.0` 代码级硬数值账本与状态机硬门禁升级的完整演进脉络。
 
 ---
 
@@ -113,3 +113,7 @@
    - **三档全链路叙事模式解耦**：`high_payoff`（网文爽文）、`engaging_plot`（精品剧情）、`literary_suspense`（悬疑质感）全栈驱动提案、架构师、细纲、执笔、`StyleLinter`（新增 `sensory_wall` 景物墙检测与直白利害算账豁免）、`Critic`（爽文模式硬性剥离 `missing_sensory_anchor`、重锤伪爽点）与 `LineEditor`（新增欠字数稿精修豁免守卫与 `outliner.maxTokens=8192`）；
    - **来龙去脉落地与反谜语人盲测**：L3 细纲新增 `contextGrounding`，上下文组装严格区分「后台设定」与「读者已知」，禁用“光点/细线/岔线”抽象符号黑话，`Critic` 引入 `unexplained_jump` 与 `clarityScore < 75` 纯读者盲测返工守卫；
    - **老书一键重塑文风手册 & 全端品牌图标**：新增 `POST /api/novels/:slug/style/reshape-guide` 与控制台/设定页一键重塑交互；更新 macOS `.icns`、Windows `.ico` 及 Web/PWA 全套墨工坊品牌图标。
+7. **v0.10.0（已完成）**：
+   - **代码级硬数值账本与 0-Token 算术校验（`NumericLedger`）**：`WorldLedger` 引入结构化资源与守恒池（`max = occupied + current`），L3 细纲前置校验 `plannedLedgerDeltas`，TypeScript 确定性推算章前/章后唯一合法数值真值，`StyleLinter` 新增 `ledger_math_mismatch`（`HARD_FAIL`）与 `LineEditor` 防算术退化守门；
+   - **破局机制冷却锁与反派超限清算门禁**：细纲 Zod 门禁落地 8 类 `ResolutionType` 近 4 章滑动冷却锁（含历史摘要推断与防贴牌复读检测，支持单章 `DirectorNote` 显式覆写）及反派生命周期状态机（`active → must_retire → retired`），并与 `ArcAuditor` 联动预警；
+   - **记忆卫生治理、卷章硬对齐与卷末即时归档**：自动剥离 `coreFacts` 临时余额快照、分流非实体账目/情报至 `knownFacts`、归一化随身道具去重、同指标 `number` 硬事实自动新替旧、短期 `timeline` 硬事实自动到期 `expired`；`Architect` 强制对齐各卷 `chapterRange`，卷末章 `COMMIT` 当场归档 `VolumeSummary` 并写入快照。

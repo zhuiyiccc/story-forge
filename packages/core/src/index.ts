@@ -12,20 +12,29 @@ export * from "./core/context-assembler.js";
 export * from "./core/closing-mode.js";
 export * from "./core/narrative-mode.js";
 export * from "./core/style-reference.js";
+export * from "./core/numeric-ledger.js";
 export * from "./core/world-ledger.js";
 export * from "./core/memory-selector.js";
 export * from "./core/director-notes.js";
 export * from "./core/state-merger.js";
 export * from "./core/orchestrator.js";
 export {
+  computeExpectedVolumeRange,
   extendBookOutlineSaga,
   formatSelectedProposalDirective,
   generateStoryProposals,
+  normalizeAlignedVolumes,
   reshapeStyleGuideForMode,
   type GenerateProposalsInput,
   type ReshapeStyleGuideInput,
 } from "./agents/architect.js";
-export { buildPacingAndContinuityDirectives } from "./agents/outliner.js";
+export {
+  buildOutlinerGateSchema,
+  buildPacingAndContinuityDirectives,
+  computeCooldownLockedResolutionTypes,
+  inferResolutionTypeFromSummary,
+  type OutlinerGateOptions,
+} from "./agents/outliner.js";
 export {
   INLINE_REWRITE_PRESETS,
   InlineRewriteActionSchema,

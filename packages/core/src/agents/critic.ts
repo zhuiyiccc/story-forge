@@ -140,6 +140,7 @@ export async function reviewChapter(
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
+    worldLedger: input.worldLedger,
     directorDirectivesText: input.directorDirectivesText,
   });
 

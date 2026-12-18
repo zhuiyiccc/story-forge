@@ -6,11 +6,16 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.9.0 质量、超长篇架构、全链路模式解耦与流式离线演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.10.0 质量、超长篇架构、状态机硬门禁、全链路模式解耦与流式离线演进记录）
 
 ---
 
-## 核心能力（v0.9.0）
+## 核心能力（v0.10.0）
+
+- **代码级硬数值账本、破局冷却锁、反派生命周期清算与记忆卫生门禁（v0.10.0 新增）**：
+  - **代码级硬数值账本与 0-Token 算术守恒门禁（`NumericLedger`）**：`WorldLedger` 新增结构化数值资源槽（支持普通余量与 `上限 = 占用 + 可用` 守恒池，兼容中文/阿拉伯数字），L3 细纲 `plannedLedgerDeltas` 在规划阶段前置拦截透支与守恒违规；由 TypeScript 确定性推算章前/章后唯一合法真值注入 `Writer / Critic / LineEditor`，并在 0-Token `StyleLinter` 新增 `ledger_math_mismatch`（`HARD_FAIL`）与 `LineEditor` 防算术退化守门，彻底杜绝模型心算错账或私编扣减项。
+  - **破局机制滑动冷却锁与反派超限强制清算**：细纲引入 8 类 `ResolutionType` 破局机制枚举，基于近 4 章显式标签与历史文本特征自动锁定过热套路并拦截“换标签不换内容”的贴牌复读（单章 `DirectorNote` 可显式豁免）；反派角色新增阶位与退场状态机（`active → must_retire → retired`），挫败达上限即强制安排彻底下线清算（击杀/废黜/收押/换地图），终结小反派反复跳脸拉扯。
+  - **记忆账本卫生治理、分卷章号硬对齐与卷末即时归档**：自动剥离 `coreFacts` 中混入的临时余额快照、将非实体账目/情报分流至 `knownFacts`、随身道具归属词与量词归一化去重、同指标 `number` 硬事实自动新替旧（`superseded`），短期 `timeline` 硬事实自动到期失效（`expired`，禁 `pinned`）；`Architect` 严格对齐各卷 `chapterRange`，且每卷末章提交当场归档 `VolumeSummary` 与更新 `WorldLedger`。
 
 - **三档全链路解耦创作模式、来龙去脉防谜语人引擎 & 老书一键重塑（v0.9.0 新增）**：
   - **三档全链路模式隔离（互不污染）**：将 `high_payoff`（**网文爽文 · 强爽点快节奏**，起点/番茄爽文风）、`engaging_plot`（**精品剧情 · 强剧情高追读**，均衡网文风）、`literary_suspense`（**悬疑质感 · 克制悬疑质感**，冷峻留白风）升级为贯通 **提案 → 架构师 → 细纲 → 执笔 → StyleLinter → Critic 审稿人格 → LineEditor 精修** 的全栈配置。爽文模式下自动启用 `sensory_wall` 静态景物墙拦截、豁免主角直白利害算账词、硬性剥离 `missing_sensory_anchor` 防强塞环境道具，并严打“狼狈逃命充当爽点”；悬疑质感模式则完整保留潜台词机锋与器物感官锚点。

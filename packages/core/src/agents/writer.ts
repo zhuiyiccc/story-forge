@@ -108,6 +108,7 @@ export async function draftChapter(
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
+    worldLedger: input.worldLedger,
     rollingBanlist: input.rollingBanlist,
     directorDirectivesText: input.directorDirectivesText,
   });
@@ -171,6 +172,7 @@ export async function reviseChapter(
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
     beats: input.beats,
+    worldLedger: input.worldLedger,
     rollingBanlist: input.rollingBanlist,
     directorDirectivesText: input.directorDirectivesText,
   });

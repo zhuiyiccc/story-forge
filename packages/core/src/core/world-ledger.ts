@@ -1,9 +1,11 @@
 import type {
+  NumericResourceEntry,
   VolumeWorldProgression,
   WorldFaction,
   WorldLedger,
   WorldRegion,
 } from "../schemas/index.js";
+import { formatResourceSnapshotLine } from "./numeric-ledger.js";
 
 export function createEmptyWorldLedger(): WorldLedger {
   return {
@@ -12,6 +14,7 @@ export function createEmptyWorldLedger(): WorldLedger {
     powerLadderSummary: "",
     factions: [],
     regions: [],
+    resources: [],
     updatedAtVolume: 0,
   };
 }
@@ -26,6 +29,10 @@ export function mergeWorldLedgerUpdate(
         ...current,
         factions: current.factions.map((f) => ({ ...f })),
         regions: current.regions.map((r) => ({ ...r })),
+        resources: (current.resources ?? []).map((r) => ({
+          ...r,
+          aliases: [...(r.aliases ?? [])],
+        })),
       }
     : createEmptyWorldLedger();
 
@@ -85,6 +92,28 @@ export function mergeWorldLedgerUpdate(
     }
   }
 
+  if (update.resourcesUpsert && update.resourcesUpsert.length > 0) {
+    const resList = base.resources ?? [];
+    for (const incoming of update.resourcesUpsert) {
+      const idx = resList.findIndex(
+        (r) =>
+          r.key === incoming.key ||
+          (r.label.trim() === incoming.label.trim() &&
+            (r.owner?.trim() ?? "") === (incoming.owner?.trim() ?? "")),
+      );
+      const nextRes: NumericResourceEntry = {
+        ...incoming,
+        aliases: [...(incoming.aliases ?? [])],
+      };
+      if (idx >= 0) {
+        resList[idx] = nextRes;
+      } else {
+        resList.push(nextRes);
+      }
+    }
+    base.resources = resList;
+  }
+
   // Keep active & recently updated factions/regions prioritized and bounded for ultra-long serials
   if (base.factions.length > 36) {
     base.factions.sort((a, b) => {
@@ -139,6 +168,13 @@ export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string 
         .filter(Boolean)
         .join(" / ");
       lines.push(`- ${r.name}${meta ? ` [${meta}]` : ""}${r.notes ? `：${r.notes}` : ""}`);
+    }
+  }
+
+  if (ledger.resources && ledger.resources.length > 0) {
+    lines.push("核心数值资源账本（唯一真值槽）：");
+    for (const res of ledger.resources) {
+      lines.push(`- ${formatResourceSnapshotLine(res)}`);
     }
   }
 

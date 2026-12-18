@@ -1,15 +1,20 @@
 import type {
+  AntagonistTier,
   CanonicalFact,
   ChapterBeats,
   ChapterSummary,
   CharacterGender,
   CharacterState,
   ForeshadowingItem,
+  LedgerDelta,
   StateExtractionDiff,
   TimelineState,
+  WorldLedger,
 } from "../schemas/index.js";
 import { normalizeInventoryName } from "../quality/text-utils.js";
 import { refreshCharactersActivityStates } from "./memory-selector.js";
+import { applyLedgerDeltas, parseChineseOrArabicNumber } from "./numeric-ledger.js";
+import { createEmptyWorldLedger } from "./world-ledger.js";
 
 export interface MergeStateInput {
   chapterNumber: number;
@@ -21,6 +26,7 @@ export interface MergeStateInput {
   foreshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFact[];
   timeline: TimelineState;
+  worldLedger?: WorldLedger | null;
   forbidNewForeshadowing?: boolean;
   dormancyWindowChapters?: number;
 }
@@ -30,6 +36,7 @@ export interface MergeStateOutput {
   foreshadowing: ForeshadowingItem[];
   canonicalFacts: CanonicalFact[];
   timeline: TimelineState;
+  worldLedger: WorldLedger;
   chapterSummary: ChapterSummary;
   warnings: string[];
 }
@@ -110,6 +117,60 @@ const MAX_ACTIVE_INVENTORY = 18;
 const MAX_ARCHIVED_ITEMS = 40;
 const DISCARDED_ITEM_REGEX = /(?:已交出|已丢弃|已掰断|已销毁|已归档|已上交|已退还|已注销|已遗失|已损坏丢弃)/;
 const NOTE_ENTRY_REGEX = /^(?:笔记本新增|清单背面手写|作废.*笔记|A4纸手写|手机相册新建)/;
+const ABSTRACT_INVENTORY_REGEX =
+  /(?:待投账目|认账账目|学徒账目|灰袍人账目|判词纸账目|情报$|线索$|念头$|计划$|打算$|承诺$|人情债$|人情$|账目$)/;
+const TRANSIENT_CORE_FACT_REGEX =
+  /(?:现为|升至|降至|增至|减至|目前|当前|如今|眼下|尚余|仅余|还剩|剩余|可用(?:源质)?(?:降至|升至|为)?|现占|占用清零|占用落账|待投|拟向|首记亏|首次净赚|净得|明早|明日|明天|今晚|今夜|次日|三日后|三天后|半炷香)/;
+const TRANSIENT_POOL_BALANCE_REGEX =
+  /(?:上限|可用|占用|配额|余额)[^。；\n]{0,16}[零〇一二两三四五六七八九十百千万\d]+\s*(?:缕|次|回|枚|瓶|文|两|颗|点)/;
+const POSSESSIVE_ITEM_PREFIX_REGEX =
+  /^(?:师父|老师|父亲|母亲|家里|旧日|当年|刚|新|贴身)?(?:给的|留下的|送的|传下的|夺来的|捡来的|新锻的|贴身藏的|随身带的)+/;
+
+export function isTransientStateFact(fact: string): boolean {
+  const t = fact.trim();
+  if (!t) return true;
+  return TRANSIENT_CORE_FACT_REGEX.test(t) || TRANSIENT_POOL_BALANCE_REGEX.test(t);
+}
+
+export function isAbstractNonPhysicalInventoryItem(item: string): boolean {
+  const t = item.trim();
+  if (!t) return true;
+  return ABSTRACT_INVENTORY_REGEX.test(t);
+}
+
+export function getAntagonistDefeatCap(tier: AntagonistTier): number {
+  switch (tier) {
+    case "minion":
+      return 1;
+    case "elite":
+      return 2;
+    case "boss":
+      return 4;
+  }
+}
+
+export function inferAntagonistTier(
+  char: Pick<CharacterState, "name" | "personalityCore" | "currentGoal" | "antagonistTier">,
+): AntagonistTier {
+  if (char.antagonistTier) return char.antagonistTier;
+  const blob = `${char.name} ${char.personalityCore} ${char.currentGoal}`;
+  if (/(?:大执事|主教|枢机|城主|总督|宗主|国君|统帅|首脑|教皇)/.test(blob)) {
+    return "boss";
+  }
+  if (/(?:头目|管事|差役|打手|混混|跟班|学徒|小队长|爪牙)/.test(blob)) {
+    return "minion";
+  }
+  return "elite";
+}
+
+function stripItemPossessivePrefix(normalized: string): string {
+  const stripped = normalized.replace(POSSESSIVE_ITEM_PREFIX_REGEX, "").trim();
+  return stripped.length >= 2 ? stripped : normalized;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function inferGenderFromName(name: string, current: CharacterGender): CharacterGender {
   if (current !== "unknown") return current;
@@ -127,23 +188,66 @@ function hasConflictingItemQualifier(na: string, nb: string): boolean {
   return qa[0] !== qb[0];
 }
 
-function matchesInventoryRemoval(item: string, removeTarget: string): boolean {
+export function matchesInventoryRemoval(item: string, removeTarget: string): boolean {
   const a = item.trim();
   const b = removeTarget.trim();
   if (!a || !b) return false;
   if (a === b) return true;
-  const na = normalizeInventoryName(a);
-  const nb = normalizeInventoryName(b);
+  const na = stripItemPossessivePrefix(normalizeInventoryName(a));
+  const nb = stripItemPossessivePrefix(normalizeInventoryName(b));
   if (!na || !nb) return false;
   if (na === nb) return true;
   if (hasConflictingItemQualifier(na, nb)) return false;
 
   const shorter = na.length <= nb.length ? na : nb;
   const longer = na.length <= nb.length ? nb : na;
+  if (shorter.length >= 3 && longer.endsWith(shorter)) {
+    return true;
+  }
   if (shorter.length < 4 || !longer.includes(shorter)) return false;
   // Require either a specific >=6-char phrase or >=50% coverage so short 4-char generic nouns
   // (e.g. "备用钥匙") don't collaterally wipe distinct long items ("冷库顶层配电间备用钥匙与门禁卡")
   return shorter.length >= 6 || shorter.length / longer.length >= 0.5;
+}
+
+function computeTimelineFactExpiry(
+  factText: string,
+  chapterNumber: number,
+  currentDay: number,
+  explicitChapters?: number,
+  explicitDays?: number,
+): { expiresAtChapter?: number; expiresAtDay?: number } {
+  if (explicitChapters || explicitDays) {
+    return {
+      ...(explicitChapters ? { expiresAtChapter: chapterNumber + explicitChapters } : {}),
+      ...(explicitDays ? { expiresAtDay: currentDay + explicitDays } : {}),
+    };
+  }
+  const nDaysMatch = factText.match(/([两二三四五六七八九十\d]+)\s*[日天](?:内|后|之内|之后)/);
+  if (nDaysMatch?.[1]) {
+    const n = parseChineseOrArabicNumber(nDaysMatch[1]) ?? 3;
+    const clampedDays = Math.max(1, Math.min(30, n));
+    return {
+      expiresAtDay: currentDay + clampedDays + 1,
+      expiresAtChapter: chapterNumber + Math.max(6, clampedDays * 3),
+    };
+  }
+  if (/(?:明早|明日|明天|次日|翌日|今晚|今夜|晌午前|今日|当天|半炷香)/.test(factText)) {
+    return {
+      expiresAtDay: currentDay + 2,
+      expiresAtChapter: chapterNumber + 5,
+    };
+  }
+  return {
+    expiresAtChapter: chapterNumber + 8,
+  };
+}
+
+function extractMetricSlotPrefix(factText: string): string | null {
+  const m = factText.match(
+    /^([\u4e00-\u9fff·]{2,10}?(?:源质上限|源质|圣辉配额|配额|灵石|兵力|资金|积分|寿命))/,
+  );
+  return m?.[1] ?? null;
 }
 
 export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput {
@@ -224,16 +328,17 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
           archived.push(trimmed);
           continue;
         }
-        // Route verbose note-log sentences to knownFacts instead of bloating inventory
-        if (NOTE_ENTRY_REGEX.test(trimmed) || trimmed.length > 36) {
+        // Route verbose note-log sentences or abstract mental/ledger concepts to knownFacts instead of physical inventory
+        if (
+          NOTE_ENTRY_REGEX.test(trimmed) ||
+          trimmed.length > 36 ||
+          isAbstractNonPhysicalInventoryItem(trimmed)
+        ) {
           overflowFactsFromInventory.push(trimmed);
           continue;
         }
-        // Deduplicate by normalized item name so updated descriptions replace stale entries
-        const normNew = normalizeInventoryName(trimmed);
-        const dupIdx = nextInv.findIndex(
-          (x) => x.trim() === trimmed || (normNew.length >= 3 && normalizeInventoryName(x) === normNew),
-        );
+        // Deduplicate by normalized item identity (including possessive prefixes & core suffix match)
+        const dupIdx = nextInv.findIndex((x) => matchesInventoryRemoval(x, trimmed));
         if (dupIdx >= 0) {
           nextInv[dupIdx] = trimmed;
         } else {
@@ -252,7 +357,60 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       target.archivedItems = dedupeStrings(archived).slice(-MAX_ARCHIVED_ITEMS);
     }
     if (upd.coreFactsAdd && upd.coreFactsAdd.length > 0) {
-      target.coreFacts = dedupeStrings([...(target.coreFacts ?? []), ...upd.coreFactsAdd]).slice(-20);
+      const immutableCoreAdds: string[] = [];
+      for (const candidate of upd.coreFactsAdd) {
+        const trimmed = candidate.trim();
+        if (!trimmed) continue;
+        if (isTransientStateFact(trimmed)) {
+          overflowFactsFromInventory.push(trimmed);
+          warnings.push(
+            `State merge safeguard (ch.${input.chapterNumber}): routed transient snapshot "${trimmed.slice(0, 28)}..." out of immutable coreFacts into rolling knownFacts.`,
+          );
+        } else {
+          immutableCoreAdds.push(trimmed);
+        }
+      }
+      const existingImmutable = (target.coreFacts ?? []).filter((f) => !isTransientStateFact(f));
+      target.coreFacts = dedupeStrings([...existingImmutable, ...immutableCoreAdds]).slice(-20);
+    }
+    if (upd.antagonistTier && target.role === "antagonist") {
+      target.antagonistTier = upd.antagonistTier;
+    }
+    if (target.role === "antagonist") {
+      const tier = inferAntagonistTier(target);
+      target.antagonistTier = tier;
+      const explicitlyRetiredByBeats = (input.beats.retiredAntagonistIds ?? []).some(
+        (ref) =>
+          ref.trim() === target.id ||
+          ref.trim() === target.name ||
+          target.aliases.includes(ref.trim()),
+      );
+      if (
+        target.status === "dead" ||
+        target.status === "captured" ||
+        upd.activityState === "retired" ||
+        upd.clashOutcome === "antagonist_retired" ||
+        explicitlyRetiredByBeats
+      ) {
+        target.antagonistLifecycle = "retired";
+        target.activityState = "retired";
+      } else if (upd.clashOutcome === "antagonist_defeated") {
+        target.confrontationCount = (target.confrontationCount ?? 0) + 1;
+        target.defeatCount = (target.defeatCount ?? 0) + 1;
+      } else if (
+        upd.clashOutcome === "antagonist_won" ||
+        upd.clashOutcome === "stalemate"
+      ) {
+        target.confrontationCount = (target.confrontationCount ?? 0) + 1;
+      }
+      if (
+        target.antagonistLifecycle !== "retired" &&
+        (target.defeatCount ?? 0) >= getAntagonistDefeatCap(tier)
+      ) {
+        target.antagonistLifecycle = "must_retire";
+      } else if (!target.antagonistLifecycle) {
+        target.antagonistLifecycle = "active";
+      }
     }
     if (upd.knownFactsAdd.length > 0 || overflowFactsFromInventory.length > 0) {
       target.knownFacts = dedupeStrings([
@@ -282,7 +440,21 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
       ...created,
       gender: inferGenderFromName(created.name, created.gender),
       activityState: created.status === "dead" ? "retired" : (created.activityState ?? "active"),
-      coreFacts: dedupeStrings(created.coreFacts ?? []),
+      ...(created.role === "antagonist"
+        ? {
+            antagonistTier: inferAntagonistTier(created),
+            confrontationCount: created.confrontationCount ?? 0,
+            defeatCount: created.defeatCount ?? 0,
+            antagonistLifecycle:
+              created.status === "dead" || created.status === "captured"
+                ? ("retired" as const)
+                : (created.antagonistLifecycle ?? ("active" as const)),
+          }
+        : {}),
+      inventory: dedupeStrings(
+        (created.inventory ?? []).filter((x) => !isAbstractNonPhysicalInventoryItem(x)),
+      ),
+      coreFacts: dedupeStrings((created.coreFacts ?? []).filter((f) => !isTransientStateFact(f))),
       archivedItems: dedupeStrings(created.archivedItems ?? []),
       lastAppearedChapter: input.chapterNumber,
     };
@@ -349,50 +521,70 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     fsById.set(id, item);
   }
 
-  // Update canonical hard facts ledger
-  const nextCanonicalFacts: CanonicalFact[] = (input.canonicalFacts ?? []).map((f) => ({ ...f }));
-  const cfById = new Map(nextCanonicalFacts.map((f) => [f.id, f]));
-  for (const sup of input.diff.canonicalFactsSupersede ?? []) {
-    const target = cfById.get(sup.id);
-    if (!target) {
-      warnings.push(
-        `State merge warning (ch.${input.chapterNumber}): canonicalFact supersede referenced unknown id "${sup.id}", skipped.`,
-      );
+  // Fallback deterministic antagonist clash/retirement tracking even when Archivist omits clashOutcome
+  const updatedIdsWithClash = new Set(
+    input.diff.characterUpdates
+      .filter((u) => u.clashOutcome !== undefined)
+      .map((u) => byId.get(u.id)?.id ?? byName.get(u.id)?.id)
+      .filter((x): x is string => Boolean(x)),
+  );
+  const summaryTextForClash = [
+    input.diff.chapterSummary.summary,
+    ...input.diff.chapterSummary.keyEvents,
+  ].join("；");
+  for (const char of nextCharacters) {
+    if (char.role !== "antagonist") continue;
+    const tier = inferAntagonistTier(char);
+    char.antagonistTier = tier;
+    const retiredInBeats = (input.beats.retiredAntagonistIds ?? []).some(
+      (ref) =>
+        ref.trim() === char.id ||
+        ref.trim() === char.name ||
+        char.aliases.includes(ref.trim()),
+    );
+    if (char.status === "dead" || char.status === "captured" || retiredInBeats) {
+      char.antagonistLifecycle = "retired";
+      char.activityState = "retired";
       continue;
     }
-    target.status = "superseded";
-    target.supersededNote = sup.reason.trim();
-  }
-  let nextCfNum = nextCanonicalFacts.reduce((max, item) => {
-    const match = item.id.match(/(\d+)$/);
-    const n = match?.[1] ? Number.parseInt(match[1], 10) : 0;
-    return Math.max(max, n);
-  }, 0);
-  const activeFactTexts = new Set(
-    nextCanonicalFacts.filter((f) => f.status === "active").map((f) => f.fact.trim()),
-  );
-  for (const created of input.diff.canonicalFactsAdd ?? []) {
-    const factText = created.fact.trim();
-    if (!factText || activeFactTexts.has(factText)) continue;
-    nextCfNum += 1;
-    const id = `cf_${String(nextCfNum).padStart(3, "0")}`;
-    const item: CanonicalFact = {
-      id,
-      category: created.category ?? "number",
-      fact: factText,
-      sourceChapter: input.chapterNumber,
-      status: "active",
-      ...(created.pinned ? { pinned: true } : {}),
-      ...(created.entities && created.entities.length > 0
-        ? { entities: dedupeStrings(created.entities) }
-        : {}),
-    };
-    nextCanonicalFacts.push(item);
-    cfById.set(id, item);
-    activeFactTexts.add(factText);
+    if (updatedIdsWithClash.has(char.id)) continue;
+
+    const wasFeatured = input.beats.featuredCharacters.some(
+      (ref) =>
+        ref.trim() === char.id ||
+        ref.trim() === char.name ||
+        char.aliases.includes(ref.trim()),
+    );
+    if (wasFeatured) {
+      const defeatRe = new RegExp(
+        `${escapeRegExp(char.name)}[^。；]{0,24}(?:退走|退半步|被迫|僵在脸上|脸色铁青|灰溜溜|被押走|跪倒|败退|失据|吃瘪|落败|受挫)`,
+      );
+      const deathOrCaptureRe = new RegExp(
+        `${escapeRegExp(char.name)}[^。；]{0,20}(?:毙命|身死|被杀|伏诛|被废|收押|押走|撤职|免职)`,
+      );
+      if (deathOrCaptureRe.test(summaryTextForClash)) {
+        char.antagonistLifecycle = "retired";
+        char.activityState = "retired";
+      } else if (
+        (input.beats.emotionalBeat === "payoff" ||
+          input.beats.emotionalBeat === "climax_closure") &&
+        defeatRe.test(summaryTextForClash)
+      ) {
+        char.confrontationCount = (char.confrontationCount ?? 0) + 1;
+        char.defeatCount = (char.defeatCount ?? 0) + 1;
+      }
+      if (
+        char.antagonistLifecycle !== "retired" &&
+        (char.defeatCount ?? 0) >= getAntagonistDefeatCap(tier)
+      ) {
+        char.antagonistLifecycle = "must_retire";
+      } else if (!char.antagonistLifecycle) {
+        char.antagonistLifecycle = "active";
+      }
+    }
   }
 
-  // Advance timeline with deterministic day-rollover safeguard
+  // Advance timeline early so canonical fact TTL checks can compare against nextDay
   const { daysElapsed, autoRolledOver } = resolveDaysElapsed(
     input.timeline.timeOfDay,
     input.diff.timelineAdvance.newTimeOfDay,
@@ -420,6 +612,148 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     recentEvents: recentEvents.slice(-30),
   };
 
+  // Merge Numeric Resource Ledger deltas (combining Archivist ledgerUpdates + any unoverridden plannedLedgerDeltas)
+  const baseLedger: WorldLedger = input.worldLedger
+    ? {
+        ...input.worldLedger,
+        factions: input.worldLedger.factions.map((f) => ({ ...f })),
+        regions: input.worldLedger.regions.map((r) => ({ ...r })),
+        resources: (input.worldLedger.resources ?? []).map((r) => ({
+          ...r,
+          aliases: [...(r.aliases ?? [])],
+        })),
+      }
+    : createEmptyWorldLedger();
+  const extractedDeltas = input.diff.ledgerUpdates ?? [];
+  const extractedKeys = new Set(extractedDeltas.map((d) => d.key.trim()));
+  const fallbackPlannedDeltas = (input.beats.plannedLedgerDeltas ?? []).filter(
+    (d) => !extractedKeys.has(d.key.trim()),
+  );
+  const combinedDeltas: LedgerDelta[] = [...extractedDeltas, ...fallbackPlannedDeltas];
+  if (combinedDeltas.length > 0) {
+    const ledgerApplied = applyLedgerDeltas(
+      baseLedger.resources ?? [],
+      combinedDeltas,
+      input.chapterNumber,
+    );
+    baseLedger.resources = ledgerApplied.resources;
+    warnings.push(...ledgerApplied.warnings);
+  }
+
+  // Update canonical hard facts ledger (with TTL auto-expiration & duplicate metric superseding)
+  const nextCanonicalFacts: CanonicalFact[] = (input.canonicalFacts ?? []).map((f) => ({ ...f }));
+  const cfById = new Map(nextCanonicalFacts.map((f) => [f.id, f]));
+  for (const sup of input.diff.canonicalFactsSupersede ?? []) {
+    const target = cfById.get(sup.id);
+    if (!target) {
+      warnings.push(
+        `State merge warning (ch.${input.chapterNumber}): canonicalFact supersede referenced unknown id "${sup.id}", skipped.`,
+      );
+      continue;
+    }
+    target.status = "superseded";
+    target.supersededNote = sup.reason.trim();
+  }
+
+  // Auto-expire past-due timeline appointments
+  for (const f of nextCanonicalFacts) {
+    if (f.status !== "active") continue;
+    if (f.pinned && (f.category === "rule" || f.category === "identity")) continue;
+    const expiredByChapter =
+      typeof f.expiresAtChapter === "number" && input.chapterNumber > f.expiresAtChapter;
+    const expiredByDay =
+      typeof f.expiresAtDay === "number" && nextDay > f.expiresAtDay;
+    if (expiredByChapter || expiredByDay) {
+      f.status = "expired";
+      f.supersededNote = `时效约定已跨期自动归档 (ch.${input.chapterNumber}, day.${nextDay})`;
+    }
+  }
+
+  let nextCfNum = nextCanonicalFacts.reduce((max, item) => {
+    const match = item.id.match(/(\d+)$/);
+    const n = match?.[1] ? Number.parseInt(match[1], 10) : 0;
+    return Math.max(max, n);
+  }, 0);
+  const activeFactTexts = new Set(
+    nextCanonicalFacts.filter((f) => f.status === "active").map((f) => f.fact.trim()),
+  );
+  for (const created of input.diff.canonicalFactsAdd ?? []) {
+    const factText = created.fact.trim();
+    if (!factText || activeFactTexts.has(factText)) continue;
+    const category = created.category ?? "number";
+
+    // Auto-supersede older active `number` snapshots sharing the same metric slot prefix (e.g. "伊瑟源质上限...")
+    if (category === "number") {
+      const slotPrefix = extractMetricSlotPrefix(factText);
+      if (slotPrefix) {
+        for (const existing of nextCanonicalFacts) {
+          if (
+            existing.status === "active" &&
+            existing.category === "number" &&
+            extractMetricSlotPrefix(existing.fact) === slotPrefix
+          ) {
+            existing.status = "superseded";
+            existing.supersededNote = `已被第 ${input.chapterNumber} 章最新数值快照覆写`;
+            activeFactTexts.delete(existing.fact.trim());
+          }
+        }
+      }
+    }
+
+    const expiry =
+      category === "timeline" || created.expiresInChapters || created.expiresInDays
+        ? computeTimelineFactExpiry(
+            factText,
+            input.chapterNumber,
+            nextDay,
+            created.expiresInChapters,
+            created.expiresInDays,
+          )
+        : {};
+
+    nextCfNum += 1;
+    const id = `cf_${String(nextCfNum).padStart(3, "0")}`;
+    const item: CanonicalFact = {
+      id,
+      category,
+      fact: factText,
+      sourceChapter: input.chapterNumber,
+      status: "active",
+      // Never allow mutable `timeline` or `number` snapshots to be permanently `pinned`!
+      ...(created.pinned && category !== "timeline" && category !== "number"
+        ? { pinned: true }
+        : {}),
+      ...(created.entities && created.entities.length > 0
+        ? { entities: dedupeStrings(created.entities) }
+        : {}),
+      ...expiry,
+    };
+    nextCanonicalFacts.push(item);
+    cfById.set(id, item);
+    activeFactTexts.add(factText);
+  }
+
+  // Also supersede stale free-text `number` canonicalFacts when NumericLedger updated that resource
+  if (combinedDeltas.length > 0) {
+    for (const delta of combinedDeltas) {
+      const prefixCandidates = [
+        delta.owner && delta.label ? `${delta.owner}${delta.label}` : "",
+        delta.label,
+      ].filter((s) => s.length >= 2);
+      for (const existing of nextCanonicalFacts) {
+        if (
+          existing.status === "active" &&
+          existing.category === "number" &&
+          existing.sourceChapter < input.chapterNumber &&
+          prefixCandidates.some((p) => existing.fact.includes(p))
+        ) {
+          existing.status = "superseded";
+          existing.supersededNote = `已归入结构化数值账本 (${delta.key}) 统一追踪`;
+        }
+      }
+    }
+  }
+
   const chapterSummary: ChapterSummary = {
     chapterNumber: input.chapterNumber,
     volumeNumber: input.volumeNumber,
@@ -428,6 +762,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     openingType: input.beats.openingType,
     endingType: input.beats.endingType,
     emotionalBeat: input.beats.emotionalBeat,
+    ...(input.beats.resolutionType ? { resolutionType: input.beats.resolutionType } : {}),
     conflictPattern: input.beats.conflictPattern,
     summary: input.diff.chapterSummary.summary,
     keyEvents: input.diff.chapterSummary.keyEvents,
@@ -452,6 +787,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     foreshadowing: nextForeshadowing,
     canonicalFacts: nextCanonicalFacts,
     timeline: nextTimeline,
+    worldLedger: baseLedger,
     chapterSummary,
     warnings,
   };

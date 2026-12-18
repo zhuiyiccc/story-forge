@@ -16,6 +16,7 @@ import { DEFAULT_TIER1_CLICHES } from "../../quality/default-cliches.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords, extractEntityWhitelist } from "../../quality/text-utils.js";
 import { mergeChapterStateDiff } from "../state-merger.js";
+import { applyLedgerDeltas } from "../numeric-ledger.js";
 import { resolveVolumeClosingContext } from "../closing-mode.js";
 import {
   buildResolvedSearchKeywords,
@@ -96,6 +97,7 @@ export async function executeResyncChapterState(
 
   try {
     if (isLatestChapter && prevSnapshot) {
+      const baseWorldLedger = prevSnapshot.worldLedger ?? (await repo.readWorldLedger());
       const extracted = await extractChapterStateDiff({
         gateway,
         beats,
@@ -104,6 +106,7 @@ export async function executeResyncChapterState(
         foreshadowing: prevSnapshot.foreshadowing,
         canonicalFacts: prevSnapshot.canonicalFacts,
         timeline: prevSnapshot.timeline,
+        worldLedger: baseWorldLedger,
         closingContext,
       });
       const wordCount = countChineseWords(body);
@@ -117,6 +120,7 @@ export async function executeResyncChapterState(
         foreshadowing: prevSnapshot.foreshadowing,
         canonicalFacts: prevSnapshot.canonicalFacts,
         timeline: prevSnapshot.timeline,
+        worldLedger: baseWorldLedger,
         forbidNewForeshadowing:
           closingContext.mode === "book_finale" && !closingContext.openEnding,
         dormancyWindowChapters: Math.max(30, config.chaptersPerVolume * 2),
@@ -126,6 +130,7 @@ export async function executeResyncChapterState(
       await repo.writeForeshadowing(merged.foreshadowing);
       await repo.writeCanonicalFacts(merged.canonicalFacts);
       await repo.writeTimeline(merged.timeline);
+      await repo.writeWorldLedger(merged.worldLedger);
       await repo.appendChapterSummary(merged.chapterSummary);
       await repo.saveSnapshot(chapterNumber);
       await repo.writeRunState({
@@ -229,8 +234,8 @@ export async function executeReviseCommittedChapter(
   const bookOutline = await repo.readBookOutline();
   const volumeSummaries = await repo.readVolumeSummaries();
   const sagaSummaries = await repo.readSagaSummaries();
-  const worldLedger = await repo.readWorldLedger();
   const prevSnapshot = await repo.readSnapshotState(chapterNumber - 1);
+  const worldLedger = prevSnapshot?.worldLedger ?? (await repo.readWorldLedger());
   const characters = prevSnapshot?.characters ?? (await repo.readCharacters());
   const foreshadowing = prevSnapshot?.foreshadowing ?? (await repo.readForeshadowing());
   const canonicalFacts = prevSnapshot?.canonicalFacts ?? (await repo.readCanonicalFacts());
@@ -302,6 +307,13 @@ export async function executeReviseCommittedChapter(
     [...DEFAULT_TIER1_CLICHES, ...config.style.antiRepetition.extraBannedPhrases],
   );
 
+  const ledgerBeforeResources = worldLedger?.resources ?? [];
+  const ledgerAfterResources = applyLedgerDeltas(
+    ledgerBeforeResources,
+    beats.plannedLedgerDeltas ?? [],
+    chapterNumber,
+  ).resources;
+
   const preLint = lintChapter({
     body: existingBody,
     styleConfig: config.style,
@@ -310,6 +322,8 @@ export async function executeReviseCommittedChapter(
     rollingBanlist,
     recentChapters: recentChapterObjs,
     recentChapterEndings,
+    ledgerBeforeResources,
+    ledgerAfterResources,
   });
 
   const existingWordCount = countChineseWords(existingBody);
@@ -349,6 +363,7 @@ export async function executeReviseCommittedChapter(
           rollingBanlist,
           narrativeMode: config.style.narrativeMode,
           styleReference,
+          worldLedger,
           directorInstruction: instruction,
           onStreamDelta: (delta, accumulated) => {
             polishStreamChars = accumulated.length;
@@ -449,6 +464,8 @@ export async function executeReviseCommittedChapter(
         rollingBanlist,
         recentChapters: recentChapterObjs,
         recentChapterEndings,
+        ledgerBeforeResources,
+        ledgerAfterResources,
       });
       emit({ type: "stage_started", chapterNumber, stage: "CRITIC" });
       const reviewed = await reviewChapter({
@@ -490,6 +507,8 @@ export async function executeReviseCommittedChapter(
     rollingBanlist,
     recentChapters: recentChapterObjs,
     recentChapterEndings,
+    ledgerBeforeResources,
+    ledgerAfterResources,
   });
   const finalWordCount = countChineseWords(updatedBody);
   const minAcceptableWords =

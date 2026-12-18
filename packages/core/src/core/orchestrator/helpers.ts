@@ -157,6 +157,14 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
       reason: `精修引入禁用 Tier-1 AI 套话 (${beforeLint.metrics.tier1Count} → ${candidateLint.metrics.tier1Count})`,
     };
   }
+  const beforeLedgerErrs = beforeLint.issues.filter((i) => i.code === "ledger_math_mismatch").length;
+  const afterLedgerErrs = candidateLint.issues.filter((i) => i.code === "ledger_math_mismatch").length;
+  if (afterLedgerErrs > beforeLedgerErrs) {
+    return {
+      allow: false,
+      reason: `精修改错核心数值账本 (${beforeLedgerErrs} → ${afterLedgerErrs})`,
+    };
+  }
   if (candidateLint.verdict === "HARD_FAIL" && beforeLint.verdict !== "HARD_FAIL") {
     return {
       allow: false,

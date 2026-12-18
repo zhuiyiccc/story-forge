@@ -1,21 +1,24 @@
-import type {
-  BookOutline,
-  CanonicalFact,
-  ChapterBeats,
-  ChapterSummary,
-  CharacterState,
-  ForeshadowingItem,
-  NarrativeMode,
-  SagaSummary,
-  StyleReferenceProfile,
-  TimelineState,
-  VolumeOutline,
-  VolumeSummary,
-  WorldLedger,
+import {
+  RESOLUTION_TYPE_LABELS,
+  type BookOutline,
+  type CanonicalFact,
+  type ChapterBeats,
+  type ChapterSummary,
+  type CharacterState,
+  type ForeshadowingItem,
+  type NarrativeMode,
+  type SagaSummary,
+  type StyleReferenceProfile,
+  type TimelineState,
+  type VolumeOutline,
+  type VolumeSummary,
+  type WorldLedger,
 } from "../schemas/index.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
 import { formatNarrativeModeSystemDirective } from "./narrative-mode.js";
 import { selectRelevantCanonicalFacts } from "./memory-selector.js";
+import { formatNumericLedgerForPrompt } from "./numeric-ledger.js";
+import { isTransientStateFact } from "./state-merger.js";
 import { formatStyleReferenceForPrompt } from "./style-reference.js";
 import { formatWorldLedgerForPrompt } from "./world-ledger.js";
 
@@ -179,8 +182,12 @@ export function formatFeaturedCharacters(
       const genderLabel =
         c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未注明";
       const factionTag = c.faction ? ` | 势力: ${c.faction}` : "";
+      const antagTag =
+        c.role === "antagonist"
+          ? ` | 反派阶位: ${c.antagonistTier ?? "elite"} | 已挫败: ${c.defeatCount ?? 0}次 | 退场状态: ${c.antagonistLifecycle ?? "active"}`
+          : "";
       const lines = [
-        `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role}${factionTag} | 状态: ${c.status} | 位置: ${c.location})`,
+        `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role}${factionTag}${antagTag} | 状态: ${c.status} | 位置: ${c.location})`,
         `  性格核心：${c.personalityCore}`,
         `  说话声线：${c.speechStyle}`,
         `  台词范例：${c.voiceSamples.map((s) => `「${s}」`).join(" / ")}`,
@@ -195,7 +202,10 @@ export function formatFeaturedCharacters(
         }
       }
       if (c.coreFacts && c.coreFacts.length > 0) {
-        lines.push(`  核心恒定事实（永久锁定，严禁遗忘或前后矛盾）：${c.coreFacts.join("；")}`);
+        const cleanImmutableCore = c.coreFacts.filter((f) => !isTransientStateFact(f));
+        if (cleanImmutableCore.length > 0) {
+          lines.push(`  核心恒定事实（永久锁定，严禁遗忘或前后矛盾）：${cleanImmutableCore.join("；")}`);
+        }
       }
       if (c.knownFacts.length > 0) {
         lines.push(
@@ -227,6 +237,7 @@ export function formatDynamicChapterContext(input: {
   previousChapterTail?: string;
   historyHits?: HistorySearchHit[];
   beats?: ChapterBeats;
+  worldLedger?: WorldLedger | null;
   rollingBanlist?: string[];
   directorDirectivesText?: string;
 }): string {
@@ -239,6 +250,15 @@ export function formatDynamicChapterContext(input: {
   sections.push(
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
   );
+
+  const numericLedgerBlock = formatNumericLedgerForPrompt(
+    input.worldLedger?.resources ?? [],
+    input.beats?.plannedLedgerDeltas,
+    input.chapterNumber,
+  );
+  if (numericLedgerBlock) {
+    sections.push(numericLedgerBlock);
+  }
 
   const factQueryTexts: string[] = [
     ...input.featuredNamesOrIds,
@@ -330,9 +350,17 @@ export function formatDynamicChapterContext(input: {
 
   if (input.beats) {
     sections.push(`【本章 L3 细纲：第${input.beats.chapterNumber}章《${input.beats.title}》】`);
+    const resLabel = input.beats.resolutionType
+      ? ` | 破局机制：${RESOLUTION_TYPE_LABELS[input.beats.resolutionType]} (${input.beats.resolutionType})`
+      : "";
     sections.push(
-      `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat} | 核心桥段：${input.beats.conflictPattern}`,
+      `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat}${resLabel} | 核心桥段：${input.beats.conflictPattern}`,
     );
+    if (input.beats.retiredAntagonistIds && input.beats.retiredAntagonistIds.length > 0) {
+      sections.push(
+        `【本章强制退场清算反派（硬门禁：必须在正文中彻底击杀/废黜/收押/驱逐下台，严禁留尾巴下次再退半步！）】：${input.beats.retiredAntagonistIds.join("、")}`,
+      );
+    }
     if (input.beats.openingBridge) {
       sections.push(`承上衔接方案（第 1 拍必须落实）：${input.beats.openingBridge}`);
     }

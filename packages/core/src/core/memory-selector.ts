@@ -54,6 +54,7 @@ export function resolveCharacterActivityState(
 ): CharacterActivityState {
   if (character.role === "protagonist") return "active";
   if (character.status === "dead") return "retired";
+  if (character.antagonistLifecycle === "retired") return "retired";
   if (character.activityState === "retired") return "retired";
   if (currentChapter <= dormancyWindowChapters) return "active";
   const gap = currentChapter - character.lastAppearedChapter;
@@ -73,7 +74,11 @@ export function refreshCharactersActivityStates(
       reactivated.has(c.id) ||
       reactivated.has(c.name) ||
       c.aliases.some((a) => reactivated.has(a));
-    if (isReactivated && c.status !== "dead") {
+    if (
+      isReactivated &&
+      c.status !== "dead" &&
+      c.antagonistLifecycle !== "retired"
+    ) {
       return { ...c, activityState: "active" as const };
     }
     const nextState = resolveCharacterActivityState(c, currentChapter, dormancyWindowChapters);

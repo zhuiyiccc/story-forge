@@ -38,6 +38,7 @@ import {
   selectRelevantForeshadowing,
 } from "./memory-selector.js";
 import { createEmptyWorldLedger } from "./world-ledger.js";
+import { applyLedgerDeltas } from "./numeric-ledger.js";
 import {
   STAGE_ORDER,
   applyAuditForeshadowingClosures,
@@ -56,6 +57,7 @@ import {
   type RunSummary,
 } from "./orchestrator/helpers.js";
 import {
+  archiveCompletedVolumeIfNeeded,
   ensureVolumeOutline as ensureVolumeOutlineImpl,
   executeExtendNovel,
 } from "./orchestrator/volume-planner.js";
@@ -550,6 +552,13 @@ export class StoryOrchestrator {
       return { pausedAfterOutline: true };
     }
 
+    const ledgerBeforeResources = worldLedger?.resources ?? [];
+    const ledgerAfterResources = applyLedgerDeltas(
+      ledgerBeforeResources,
+      beats.plannedLedgerDeltas ?? [],
+      chapterNumber,
+    ).resources;
+
     // Build dynamic rolling banlist & FTS5 history retrieval
     const whitelist = extractEntityWhitelist(
       characters,
@@ -613,6 +622,8 @@ export class StoryOrchestrator {
         rollingBanlist,
         recentChapters: recentChapterObjs,
         recentChapterEndings,
+        ledgerBeforeResources,
+        ledgerAfterResources,
       });
       attemptsUsed = 1;
     } else {
@@ -635,6 +646,8 @@ export class StoryOrchestrator {
           rollingBanlist,
           recentChapters: recentChapterObjs,
           recentChapterEndings,
+          ledgerBeforeResources,
+          ledgerAfterResources,
         });
         if (cachedCritic) {
           criticReview = CriticReviewSchema.parse(JSON.parse(cachedCritic));
@@ -793,6 +806,8 @@ export class StoryOrchestrator {
           rollingBanlist,
           recentChapters: recentChapterObjs,
           recentChapterEndings,
+          ledgerBeforeResources,
+          ledgerAfterResources,
         });
         this.emit({
           type: "lint_completed",
@@ -928,6 +943,8 @@ export class StoryOrchestrator {
         rollingBanlist,
         recentChapters: recentChapterObjs,
         recentChapterEndings,
+        ledgerBeforeResources,
+        ledgerAfterResources,
       });
     } else {
       await this.persistStage(chapterNumber, "POLISH", completedChapters);
@@ -986,6 +1003,7 @@ export class StoryOrchestrator {
             rollingBanlist,
             narrativeMode: config.style.narrativeMode,
             styleReference,
+            worldLedger,
             directorInstruction: directorDirectivesText,
             onStreamDelta: (delta, accumulated) => {
               polishStreamChars = accumulated.length;
@@ -1029,6 +1047,8 @@ export class StoryOrchestrator {
           rollingBanlist,
           recentChapters: recentChapterObjs,
           recentChapterEndings,
+          ledgerBeforeResources,
+          ledgerAfterResources,
         });
 
         // If LineEditor kept safe length & fixed Critic's issues, but accidentally introduced a
@@ -1090,6 +1110,7 @@ export class StoryOrchestrator {
               rollingBanlist,
               narrativeMode: config.style.narrativeMode,
               styleReference,
+              worldLedger,
               onStreamDelta: (delta, accumulated) => {
                 cleanupStreamChars = accumulated.length;
                 this.emit({
@@ -1118,6 +1139,8 @@ export class StoryOrchestrator {
             rollingBanlist,
             recentChapters: recentChapterObjs,
             recentChapterEndings,
+            ledgerBeforeResources,
+            ledgerAfterResources,
           });
           const cleanedGuard = evaluateLineEditorGuard({
             beforeLint: lintReport,
@@ -1214,6 +1237,7 @@ export class StoryOrchestrator {
         foreshadowing,
         canonicalFacts,
         timeline,
+        worldLedger,
         closingContext,
       });
       if (extracted.reasoning) {
@@ -1244,6 +1268,16 @@ export class StoryOrchestrator {
       : foreshadowing;
     const baseCanonicalFacts = commitBaseSnapshot?.canonicalFacts ?? canonicalFacts;
     const baseTimeline = commitBaseSnapshot?.timeline ?? timeline;
+    const snapLedger = commitBaseSnapshot?.worldLedger;
+    const baseWorldLedger =
+      snapLedger && (worldLedger?.updatedAtVolume ?? 0) <= (snapLedger.updatedAtVolume ?? 0)
+        ? snapLedger
+        : worldLedger
+          ? {
+              ...worldLedger,
+              resources: snapLedger?.resources ?? worldLedger.resources,
+            }
+          : snapLedger;
 
     const finalWordCount = countChineseWords(finalBody);
     const merged = mergeChapterStateDiff({
@@ -1256,6 +1290,7 @@ export class StoryOrchestrator {
       foreshadowing: baseForeshadowing,
       canonicalFacts: baseCanonicalFacts,
       timeline: baseTimeline,
+      worldLedger: baseWorldLedger,
       forbidNewForeshadowing:
         closingContext.mode === "book_finale" && !closingContext.openEnding,
       dormancyWindowChapters: Math.max(30, config.chaptersPerVolume * 2),
@@ -1270,7 +1305,24 @@ export class StoryOrchestrator {
     await this.repo.writeForeshadowing(merged.foreshadowing);
     await this.repo.writeCanonicalFacts(merged.canonicalFacts);
     await this.repo.writeTimeline(merged.timeline);
+    await this.repo.writeWorldLedger(merged.worldLedger);
     await this.repo.appendChapterSummary(merged.chapterSummary);
+
+    // Immediately archive VolumeSummary + WorldLedger progression when committing the final chapter of a volume
+    const naturalVolumeEnd = Math.min(
+      config.targetTotalChapters,
+      volumeNumber * config.chaptersPerVolume,
+    );
+    if (
+      chapterNumber === closingContext.volumeEndChapter ||
+      chapterNumber === naturalVolumeEnd
+    ) {
+      await archiveCompletedVolumeIfNeeded(
+        { repo: this.repo, gateway: this.gateway, emit: (e) => this.emit(e) },
+        config,
+        volumeNumber,
+      );
+    }
 
     // Mark any chapter-scoped director notes as consumed once committed
     if (appliedChapterNoteIds.length > 0) {

@@ -19,6 +19,7 @@ export const LintIssueCodeSchema = z.enum([
   "micro_tic_over_budget",
   "ending_motif_repeat",
   "sensory_wall",
+  "ledger_math_mismatch",
 ]);
 
 export const LintIssueSchema = z.object({
@@ -48,6 +49,7 @@ export const StyleLintReportSchema = z.object({
     microTicCount: z.number().int().nonnegative().default(0),
     endingMotifEchoCount: z.number().int().nonnegative().default(0),
     sensoryWallCount: z.number().int().nonnegative().optional(),
+    ledgerMismatchCount: z.number().int().nonnegative().optional(),
   }),
   issues: z.array(LintIssueSchema),
 });

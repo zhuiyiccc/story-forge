@@ -3,7 +3,9 @@ import {
   BookOutlineSchema,
   EmotionalBeatSchema,
   EndingTypeSchema,
+  LedgerDeltaSchema,
   OpeningTypeSchema,
+  ResolutionTypeSchema,
   VolumeOutlineSchema,
 } from "./outline.js";
 
@@ -44,13 +46,26 @@ export const CanonicalFactSchema = z.object({
   category: CanonicalFactCategorySchema.default("number"),
   fact: z.string().min(1),
   sourceChapter: z.number().int().nonnegative(),
-  status: z.enum(["active", "superseded"]).default("active"),
+  status: z.enum(["active", "superseded", "expired"]).default("active"),
   supersededNote: z.string().optional(),
   pinned: z.boolean().optional(),
   entities: z.array(z.string()).optional(),
+  expiresAtChapter: z.number().int().positive().optional(),
+  expiresAtDay: z.number().int().positive().optional(),
 });
 
 export const CharacterActivityStateSchema = z.enum(["active", "dormant", "retired"]);
+
+export const AntagonistTierSchema = z.enum(["minion", "elite", "boss"]);
+
+export const AntagonistLifecycleSchema = z.enum(["active", "must_retire", "retired"]);
+
+export const AntagonistClashOutcomeSchema = z.enum([
+  "antagonist_won",
+  "stalemate",
+  "antagonist_defeated",
+  "antagonist_retired",
+]);
 
 export const CharacterStateSchema = z.object({
   id: z.string().min(1),
@@ -60,6 +75,10 @@ export const CharacterStateSchema = z.object({
   role: z.enum(["protagonist", "major", "supporting", "antagonist", "minor"]),
   status: CharacterStatusSchema.default("alive"),
   activityState: CharacterActivityStateSchema.optional(),
+  antagonistTier: AntagonistTierSchema.optional(),
+  confrontationCount: z.number().int().nonnegative().optional(),
+  defeatCount: z.number().int().nonnegative().optional(),
+  antagonistLifecycle: AntagonistLifecycleSchema.optional(),
   faction: z.string().optional(),
   location: z.string().min(1),
   personalityCore: z.string().min(1),
@@ -108,6 +127,7 @@ export const ChapterSummarySchema = z.object({
   openingType: OpeningTypeSchema,
   endingType: EndingTypeSchema,
   emotionalBeat: EmotionalBeatSchema.optional(),
+  resolutionType: ResolutionTypeSchema.optional(),
   conflictPattern: z.string().min(1),
   summary: z.string().min(1).max(600),
   keyEvents: z.array(z.string().min(1)).min(1).max(8),
@@ -134,12 +154,26 @@ export const WorldRegionSchema = z.object({
   notes: z.string().default(""),
 });
 
+export const NumericResourceEntrySchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  owner: z.string().optional(),
+  unit: z.string().default(""),
+  current: z.number(),
+  occupied: z.number().optional(),
+  max: z.number().optional(),
+  aliases: z.array(z.string().min(1)).default([]),
+  notes: z.string().optional(),
+  lastUpdatedChapter: z.number().int().nonnegative().default(0),
+});
+
 export const WorldLedgerSchema = z.object({
   currentStage: z.string().default(""),
   protagonistTier: z.string().default(""),
   powerLadderSummary: z.string().default(""),
   factions: z.array(WorldFactionSchema).default([]),
   regions: z.array(WorldRegionSchema).default([]),
+  resources: z.array(NumericResourceEntrySchema).optional(),
   updatedAtVolume: z.number().int().nonnegative().default(0),
 });
 
@@ -149,6 +183,7 @@ export const VolumeWorldProgressionSchema = z.object({
   powerLadderSummary: z.string().optional(),
   factionsUpsert: z.array(WorldFactionSchema).optional(),
   regionsUpsert: z.array(WorldRegionSchema).optional(),
+  resourcesUpsert: z.array(NumericResourceEntrySchema).optional(),
 });
 
 export const VolumeSummarySchema = z.object({
@@ -185,6 +220,8 @@ export const StateExtractionDiffSchema = z.object({
         gender: CharacterGenderSchema.optional(),
         status: CharacterStatusSchema.optional(),
         activityState: CharacterActivityStateSchema.optional(),
+        antagonistTier: AntagonistTierSchema.optional(),
+        clashOutcome: AntagonistClashOutcomeSchema.optional(),
         faction: z.string().optional(),
         location: z.string().optional(),
         currentGoal: z.string().optional(),
@@ -226,6 +263,8 @@ export const StateExtractionDiffSchema = z.object({
         fact: z.string().min(1),
         pinned: z.boolean().optional(),
         entities: z.array(z.string()).optional(),
+        expiresInChapters: z.number().int().positive().optional(),
+        expiresInDays: z.number().int().positive().optional(),
       }),
     )
     .max(4)
@@ -238,6 +277,7 @@ export const StateExtractionDiffSchema = z.object({
       }),
     )
     .optional(),
+  ledgerUpdates: z.array(LedgerDeltaSchema).optional(),
   timelineAdvance: z.object({
     daysElapsed: z.number().int().min(0).default(0),
     newTimeOfDay: z.string().min(1),
@@ -322,10 +362,14 @@ export type CanonicalFact = z.infer<typeof CanonicalFactSchema>;
 export type CharacterGender = z.infer<typeof CharacterGenderSchema>;
 export type CharacterStatus = z.infer<typeof CharacterStatusSchema>;
 export type CharacterActivityState = z.infer<typeof CharacterActivityStateSchema>;
+export type AntagonistTier = z.infer<typeof AntagonistTierSchema>;
+export type AntagonistLifecycle = z.infer<typeof AntagonistLifecycleSchema>;
+export type AntagonistClashOutcome = z.infer<typeof AntagonistClashOutcomeSchema>;
 export type CharacterState = z.infer<typeof CharacterStateSchema>;
 export type ForeshadowingItem = z.infer<typeof ForeshadowingItemSchema>;
 export type TimelineState = z.infer<typeof TimelineStateSchema>;
 export type ChapterSummary = z.infer<typeof ChapterSummarySchema>;
+export type NumericResourceEntry = z.infer<typeof NumericResourceEntrySchema>;
 export type WorldFaction = z.infer<typeof WorldFactionSchema>;
 export type WorldRegion = z.infer<typeof WorldRegionSchema>;
 export type WorldLedger = z.infer<typeof WorldLedgerSchema>;

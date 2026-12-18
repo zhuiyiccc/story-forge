@@ -27,46 +27,54 @@ export interface VolumePlannerDeps {
   emit: (event: EngineEvent) => void;
 }
 
-export async function ensureVolumeOutline(
+/**
+ * Idempotently archives a completed volume into `volumes.json`, updates `world-ledger.json`,
+ * and triggers hierarchical Saga compression whenever `sagaHorizonVolumes` completed volumes accumulate.
+ * Safe to call immediately upon committing a volume-end chapter AND on entering volume N+1.
+ */
+export async function archiveCompletedVolumeIfNeeded(
   deps: VolumePlannerDeps,
   config: NovelConfig,
-  volumeNumber: number,
-): Promise<VolumeOutline> {
+  completedVolumeNumber: number,
+): Promise<void> {
+  if (completedVolumeNumber < 1) return;
   const { repo, gateway, emit } = deps;
-  const existing = await repo.readVolumeOutline(volumeNumber);
   const volumeSummaries = await repo.readVolumeSummaries();
   const sagaSummaries = await repo.readSagaSummaries();
   let worldLedger = await repo.readWorldLedger();
   const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
 
-  // 1. Always summarize previous volume if completed and not yet summarized, EVEN IF `existing` vol-XX.json already exists!
-  if (volumeNumber > 1 && !volumeSummaries.some((v) => v.volumeNumber === volumeNumber - 1)) {
-    const prevOutline = await repo.readVolumeOutline(volumeNumber - 1);
-    if (prevOutline) {
+  if (!volumeSummaries.some((v) => v.volumeNumber === completedVolumeNumber)) {
+    const completedOutline = await repo.readVolumeOutline(completedVolumeNumber);
+    if (completedOutline) {
       const chapterSummaries = await repo.readChapterSummaries();
-      const { summary, reasoning } = await summarizeCompletedVolume({
-        gateway,
-        volumeOutline: prevOutline,
-        chapterSummaries,
-        currentWorldLedger: worldLedger,
-      });
-      if (reasoning) {
-        await repo.writeReasoningLog(`vol-summary-${volumeNumber - 1}`, reasoning);
-      }
-      volumeSummaries.push(summary);
-      await repo.writeVolumeSummaries(volumeSummaries);
-      if (summary.worldProgression) {
-        worldLedger = mergeWorldLedgerUpdate(
-          worldLedger,
-          summary.worldProgression,
-          volumeNumber - 1,
-        );
-        await repo.writeWorldLedger(worldLedger);
+      const inVol = chapterSummaries.filter((s) => s.volumeNumber === completedVolumeNumber);
+      if (inVol.length > 0) {
+        const { summary, reasoning } = await summarizeCompletedVolume({
+          gateway,
+          volumeOutline: completedOutline,
+          chapterSummaries,
+          currentWorldLedger: worldLedger,
+        });
+        if (reasoning) {
+          await repo.writeReasoningLog(`vol-summary-${completedVolumeNumber}`, reasoning);
+        }
+        volumeSummaries.push(summary);
+        volumeSummaries.sort((a, b) => a.volumeNumber - b.volumeNumber);
+        await repo.writeVolumeSummaries(volumeSummaries);
+        if (summary.worldProgression) {
+          worldLedger = mergeWorldLedgerUpdate(
+            worldLedger,
+            summary.worldProgression,
+            completedVolumeNumber,
+          );
+          await repo.writeWorldLedger(worldLedger);
+        }
       }
     }
   }
 
-  // 2. Hierarchical Saga Compression: every `sagaHorizonVolumes` completed volumes, compress older block
+  // Hierarchical Saga Compression: every `sagaHorizonVolumes` completed volumes, compress older block
   const lastCompressedVol = sagaSummaries.reduce(
     (max, s) => Math.max(max, s.volumeRange[1]),
     0,
@@ -94,8 +102,27 @@ export async function ensureVolumeOutline(
       volumeRange: sagaSummary.volumeRange,
     });
   }
+}
 
+export async function ensureVolumeOutline(
+  deps: VolumePlannerDeps,
+  config: NovelConfig,
+  volumeNumber: number,
+): Promise<VolumeOutline> {
+  const { repo, gateway, emit } = deps;
+  const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
+
+  // 1. Ensure previous volume was archived (fallback for books completed before immediate volume-end archiving)
+  if (volumeNumber > 1) {
+    await archiveCompletedVolumeIfNeeded(deps, config, volumeNumber - 1);
+  }
+
+  const existing = await repo.readVolumeOutline(volumeNumber);
   if (existing) return existing;
+
+  const volumeSummaries = await repo.readVolumeSummaries();
+  const sagaSummaries = await repo.readSagaSummaries();
+  const worldLedger = await repo.readWorldLedger();
 
   let bookOutline = await repo.readBookOutline();
   const worldBible = await repo.readWorldBible();

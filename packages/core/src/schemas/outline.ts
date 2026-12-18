@@ -44,6 +44,47 @@ export const EmotionalBeatSchema = z.enum([
   "climax_closure", // 卷高潮正面清算与收束
 ]);
 
+export const ResolutionTypeSchema = z.enum([
+  "force_suppression",    // 正面武力/硬实力碾压破局
+  "power_breakthrough",   // 临阵晋升/超凡新机制克制破局
+  "tactical_trap",        // 设局诱敌/地形暗算/反猎杀
+  "faction_leverage",     // 阵营借势/挑拨分兵/借刀压人
+  "evidence_rule_check",  // 铁证揭露/规则法条程序反将
+  "unseen_deterrence",    // 幕后异象/未知神威信息差震慑
+  "cost_sacrifice",       // 惨烈代价置换/断腕换命破局
+  "stealth_infiltration", // 潜行奇袭/暗度陈仓夺物转移
+]);
+
+export const RESOLUTION_TYPE_LABELS: Record<z.infer<typeof ResolutionTypeSchema>, string> = {
+  force_suppression: "正面武力碾压",
+  power_breakthrough: "能力晋升/机制克制",
+  tactical_trap: "设局诱杀/战术暗算",
+  faction_leverage: "阵营借势/挑拨借刀",
+  evidence_rule_check: "铁证揭露/规则程序反将",
+  unseen_deterrence: "异象威慑/信息差震慑",
+  cost_sacrifice: "代价置换/断腕破局",
+  stealth_infiltration: "潜行奇袭/暗线夺物",
+};
+
+export const LedgerDeltaSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  owner: z.string().optional(),
+  unit: z.string().default(""),
+  currentDelta: z.number().default(0),
+  occupiedDelta: z.number().optional(),
+  maxDelta: z.number().optional(),
+  initializeAt: z
+    .object({
+      current: z.number(),
+      occupied: z.number().optional(),
+      max: z.number().optional(),
+    })
+    .optional(),
+  aliases: z.array(z.string().min(1)).optional(),
+  reason: z.string().min(1),
+});
+
 export const BookOutlineVolumeSchema = z.object({
   volumeNumber: z.number().int().positive(),
   title: z.string().min(1),
@@ -85,6 +126,7 @@ export const VolumeOutlineSchema = z.object({
         workingTitle: z.string().min(1),
         summary: z.string().min(1),
         conflictPattern: z.string().min(1),
+        resolutionType: ResolutionTypeSchema.optional(),
       }),
     )
     .min(1),
@@ -109,6 +151,7 @@ export const ChapterBeatsSchema = z.object({
   openingType: OpeningTypeSchema,
   endingType: EndingTypeSchema,
   emotionalBeat: EmotionalBeatSchema.default("buildup"),
+  resolutionType: ResolutionTypeSchema.optional(),
   conflictPattern: z.string().min(1),
   openingBridge: z.string().optional(),
   coreConflict: z.string().optional(),
@@ -118,6 +161,8 @@ export const ChapterBeatsSchema = z.object({
   chapterHook: z.string().optional(),
   forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
+  retiredAntagonistIds: z.array(z.string().min(1)).optional(),
+  plannedLedgerDeltas: z.array(LedgerDeltaSchema).optional(),
   beats: z.array(ChapterBeatSchema).min(3).max(5),
   contextGrounding: z.array(z.string().min(1)).optional(),
   doNotRecap: z.array(z.string().min(1)).min(1),
@@ -151,6 +196,7 @@ export const ArcAuditReportSchema = z.object({
         workingTitle: z.string().min(1),
         summary: z.string().min(1),
         conflictPattern: z.string().min(1),
+        resolutionType: ResolutionTypeSchema.optional(),
       }),
     )
     .default([]),
@@ -161,6 +207,8 @@ export type StoryProposalBatch = z.infer<typeof StoryProposalBatchSchema>;
 export type OpeningType = z.infer<typeof OpeningTypeSchema>;
 export type EndingType = z.infer<typeof EndingTypeSchema>;
 export type EmotionalBeat = z.infer<typeof EmotionalBeatSchema>;
+export type ResolutionType = z.infer<typeof ResolutionTypeSchema>;
+export type LedgerDelta = z.infer<typeof LedgerDeltaSchema>;
 export type BookOutlineVolume = z.infer<typeof BookOutlineVolumeSchema>;
 export type BookOutline = z.infer<typeof BookOutlineSchema>;
 export type BookOutlineSagaExtension = z.infer<typeof BookOutlineSagaExtensionSchema>;

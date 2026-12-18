@@ -20,6 +20,7 @@ import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
+import { formatResourceSnapshotLine } from "../core/numeric-ledger.js";
 import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
 import {
   selectActiveCharactersForContext,
@@ -42,13 +43,15 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "id": "现有角色id",
       "gender": "male | female (仅当原档案为 unknown 且本章正文已明确性别时补充，否则省略)",
       "status": "alive | injured | missing | dead | captured (无变化可省略)",
+      "antagonistTier": "minion | elite | boss (仅反派首次明确阶位或变更时填写)",
+      "clashOutcome": "antagonist_won | stalemate | antagonist_defeated | antagonist_retired (仅当该反派在本章发生正面交锋时填写：吃瘪退让填 antagonist_defeated；被击杀/收押/废黜/彻底逐出舞台填 antagonist_retired)",
       "faction": "所属势力或阵营(仅变化或首次明确时填写，否则省略)",
       "location": "新地点(无变化可省略)",
       "currentGoal": "新目标(无变化可省略)",
-      "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，禁止塞入整句笔记或已丢弃物品)"],
-      "inventoryRemove": ["失去/交出/消耗/归档的物品名称"],
+      "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，仅限可携带实物，禁止塞入账目/情报/想法或已丢弃物)"],
+      "inventoryRemove": ["失去/交出/消耗/烧毁的物品名称(优先与已有物品列表同名)"],
       "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的近期动态(精炼短句)"],
-      "coreFactsAdd": ["仅当出现影响全书的永久性硬设定/家庭软肋/身份真相时填入，普通进展勿填"],
+      "coreFactsAdd": ["仅填全书恒定不变的身世/底层铁律！严禁填入当前余额、几缕源质、待办目标等会变的状态快照"],
       "relationshipUpdates": { "char_xxx": "变化后的关系简述" }
     }
   ],
@@ -82,6 +85,18 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
   ],
   "canonicalFactsSupersede": [
     { "id": "旧硬事实id如cf_001", "reason": "仅当原道具归属变更或旧信息被推翻时填写" }
+  ],
+  "ledgerUpdates": [
+    {
+      "key": "已有账本项key(如 yise_essence)或新追踪核心资源key",
+      "label": "资源名称",
+      "owner": "归属人(可选)",
+      "unit": "缕/次/枚等单位",
+      "currentDelta": 0,
+      "occupiedDelta": 0,
+      "maxDelta": 0,
+      "reason": "仅当本章正文实际发生了该核心数值增减/占用/清偿或首次亮明新配额上限时填写；无变动留空数组 []"
+    }
   ],
   "timelineAdvance": {
     "daysElapsed": 0,
@@ -124,6 +139,7 @@ export interface ExtractStateInput {
   foreshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFact[];
   timeline: TimelineState;
+  worldLedger?: WorldLedger | null;
   closingContext?: VolumeClosingContext;
 }
 
@@ -150,7 +166,11 @@ export async function extractChapterStateDiff(
     .map((c) => {
       const g = c.gender === "male" ? "男" : c.gender === "female" ? "女" : "未知";
       const fac = c.faction ? ` | 势力:${c.faction}` : "";
-      return `- ${c.id} | ${c.name}(性别:${g}) | 状态:${c.status}${fac} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
+      const antag =
+        c.role === "antagonist"
+          ? ` | 反派(${c.antagonistTier ?? "elite"},已败${c.defeatCount ?? 0}次,${c.antagonistLifecycle ?? "active"})`
+          : "";
+      return `- ${c.id} | ${c.name}(性别:${g}${antag}) | 状态:${c.status}${fac} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
     })
     .join("\n");
 
@@ -182,9 +202,17 @@ export async function extractChapterStateDiff(
     ? formatClosingModeDirective(input.closingContext, "archivist")
     : null;
 
+  const existingLedgerResources =
+    input.worldLedger?.resources && input.worldLedger.resources.length > 0
+      ? input.worldLedger.resources.map((r) => `- ${formatResourceSnapshotLine(r)}`).join("\n")
+      : "暂无已登记数值槽（若本章正文明确管理核心量化资源池或配额上限，可通过 ledgerUpdates 的 initializeAt 首次建槽）";
+
   const userPrompt = [
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
     closingDirective ? `\n${closingDirective}` : "",
+    "",
+    "【当前结构化数值资源账本（有增减变动时请复用精确 key 填入 ledgerUpdates，勿再重复写进 canonicalFactsAdd[number] 或 coreFactsAdd）】",
+    existingLedgerResources,
     "",
     "【当前活跃/关联角色清单（更新时请使用精确 id）】",
     existingChars || "无",

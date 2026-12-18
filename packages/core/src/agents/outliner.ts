@@ -1,5 +1,8 @@
+import { z } from "zod";
 import {
   ChapterBeatsSchema,
+  RESOLUTION_TYPE_LABELS,
+  ResolutionTypeSchema,
   type ArcAuditReport,
   type BookOutline,
   type CanonicalFact,
@@ -9,6 +12,8 @@ import {
   type ForeshadowingItem,
   type NarrativeMode,
   type NovelConfig,
+  type NumericResourceEntry,
+  type ResolutionType,
   type SagaSummary,
   type StyleReferenceProfile,
   type TimelineState,
@@ -32,26 +37,227 @@ import {
   formatNarrativeModeRoleDirective,
   getNarrativeModePreset,
 } from "../core/narrative-mode.js";
+import { validatePlannedLedgerDeltas } from "../core/numeric-ledger.js";
 import {
   selectActiveCharactersForContext,
   selectRelevantForeshadowing,
 } from "../core/memory-selector.js";
 import { OUTLINER_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
-function buildChapterBeatsHint(mode?: NarrativeMode): string {
+const ALL_RESOLUTION_TYPES = ResolutionTypeSchema.options;
+
+export function inferResolutionTypeFromSummary(
+  summary: Pick<ChapterSummary, "resolutionType" | "conflictPattern" | "summary">,
+): ResolutionType | undefined {
+  if (summary.resolutionType) return summary.resolutionType;
+  const blob = `${summary.conflictPattern} ${summary.summary}`;
+  if (
+    /(?:当众念账|当众核验|翻开教典|引教典|附则|回执原文|署名|判词|录事照录|核账|对账|证物缺失|法条反扣|程序反将)/.test(
+      blob,
+    )
+  ) {
+    return "evidence_rule_check";
+  }
+  if (/(?:晋[一二三四五六七八九]阶|觉醒|播火|燃质|新机制|越阶)/.test(blob)) {
+    return "power_breakthrough";
+  }
+  if (/(?:自尽|断后|咬断舌头|以命换|断腕)/.test(blob)) {
+    return "cost_sacrifice";
+  }
+  if (/(?:分兵|借势|挑拨|内斗|借刀|选边)/.test(blob)) {
+    return "faction_leverage";
+  }
+  if (/(?:潜入|夜潜|偷换|暗度陈仓|暗渠.*夺)/.test(blob)) {
+    return "stealth_infiltration";
+  }
+  if (/(?:设局|诱敌|陷阱|伏击|反猎杀)/.test(blob)) {
+    return "tactical_trap";
+  }
+  if (/(?:异象|神威|未知.*震慑|敬畏)/.test(blob)) {
+    return "unseen_deterrence";
+  }
+  if (/(?:砸碎|硬撼|正面压制|一锤|砸翻|反杀)/.test(blob)) {
+    return "force_suppression";
+  }
+  return undefined;
+}
+
+export function computeCooldownLockedResolutionTypes(
+  recentSummaries: ChapterSummary[],
+  windowSize = 4,
+  maxCountInWindow = 2,
+): ResolutionType[] {
+  const windowSlice = recentSummaries.slice(-windowSize);
+  const counts = new Map<ResolutionType, number>();
+  for (const s of windowSlice) {
+    const rt = inferResolutionTypeFromSummary(s);
+    if (rt) {
+      counts.set(rt, (counts.get(rt) ?? 0) + 1);
+    }
+  }
+  return ALL_RESOLUTION_TYPES.filter((rt) => (counts.get(rt) ?? 0) >= maxCountInWindow);
+}
+
+export interface OutlinerGateOptions {
+  cooldownLockedResolutionTypes: ResolutionType[];
+  characters: CharacterState[];
+  ledgerResources: NumericResourceEntry[];
+  hasDirectorOverride: boolean;
+}
+
+const PROCEDURAL_FILIBUSTER_MARKERS =
+  /(?:当众念账|当众报账|翻开账册|核对账目|引教典[^。，]{0,8}附则|照录在案|回执措辞|证物缺失|判词存疑|暂缓采信|暂缓执行)/g;
+const PERMANENT_RETIRE_OUTCOME_REGEX =
+  /(?:击杀|身死|毙命|伏诛|废黜|被废|免职|撤职|收押|押走|关押|入狱|驱逐|调离|逃亡|彻底下台|交出权柄|换任)/;
+const RUBBER_BAND_STALL_REGEX = /(?:退半步|暂缓执行|改日再核|待回执再定|待大执事回执|下次再算)/;
+
+export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
+  return ChapterBeatsSchema.superRefine((beats, ctx) => {
+    // 1. Always enforce Numeric Ledger arithmetic & non-negative pool invariants
+    const ledgerErrors = validatePlannedLedgerDeltas(
+      options.ledgerResources,
+      beats.plannedLedgerDeltas ?? [],
+    );
+    for (const err of ledgerErrors) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["plannedLedgerDeltas"],
+        message: err,
+      });
+    }
+
+    if (options.hasDirectorOverride) {
+      return;
+    }
+
+    const effectiveResolution =
+      beats.resolutionType ??
+      inferResolutionTypeFromSummary({
+        conflictPattern: beats.conflictPattern,
+        summary: [
+          beats.coreConflict ?? "",
+          beats.payoffPoint ?? "",
+          ...beats.beats.map((b) => `${b.action} ${b.turn ?? ""} ${b.delta}`),
+        ].join(" "),
+      });
+
+    // 2. Enforce ResolutionType sliding-window cooldown lock + anti-label-spoofing check
+    if (
+      effectiveResolution &&
+      options.cooldownLockedResolutionTypes.includes(effectiveResolution)
+    ) {
+      const allowedList = ALL_RESOLUTION_TYPES.filter(
+        (t) => !options.cooldownLockedResolutionTypes.includes(t),
+      )
+        .map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`)
+        .join(" / ");
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["resolutionType"],
+        message: `破局手段「${effectiveResolution}（${RESOLUTION_TYPE_LABELS[effectiveResolution]}）」在近 4 章已用满 2 次，处于代码冷却锁定状态！请改用：${allowedList}`,
+      });
+    } else if (options.cooldownLockedResolutionTypes.includes("evidence_rule_check")) {
+      const combinedPlot = [
+        beats.coreConflict ?? "",
+        beats.payoffPoint ?? "",
+        ...beats.beats.map((b) => `${b.action} ${b.turn ?? ""} ${b.delta}`),
+      ].join(" ");
+      const filibusterHits = combinedPlot.match(PROCEDURAL_FILIBUSTER_MARKERS) ?? [];
+      if (filibusterHits.length >= 2 && (beats.retiredAntagonistIds ?? []).length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["payoffPoint"],
+          message: `反套路换皮拦截：「evidence_rule_check（对账/法条程序反将）」已触发冷却锁！严禁仅换个枚举标签却在细纲里继续写当众念账、抠法条字眼或录事记账暂缓退敌（命中：${filibusterHits.slice(0, 3).join("、")}），必须实质切换为超凡武力对抗、战术设局、阵营借刀或异象威慑！`,
+        });
+      }
+    }
+
+    // 3. Block permanently retired / dead / captured antagonists from returning as active street blockers
+    const featuredSet = new Set(beats.featuredCharacters.map((s) => s.trim()));
+    for (const char of options.characters) {
+      if (char.role !== "antagonist") continue;
+      const isFeatured =
+        featuredSet.has(char.id) ||
+        featuredSet.has(char.name) ||
+        char.aliases.some((a) => featuredSet.has(a));
+      if (
+        isFeatured &&
+        (char.antagonistLifecycle === "retired" ||
+          char.status === "dead" ||
+          char.status === "captured")
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["featuredCharacters"],
+          message: `反派状态机硬拦截：反派「${char.name}」(${char.id}) 已退场下线（状态=${char.status}/${char.antagonistLifecycle}），严禁再次排入 featuredCharacters 反复跳脸！请启用新对手。`,
+        });
+      }
+    }
+
+    // 4. Enforce forced retirement/liquidation on over-limit `must_retire` antagonists
+    const retiredSet = new Set((beats.retiredAntagonistIds ?? []).map((s) => s.trim()));
+    const conflictAndBeatsText = [
+      beats.coreConflict ?? "",
+      ...beats.beats.map((b) => `${b.characters.join(" ")} ${b.action} ${b.obstacle ?? ""}`),
+    ].join(" ");
+    const outcomeText = [
+      beats.payoffPoint ?? "",
+      ...beats.beats.map((b) => `${b.turn ?? ""} ${b.delta}`),
+    ].join(" ");
+
+    for (const char of options.characters) {
+      if (
+        char.role !== "antagonist" ||
+        char.antagonistLifecycle !== "must_retire" ||
+        char.status === "dead" ||
+        char.status === "captured"
+      ) {
+        continue;
+      }
+      const isOnstage =
+        featuredSet.has(char.id) ||
+        featuredSet.has(char.name) ||
+        char.aliases.some((a) => featuredSet.has(a)) ||
+        (char.name.length >= 2 && conflictAndBeatsText.includes(char.name));
+
+      if (!isOnstage) continue;
+
+      const markedRetired =
+        retiredSet.has(char.id) ||
+        retiredSet.has(char.name) ||
+        char.aliases.some((a) => retiredSet.has(a));
+      const hasPermanentExit = PERMANENT_RETIRE_OUTCOME_REGEX.test(outcomeText);
+      const hasRubberBandStall = RUBBER_BAND_STALL_REGEX.test(outcomeText) && !hasPermanentExit;
+
+      if (!markedRetired || !hasPermanentExit || hasRubberBandStall) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["retiredAntagonistIds"],
+          message: `反派超限强制清算硬门禁：反派「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已败 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中彻底完成击杀/废黜/收押/撤职下台（严禁再写退半步或暂缓待批）；若本章不准备彻底解决他，请将其移出本章出场名单，改由新舞台/更高阶对手推进主线！`,
+        });
+      }
+    }
+  });
+}
+
+function buildChapterBeatsHint(
+  mode?: NarrativeMode,
+  allowedResolutionTypes: ResolutionType[] = ALL_RESOLUTION_TYPES,
+): string {
   const resolved = mode ?? "engaging_plot";
   const payoffDesc =
     resolved === "high_payoff"
-      ? "本章真爽点与收获兑现（正面压制/反杀清算 + 对手失态或旁观震撼反差 + 明确实力/反哺/筹码落袋结算，严禁拿狼狈逃命充数）"
+      ? "本章真爽点与收获兑现（正面压制/反杀清算 + 对手失态或旁观震撼反差 + 明确实力/权柄/筹码收获，严禁拿狼狈逃命或口头扯皮暂缓充数）"
       : resolved === "literary_suspense"
         ? "本章阶段性线索突破、拆招反制或认知翻转（保持冷峻张力但必须有实质推进）"
-        : "本章给读者的具体爽点或情绪回报（主角反制/打脸/巧用规则破局/拿回主动权/关键收获）";
+        : "本章给读者的具体爽点或情绪回报（主角反制/打脸/破局/拿回主动权/关键收获）";
   const subtextDesc =
     resolved === "high_payoff"
       ? "主角掌握的信息差优势或打脸铺垫（服务正面反差，严禁写成双方打哑谜的谜语对白）"
       : resolved === "literary_suspense"
         ? "人物没说出口的算计、顾忌或情绪暗流（藏进动作停顿与言外之意）"
         : "人物未明说的盘算或顾忌（自然服务博弈，不遮蔽核心冲突与阅读理解）";
+  const resolutionUnion = allowedResolutionTypes.join(" | ");
 
   return `{
   "chapterNumber": 1,
@@ -61,6 +267,7 @@ function buildChapterBeatsHint(mode?: NarrativeMode): string {
   "openingType": "action | dialogue | detail | consequence | tension",
   "endingType": "hook_dialogue | freeze_action | reveal | reversal | quiet_aftermath",
   "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
+  "resolutionType": "${resolutionUnion}",
   "conflictPattern": "本章核心冲突模式简述",
   "openingBridge": "第1拍如何直接承接上一章末尾的未完动作/电话/对峙/约定（第1章写如何300字内切入核心卖点与即时危机）",
   "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么拼死阻拦 + 失败的直接后果/赌注",
@@ -70,6 +277,19 @@ function buildChapterBeatsHint(mode?: NarrativeMode): string {
   "chapterHook": "本章章末具体的悬念落点或下章追读钩子(具象动作/信息差，严禁空泛标签)",
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
+  "retiredAntagonistIds": ["仅当本章彻底击杀/废黜/收押/调离某个反派使其永久退场时填入其id，否则留空 []"],
+  "plannedLedgerDeltas": [
+    {
+      "key": "已有账本资源key(仅当本章实际发生该核心数值增减/占用/清偿时填写，无变动留空 [])",
+      "label": "资源名",
+      "owner": "归属人",
+      "unit": "单位",
+      "currentDelta": 0,
+      "occupiedDelta": 0,
+      "maxDelta": 0,
+      "reason": "变动原因"
+    }
+  ],
   "beats": [
     {
       "order": 1,
@@ -281,8 +501,33 @@ export async function generateChapterBeats(
     recentSummaries: input.recentSummaries.slice(-6),
     previousChapterTail: input.previousChapterTail,
     historyHits: input.historyHits,
+    worldLedger: input.worldLedger,
     directorDirectivesText: input.directorDirectivesText,
   });
+
+  const cooldownLockedResolutionTypes = computeCooldownLockedResolutionTypes(
+    input.recentSummaries,
+    4,
+    2,
+  );
+  const allowedResolutionTypes = ALL_RESOLUTION_TYPES.filter(
+    (rt) => !cooldownLockedResolutionTypes.includes(rt),
+  );
+  const mustRetireAntagonists = input.characters.filter(
+    (c) =>
+      c.role === "antagonist" &&
+      c.antagonistLifecycle === "must_retire" &&
+      c.status !== "dead" &&
+      c.status !== "captured",
+  );
+  const retiredAntagonists = input.characters.filter(
+    (c) =>
+      c.role === "antagonist" &&
+      (c.antagonistLifecycle === "retired" || c.status === "dead" || c.status === "captured"),
+  );
+  const hasDirectorOverride = Boolean(
+    input.directorDirectivesText && input.directorDirectivesText.trim().length > 0,
+  );
 
   const directives: string[] = [
     `请规划第 ${input.chapterNumber} 章（第 ${input.volumeOutline.volumeNumber} 卷）的 L3 结构化细纲。`,
@@ -291,6 +536,22 @@ export async function generateChapterBeats(
       : `卷纲未精确列出本章简纲，请承接上一章自然推进本卷核心矛盾「${input.volumeOutline.mainConflict}」。`,
     `弹性字数范围请设为：[${input.config.style.targetWords.min}, ${input.config.style.targetWords.max}]。`,
   ];
+
+  if (cooldownLockedResolutionTypes.length > 0 && !hasDirectorOverride) {
+    directives.push(
+      `【破局机制冷却锁（代码硬门禁）】近 4 章已高频使用并锁定的破局类型：${cooldownLockedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。本章 resolutionType 严禁选用上述锁定项（且禁止在情节里换皮继续写同类对账/抠法条暂缓），必须从以下可用机制中实质破局：${allowedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join(" / ")}。`,
+    );
+  }
+  if (mustRetireAntagonists.length > 0 && !hasDirectorOverride) {
+    directives.push(
+      `【超限反派强制清算门禁（代码硬拦截）】以下反派挫败次数已达阶位上限（must_retire）：${mustRetireAntagonists.map((c) => `${c.name}(${c.id},已败${c.defeatCount ?? 2}次)`).join("、")}。若本章让其出场，必须将其 id 列入 retiredAntagonistIds 并在本章彻底完成击杀/废黜/收押/撤职下台（严禁再写退半步或暂缓待批，也严禁让生死大敌抓获主角却不杀不关牢房的降智保命桥段）；若暂不清算他，请勿排其出场，直接切入新舞台或更高阶对手！`,
+    );
+  }
+  if (retiredAntagonists.length > 0 && !hasDirectorOverride) {
+    directives.push(
+      `【已退场反派封存禁令】以下反派已彻底退场/死亡/收押，严禁再排入 featuredCharacters：${retiredAntagonists.map((c) => `${c.name}(${c.id})`).join("、")}。`,
+    );
+  }
 
   if (bannedOpenings.length > 0) {
     directives.push(`【开篇轮换硬禁令】本章 openingType 严禁选用：${bannedOpenings.join("、")}`);
@@ -345,8 +606,18 @@ export async function generateChapterBeats(
     }
   }
 
-  const beatsHint = buildChapterBeatsHint(input.config.style.narrativeMode);
+  const beatsHint = buildChapterBeatsHint(
+    input.config.style.narrativeMode,
+    hasDirectorOverride ? ALL_RESOLUTION_TYPES : allowedResolutionTypes,
+  );
   directives.push("", "严格按以下 JSON 结构输出：", beatsHint);
+
+  const gateSchema = buildOutlinerGateSchema({
+    cooldownLockedResolutionTypes,
+    characters: input.characters,
+    ledgerResources: input.worldLedger?.resources ?? [],
+    hasDirectorOverride,
+  });
 
   const result = await generateStructured({
     gateway: input.gateway,
@@ -356,16 +627,29 @@ export async function generateChapterBeats(
       { role: "user", content: volumeMsg },
       { role: "user", content: `${dynamicCtx}\n\n【本次策划任务】\n${directives.join("\n")}` },
     ],
-    schema: ChapterBeatsSchema,
+    schema: gateSchema,
     schemaHint: beatsHint,
+    maxRepairAttempts: 3,
     label: `outliner:ch-${input.chapterNumber}`,
   });
 
   // Normalize exact chapter/volume numbers & enforce closing-mode invariants defensively
+  const resolvedResolutionType =
+    result.data.resolutionType ??
+    inferResolutionTypeFromSummary({
+      conflictPattern: result.data.conflictPattern,
+      summary: [
+        result.data.coreConflict ?? "",
+        result.data.payoffPoint ?? "",
+        ...result.data.beats.map((b) => `${b.action} ${b.turn ?? ""} ${b.delta}`),
+      ].join(" "),
+    });
+
   const normalized: ChapterBeats = {
     ...result.data,
     chapterNumber: input.chapterNumber,
     volumeNumber: input.volumeOutline.volumeNumber,
+    ...(resolvedResolutionType ? { resolutionType: resolvedResolutionType } : {}),
     emotionalBeat:
       input.closingContext && input.closingContext.mode !== "normal"
         ? "climax_closure"

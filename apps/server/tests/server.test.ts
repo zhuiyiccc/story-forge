@@ -2087,4 +2087,110 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(bibleAfter.styleGuideMarkdown).toContain("网文爽文重塑版");
     expect(bibleAfter.config.style.narrativeMode).toBe("high_payoff");
   });
+
+  it("supports Writer Briefing, editable foreshadowing/timeline ledgers, and transparent AI context preview & pinning", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-writer-briefing-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "briefing-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // 1. GET /memory includes itemCustody, chapterSummaries & contextPin
+    const memRes = await app.request("/api/novels/briefing-book/memory");
+    expect(memRes.status).toBe(200);
+    const memData = (await memRes.json()) as {
+      itemCustody: Array<{ displayName: string }>;
+      chapterSummaries: Array<{ chapterNumber: number }>;
+      contextPin: { includeWorldLedger: boolean };
+    };
+    expect(Array.isArray(memData.itemCustody)).toBe(true);
+    expect(memData.chapterSummaries.length).toBeGreaterThan(0);
+    expect(memData.contextPin.includeWorldLedger).toBe(true);
+
+    // 2. GET /briefing returns structured Markdown snapshot
+    const briefRes = await app.request("/api/novels/briefing-book/briefing");
+    expect(briefRes.status).toBe(200);
+    const briefData = (await briefRes.json()) as { markdown: string; completedChapters: number };
+    expect(briefData.markdown).toContain("当前创作态势简报");
+    expect(briefData.markdown).toContain("全书关键物品与归属总表");
+
+    // 3. PUT /foreshadowing persists manual edits
+    const fsPutRes = await app.request("/api/novels/briefing-book/foreshadowing", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        foreshadowing: [
+          {
+            id: "fs_001",
+            plantedChapter: 1,
+            summary: "冷库第四箱货单的隐藏签收人",
+            clues: ["签收栏被墨水涂抹"],
+            status: "hinted",
+          },
+        ],
+      }),
+    });
+    expect(fsPutRes.status).toBe(200);
+
+    // 4. PUT /timeline persists writer timeline adjustments
+    const tlPutRes = await app.request("/api/novels/briefing-book/timeline", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        timeline: {
+          currentDay: 5,
+          timeOfDay: "傍晚",
+          seasonOrDate: "初冬",
+          recentEvents: [{ chapter: 1, day: 1, event: "核验箱单" }],
+        },
+      }),
+    });
+    expect(tlPutRes.status).toBe(200);
+
+    // 5. PUT /context-pin & POST /context-preview reflect writer selections and token totals
+    const pinPutRes = await app.request("/api/novels/briefing-book/context-pin", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contextPin: {
+          pinnedFactionIds: [],
+          excludedFactionIds: [],
+          pinnedCharacterIds: [],
+          excludedCharacterIds: [],
+          pinnedFactIds: [],
+          excludedFactIds: [],
+          pinnedForeshadowingIds: ["fs_001"],
+          pinnedHistoryChapters: [1],
+          includeWorldBible: false,
+          includeStyleGuide: true,
+          includeWorldLedger: true,
+          includeNumericLedger: true,
+          includePreviousChapterTail: true,
+          recentSummariesCount: 4,
+          customBriefingNote: "请重点承接第四箱货单签收人线索。",
+          updatedAt: "",
+        },
+      }),
+    });
+    expect(pinPutRes.status).toBe(200);
+
+    const previewRes = await app.request("/api/novels/briefing-book/context-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewData = (await previewRes.json()) as {
+      preview: {
+        existingSections: Array<{ id: string; enabled: boolean; content: string }>;
+        upcomingSections: Array<{ id: string; content: string }>;
+        totals: { totalTokens: number; existingTokens: number; upcomingTokens: number };
+      };
+    };
+    expect(previewData.preview.totals.totalTokens).toBeGreaterThan(0);
+    const wb = previewData.preview.existingSections.find((s) => s.id === "world_bible");
+    expect(wb?.enabled).toBe(false);
+    const dir = previewData.preview.upcomingSections.find((s) => s.id === "director_notes");
+    expect(dir?.content).toContain("第四箱货单签收人线索");
+  });
 });

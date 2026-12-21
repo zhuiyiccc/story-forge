@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudDownload,
+  Compass,
   Edit3,
   FileCheck2,
   GitCompareArrows,
@@ -79,6 +80,7 @@ interface ReaderViewProps {
   fontSize: FontSize;
   onFontSizeChange: (f: FontSize) => void;
   onChapterEdited: () => void;
+  onOpenBriefing?: () => void;
 }
 
 export function ReaderView({
@@ -97,6 +99,7 @@ export function ReaderView({
   fontSize,
   onFontSizeChange,
   onChapterEdited,
+  onOpenBriefing,
 }: ReaderViewProps) {
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1135,6 +1138,18 @@ export function ReaderView({
 
             {!isOffline && (
               <>
+                {onOpenBriefing && (
+                  <button
+                    type="button"
+                    onClick={onOpenBriefing}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border}`}
+                    title="查看当前势力格局、人物物品与 AI 上下文编排"
+                  >
+                    <Compass className="h-3.5 w-3.5 text-amber-600" />
+                    <span className="hidden sm:inline">态势</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setShowReviseBox((v) => !v)}

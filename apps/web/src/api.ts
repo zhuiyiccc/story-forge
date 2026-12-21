@@ -6,10 +6,13 @@ import type {
   ChapterDiffRecord,
   ChapterIllustrationInfo,
   CharacterItem,
+  ContextPinConfigData,
+  ContextPreviewPayload,
   DefaultModelProfile,
   DirectorNoteItem,
   FolderConflictPolicy,
   FolderScanResult,
+  ForeshadowingItem,
   GlobalImageSettingsPayload,
   GlobalProvidersPayload,
   GlobalTtsSettingsPayload,
@@ -18,6 +21,7 @@ import type {
   ImportedNovelResult,
   InlineRewriteAction,
   InlineRewriteResponse,
+  ItemCustodyEntryItem,
   JobSnapshot,
   LibrarySettingsInfo,
   LintReport,
@@ -667,11 +671,67 @@ export const api = {
 
   getMemory: (slug: string) => requestJson<MemoryPayload>(`/api/novels/${slug}/memory`),
 
+  getBriefing: (slug: string) =>
+    requestJson<{
+      markdown: string;
+      itemCustody: ItemCustodyEntryItem[];
+      completedChapters: number;
+      totalWords: number;
+    }>(`/api/novels/${encodeURIComponent(slug)}/briefing`),
+
   saveCharacters: (slug: string, characters: CharacterItem[]) =>
     requestJson<{ ok: boolean }>(`/api/novels/${slug}/characters`, {
       method: "PUT",
       body: JSON.stringify({ characters }),
     }),
+
+  saveForeshadowing: (slug: string, foreshadowing: ForeshadowingItem[]) =>
+    requestJson<{ ok: boolean; foreshadowing: ForeshadowingItem[] }>(
+      `/api/novels/${encodeURIComponent(slug)}/foreshadowing`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ foreshadowing }),
+      },
+    ),
+
+  saveTimeline: (slug: string, timeline: NovelOverview["timeline"]) =>
+    requestJson<{ ok: boolean; timeline: NovelOverview["timeline"] }>(
+      `/api/novels/${encodeURIComponent(slug)}/timeline`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ timeline }),
+      },
+    ),
+
+  getContextPin: (slug: string) =>
+    requestJson<{ contextPin: ContextPinConfigData }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-pin`,
+    ),
+
+  saveContextPin: (slug: string, contextPin: ContextPinConfigData) =>
+    requestJson<{ ok: boolean; contextPin: ContextPinConfigData }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-pin`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ contextPin }),
+      },
+    ),
+
+  previewContext: (
+    slug: string,
+    payload?: {
+      targetChapter?: number;
+      pinConfig?: ContextPinConfigData;
+      directorNote?: string;
+    },
+  ) =>
+    requestJson<{ preview: ContextPreviewPayload }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-preview`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
 
   startRun: (
     slug: string,

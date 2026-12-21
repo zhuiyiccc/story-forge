@@ -38,6 +38,14 @@ import {
   selectRelevantForeshadowing,
 } from "./memory-selector.js";
 import { createEmptyWorldLedger } from "./world-ledger.js";
+import {
+  applyContextPinToCharacters,
+  applyContextPinToFacts,
+  applyContextPinToForeshadowing,
+  applyContextPinToWorldLedger,
+  mergeDirectorDirectivesWithPinNote,
+  selectSummariesWithPins,
+} from "./context-composer.js";
 import { applyLedgerDeltas } from "./numeric-ledger.js";
 import {
   STAGE_ORDER,
@@ -351,15 +359,34 @@ export class StoryOrchestrator {
     const volumeSummaries = await this.repo.readVolumeSummaries();
     const sagaSummaries = await this.repo.readSagaSummaries();
     const worldLedger = await this.repo.readWorldLedger();
+    const contextPin = await this.repo.readContextPinConfig();
     const characters = await this.repo.readCharacters();
     const foreshadowing = await this.repo.readForeshadowing();
     const canonicalFacts = await this.repo.readCanonicalFacts();
     const directorNotes = await this.repo.readDirectorNotes();
-    const { text: directorDirectivesText, appliedChapterNoteIds } = resolveActiveDirectorNotes(
+    const { text: baseDirectorDirectivesText, appliedChapterNoteIds } = resolveActiveDirectorNotes(
       directorNotes,
       chapterNumber,
       volumeNumber,
       effectiveAdHocNote,
+    );
+    const directorDirectivesText = mergeDirectorDirectivesWithPinNote(
+      baseDirectorDirectivesText,
+      contextPin,
+    );
+    const effectiveWorldBible = contextPin.includeWorldBible
+      ? worldBible
+      : "（作家已在上下文编排中关闭完整世界观全文注入，请遵循分卷大纲与当前活世界态势。）";
+    const effectiveStyleGuide = contextPin.includeStyleGuide
+      ? styleGuide
+      : "（作家已在上下文编排中关闭完整文风手册注入，请保持自然流畅的叙事风格。）";
+    const effectiveStyleReference = contextPin.includeStyleGuide ? styleReference : null;
+    const effectiveWorldLedger = applyContextPinToWorldLedger(worldLedger, contextPin);
+    const effectiveCanonicalFacts = applyContextPinToFacts(canonicalFacts, contextPin);
+    const { characters: pinFilteredCharacters } = applyContextPinToCharacters(
+      characters,
+      [],
+      contextPin,
     );
     const timeline = await this.repo.readTimeline();
     const allSummaries = await this.repo.readChapterSummaries();
@@ -474,7 +501,11 @@ export class StoryOrchestrator {
       }
     }
     const prevChapterBody = recentChapterObjs.find((c) => c.chapterNumber === chapterNumber - 1)?.body;
-    const previousChapterTail = prevChapterBody ? prevChapterBody.slice(-1200) : undefined;
+    const previousChapterTail =
+      contextPin.includePreviousChapterTail && prevChapterBody
+        ? prevChapterBody.slice(-1200)
+        : undefined;
+    const pinnedRecentSummaries = selectSummariesWithPins(allSummaries, contextPin, 6);
 
     // 2. OUTLINE stage (with pre-outline FTS5 history recall for long-range continuity)
     let beats: ChapterBeats;
@@ -508,19 +539,19 @@ export class StoryOrchestrator {
       const { beats: generatedBeats, reasoning } = await generateChapterBeats({
         gateway: this.gateway,
         config,
-        worldBible,
-        styleGuide,
-        styleReference,
+        worldBible: effectiveWorldBible,
+        styleGuide: effectiveStyleGuide,
+        styleReference: effectiveStyleReference,
         bookOutline,
         volumeOutline,
         volumeSummaries,
         sagaSummaries,
-        worldLedger,
+        worldLedger: effectiveWorldLedger,
         chapterNumber,
         timeline,
-        characters,
-        foreshadowing,
-        canonicalFacts,
+        characters: pinFilteredCharacters,
+        foreshadowing: applyContextPinToForeshadowing(foreshadowing, foreshadowing, contextPin),
+        canonicalFacts: effectiveCanonicalFacts,
         recentSummaries: allSummaries,
         previousChapterTail,
         historyHits: outlineHistoryHits,
@@ -572,7 +603,7 @@ export class StoryOrchestrator {
       [...DEFAULT_TIER1_CLICHES, ...config.style.antiRepetition.extraBannedPhrases],
     );
 
-    const relevantFs = selectRelevantForeshadowing({
+    const baseRelevantFs = selectRelevantForeshadowing({
       foreshadowing,
       currentVolume: volumeNumber,
       queryTexts: [
@@ -583,6 +614,11 @@ export class StoryOrchestrator {
       ],
       maxItems: 18,
     });
+    const relevantFs = applyContextPinToForeshadowing(foreshadowing, baseRelevantFs, contextPin);
+    const {
+      characters: effectiveDraftCharacters,
+      featuredNamesOrIds: effectiveFeaturedCharacters,
+    } = applyContextPinToCharacters(characters, beats.featuredCharacters, contextPin);
 
     const searchKeywords = buildResolvedSearchKeywords({
       featuredCharRefs: beats.featuredCharacters,
@@ -681,20 +717,21 @@ export class StoryOrchestrator {
           try {
             const drafted = await draftChapter({
               gateway: this.gateway,
-              worldBible,
-              styleGuide,
-              styleReference,
+              worldBible: effectiveWorldBible,
+              styleGuide: effectiveStyleGuide,
+              styleReference: effectiveStyleReference,
               bookOutline,
               volumeOutline,
               volumeSummaries,
               sagaSummaries,
-              worldLedger,
+              worldLedger: effectiveWorldLedger,
               beats,
               timeline,
-              characters,
+              characters: effectiveDraftCharacters,
+              featuredNamesOrIdsOverride: effectiveFeaturedCharacters,
               relevantForeshadowing: relevantFs,
-              canonicalFacts,
-              recentSummaries: allSummaries.slice(-6),
+              canonicalFacts: effectiveCanonicalFacts,
+              recentSummaries: pinnedRecentSummaries,
               previousChapterTail,
               historyHits,
               rollingBanlist,
@@ -736,20 +773,21 @@ export class StoryOrchestrator {
           try {
             const revised = await reviseChapter({
               gateway: this.gateway,
-              worldBible,
-              styleGuide,
-              styleReference,
+              worldBible: effectiveWorldBible,
+              styleGuide: effectiveStyleGuide,
+              styleReference: effectiveStyleReference,
               bookOutline,
               volumeOutline,
               volumeSummaries,
               sagaSummaries,
-              worldLedger,
+              worldLedger: effectiveWorldLedger,
               beats,
               timeline,
-              characters,
+              characters: effectiveDraftCharacters,
+              featuredNamesOrIdsOverride: effectiveFeaturedCharacters,
               relevantForeshadowing: relevantFs,
-              canonicalFacts,
-              recentSummaries: allSummaries.slice(-6),
+              canonicalFacts: effectiveCanonicalFacts,
+              recentSummaries: pinnedRecentSummaries,
               previousChapterTail,
               historyHits,
               rollingBanlist,
@@ -829,20 +867,21 @@ export class StoryOrchestrator {
         this.emit({ type: "stage_started", chapterNumber, stage: "CRITIC", attempt: attemptsUsed });
         const reviewed = await reviewChapter({
           gateway: this.gateway,
-          worldBible,
-          styleGuide,
-          styleReference,
+          worldBible: effectiveWorldBible,
+          styleGuide: effectiveStyleGuide,
+          styleReference: effectiveStyleReference,
           bookOutline,
           volumeOutline,
           volumeSummaries,
           sagaSummaries,
-          worldLedger,
+          worldLedger: effectiveWorldLedger,
           beats,
           timeline,
-          characters,
+          characters: effectiveDraftCharacters,
+          featuredNamesOrIdsOverride: effectiveFeaturedCharacters,
           relevantForeshadowing: relevantFs,
-          canonicalFacts,
-          recentSummaries: allSummaries.slice(-6),
+          canonicalFacts: effectiveCanonicalFacts,
+          recentSummaries: pinnedRecentSummaries,
           previousChapterTail,
           historyHits,
           draftBody,

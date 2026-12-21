@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  Layers,
   Loader2,
   Megaphone,
   PenLine,
@@ -19,6 +20,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
+import { ContextComposerPanel } from "./context/ContextComposerPanel";
 import type {
   ChapterBeatsData,
   DirectorNoteItem,
@@ -210,6 +212,7 @@ export function RunConsoleView({
   const [extendDirectionHint, setExtendDirectionHint] = useState("");
   const [extendPlanNow, setExtendPlanNow] = useState(false);
   const [extending, setExtending] = useState(false);
+  const [showContextWorkbench, setShowContextWorkbench] = useState(false);
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [previewAutoScroll, setPreviewAutoScroll] = useState(true);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -709,7 +712,20 @@ export function RunConsoleView({
             断点续跑（--resume）
           </label>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowContextWorkbench((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-medium transition ${
+                showContextWorkbench
+                  ? "border-amber-400 bg-amber-100 text-amber-950"
+                  : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+              }`}
+              title="预览并编排 AI 写作前看到的「已有内容（势力/人物物品/前情）」与「接下来剧情」及 Token 占用"
+            >
+              <Layers className="h-3.5 w-3.5 text-amber-600" />
+              {showContextWorkbench ? "收起上下文编排" : "预览/编排 AI 上下文"}
+            </button>
             {isRunning ? (
               <button
                 type="button"
@@ -765,6 +781,15 @@ export function RunConsoleView({
           })}
         </div>
       </section>
+
+      {/* Transparent AI Context Composer Workbench */}
+      {showContextWorkbench && (
+        <ContextComposerPanel
+          slug={slug}
+          targetChapter={nextChapterNum}
+          compact
+        />
+      )}
 
       {/* Live Token Streaming Prose Preview */}
       {livePreview && (livePreview.streaming || livePreview.text.length > 0) && (

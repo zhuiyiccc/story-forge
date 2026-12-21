@@ -480,7 +480,8 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(page.locator("textarea").first()).toHaveValue(/high_payoff重塑版/);
 
     await page.getByRole("button", { name: "图谱与账本" }).click();
-    await expect(page.getByText("陈砚", { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: /作家态势总览/ })).toBeVisible();
+    await expect(page.locator("span, p, h3").filter({ hasText: "陈砚" }).first()).toBeVisible();
 
     // RelationshipGraph: click name-keyed relationship ("→ 邵家栋") in inspector and verify selection switches
     await page.getByRole("button", { name: "关系图谱" }).click();
@@ -936,6 +937,67 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(page.getByTitle(/查看本章精修 \/ 修改前后的逐字 Diff 对比/)).toBeVisible();
 
     await page.unroute("**/api/novels/e2e-harbor/chapters/1/inline-rewrite");
+    expect(errors).toEqual([]);
+  });
+
+  test("作家态势总览（势力/物品流转/全账本编辑）与透明 AI 上下文编排工作台", async ({ page }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+
+    // Jump directly into Writer Briefing from the bookshelf card shortcut
+    const harborCard = page
+      .locator("div.group")
+      .filter({ has: page.getByRole("heading", { name: "《雾港测试卷》" }) });
+    await harborCard.getByRole("button", { name: "态势总览" }).click();
+
+    await expect(page.getByRole("heading", { name: /作家态势总览/ })).toBeVisible();
+    await expect(page.getByText(/全书物品与资产归属总表/)).toBeVisible();
+
+    // Register a new item for a character right on the Item Custody Board
+    await page.getByPlaceholder(/登记新物品/).fill("三号冷库备用密匙");
+    const saveCharPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/characters") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "登记物品" }).click();
+    expect((await saveCharPromise).status()).toBe(200);
+    await expect(page.getByText("三号冷库备用密匙").first()).toBeVisible();
+
+    // Switch to World Ledger & add a Region + Numeric Resource
+    await page.getByRole("button", { name: /活世界与篇章/ }).click();
+    await page.getByRole("button", { name: "新增地域" }).click();
+    await page.getByRole("button", { name: "新增数值资源" }).click();
+    const saveLedgerPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/world-ledger") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "保存世界账本" }).click();
+    expect((await saveLedgerPromise).status()).toBe(200);
+
+    // Switch to Foreshadowing Ledger & add a new foreshadowing item
+    await page.getByRole("button", { name: /伏笔账本/ }).click();
+    await page.getByPlaceholder(/伏笔核心内容/).fill("第四箱轴承的真正收货方身份");
+    const saveFsPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/foreshadowing") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "登记伏笔" }).click();
+    expect((await saveFsPromise).status()).toBe(200);
+    await expect(page.getByText("第四箱轴承的真正收货方身份").first()).toBeVisible();
+
+    // Switch to Transparent AI Context Workbench, customize pin & save
+    await page.getByRole("button", { name: "AI 上下文" }).click();
+    await expect(page.getByText(/透明 AI 上下文工作台/)).toBeVisible();
+    await expect(page.getByText("已有内容（AI 看到的当前世界与前情）")).toBeVisible();
+    await expect(page.getByText("接下来剧情（大纲、细纲与导演指令）")).toBeVisible();
+
+    await page
+      .getByPlaceholder(/注意主角在第1章已经把三号冷库底单备份/)
+      .fill("本章不要遗漏三号冷库备用密匙的来历。");
+    const savePinPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/context-pin") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "保存上下文配置" }).click();
+    expect((await savePinPromise).status()).toBe(200);
+    await expect(page.getByText(/已保存 AI 上下文编排配置/)).toBeVisible();
+
     expect(errors).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import type {
 import { normalizeInventoryName } from "../quality/text-utils.js";
 import { refreshCharactersActivityStates } from "./memory-selector.js";
 import { applyLedgerDeltas, parseChineseOrArabicNumber } from "./numeric-ledger.js";
-import { createEmptyWorldLedger } from "./world-ledger.js";
+import { createEmptyWorldLedger, mergeWorldLedgerUpdate } from "./world-ledger.js";
 
 export interface MergeStateInput {
   chapterNumber: number;
@@ -612,8 +612,8 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     recentEvents: recentEvents.slice(-30),
   };
 
-  // Merge Numeric Resource Ledger deltas (combining Archivist ledgerUpdates + any unoverridden plannedLedgerDeltas)
-  const baseLedger: WorldLedger = input.worldLedger
+  // Merge per-chapter WorldLedger updates (factions, regions, stage/tier) + Numeric Resource Ledger deltas
+  const initialLedger: WorldLedger = input.worldLedger
     ? {
         ...input.worldLedger,
         factions: input.worldLedger.factions.map((f) => ({ ...f })),
@@ -624,6 +624,9 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
         })),
       }
     : createEmptyWorldLedger();
+  const baseLedger: WorldLedger = input.diff.worldUpdates
+    ? mergeWorldLedgerUpdate(initialLedger, input.diff.worldUpdates, input.volumeNumber)
+    : initialLedger;
   const extractedDeltas = input.diff.ledgerUpdates ?? [];
   const extractedKeys = new Set(extractedDeltas.map((d) => d.key.trim()));
   const fallbackPlannedDeltas = (input.beats.plannedLedgerDeltas ?? []).filter(

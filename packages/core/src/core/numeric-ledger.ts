@@ -356,11 +356,11 @@ export function formatNumericLedgerForPrompt(
   }
 
   const lines: string[] = [
-    "【代码级硬数值账本（TypeScript 精确验算真值 · 严禁心算篡改或编造未定义扣减项）】",
+    "【已确立的关键资源状态参考（仅在剧情自然涉及时保持数值一致，切勿强行盘点报数）】",
   ];
 
   if (beforeResources.length > 0) {
-    lines.push("章前账本真值：");
+    lines.push("当前状态：");
     for (const r of beforeResources) {
       lines.push(`- ${formatResourceSnapshotLine(r)}`);
     }
@@ -368,13 +368,13 @@ export function formatNumericLedgerForPrompt(
 
   if (plannedDeltas && plannedDeltas.length > 0) {
     const projected = applyLedgerDeltas(beforeResources, plannedDeltas, chapterNumber);
-    lines.push("本章结算后唯一合法真值（正文中凡提及变动后余额/上限/占用，必须与下表 100% 一致）：");
+    lines.push("本章变动后对应状态（正文中若自然提及变动后数值，须与下表保持一致）：");
     for (const r of projected.resources) {
       lines.push(`- ${formatResourceSnapshotLine(r)}`);
     }
   } else if (beforeResources.length > 0) {
     lines.push(
-      "本章数值约束：本章上述核心数值无增减变动——若非冲突现场必须提及，严禁在章末机械翻账本背诵旧数字！一旦正文提及任何上限/占用/可用/剩余数字，必须与上方章前真值 100% 一致（Linter 将执行确定性算术门禁校验）。",
+      "本章上述资源状态无变动，正文中无需主动提及数字；若剧情自然涉及，请与上方状态保持一致。",
     );
   }
 

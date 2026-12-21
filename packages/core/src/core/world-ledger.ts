@@ -172,7 +172,7 @@ export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string 
   }
 
   if (ledger.resources && ledger.resources.length > 0) {
-    lines.push("核心数值资源账本（唯一真值槽）：");
+    lines.push("当前已确立的关键资源状态（仅当剧情自然涉及时保持一致）：");
     for (const res of ledger.resources) {
       lines.push(`- ${formatResourceSnapshotLine(res)}`);
     }

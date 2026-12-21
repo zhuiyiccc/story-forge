@@ -132,7 +132,7 @@ export function buildVolumeContextMessage(input: {
 
   const ledgerText = formatWorldLedgerForPrompt(input.worldLedger);
   if (ledgerText) {
-    parts.push("【当前活世界与势力版图账本（随卷演进）】");
+    parts.push("【当前世界局势与势力格局（随卷演进）】");
     parts.push(ledgerText);
     parts.push("");
   }
@@ -209,7 +209,7 @@ export function formatFeaturedCharacters(
       }
       if (c.knownFacts.length > 0) {
         lines.push(
-          `  角色后台认知边界（未列入者该角色严禁提前知晓；重要提醒：读者看不见此后台卡片！若某条旧事/暗账尚未在前文正文中向读者讲明，角色首次提及它时必须顺带点清前因来路，严禁没头没脑甩半截黑话）：${c.knownFacts.slice(-12).join("；")}`,
+          `  角色后台认知边界（未列入者该角色严禁提前知晓；重要提醒：读者看不见此后台卡片！若某条旧事/隐情尚未在前文正文中向读者讲明，角色首次提及它时必须顺带点清前因来路，严禁没头没脑甩半截黑话）：${c.knownFacts.slice(-12).join("；")}`,
         );
       }
       const relEntries = Object.entries(c.relationships);

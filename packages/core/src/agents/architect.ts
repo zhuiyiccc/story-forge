@@ -378,7 +378,7 @@ export async function extendBookOutlineSaga(input: {
     input.worldBible.slice(0, 2200),
     "",
     `【原总纲主轴】核心卖点：${input.bookOutline.premise}｜主角弧线：${input.bookOutline.protagonistArc}｜终局锚点：${input.bookOutline.endingAnchor}`,
-    ...(worldLedgerText ? ["", "【当前活世界与势力版图账本】", worldLedgerText] : []),
+    ...(worldLedgerText ? ["", "【当前世界局势与势力格局】", worldLedgerText] : []),
     ...(input.sagaSummaries.length > 0
       ? [
           "",

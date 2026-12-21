@@ -243,6 +243,7 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
 function buildChapterBeatsHint(
   mode?: NarrativeMode,
   allowedResolutionTypes: ResolutionType[] = ALL_RESOLUTION_TYPES,
+  hasTrackedResources = false,
 ): string {
   const resolved = mode ?? "engaging_plot";
   const payoffDesc =
@@ -258,6 +259,21 @@ function buildChapterBeatsHint(
         ? "人物没说出口的算计、顾忌或情绪暗流（藏进动作停顿与言外之意）"
         : "人物未明说的盘算或顾忌（自然服务博弈，不遮蔽核心冲突与阅读理解）";
   const resolutionUnion = allowedResolutionTypes.join(" | ");
+  const plannedLedgerField = hasTrackedResources
+    ? `  "plannedLedgerDeltas": [
+    {
+      "key": "已有资源key(仅当本章实际发生该资源数量变动时填写，无变动留空 [])",
+      "label": "资源名",
+      "owner": "归属人",
+      "unit": "单位",
+      "currentDelta": 0,
+      "occupiedDelta": 0,
+      "maxDelta": 0,
+      "reason": "变动原因"
+    }
+  ],
+`
+    : "";
 
   return `{
   "chapterNumber": 1,
@@ -278,19 +294,7 @@ function buildChapterBeatsHint(
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "retiredAntagonistIds": ["仅当本章彻底击杀/废黜/收押/调离某个反派使其永久退场时填入其id，否则留空 []"],
-  "plannedLedgerDeltas": [
-    {
-      "key": "已有账本资源key(仅当本章实际发生该核心数值增减/占用/清偿时填写，无变动留空 [])",
-      "label": "资源名",
-      "owner": "归属人",
-      "unit": "单位",
-      "currentDelta": 0,
-      "occupiedDelta": 0,
-      "maxDelta": 0,
-      "reason": "变动原因"
-    }
-  ],
-  "beats": [
+${plannedLedgerField}  "beats": [
     {
       "order": 1,
       "sceneLocation": "具体地点（单章聚焦1个前台主战场一气呵成，严禁单章跨多城无过渡碎切；若人物较上章换了地点，必须交代怎么过来的）",
@@ -303,7 +307,7 @@ function buildChapterBeatsHint(
     }
   ],
   "contextGrounding": [
-    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/暗账/新机制/新怪物/人物换地图过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
+    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/隐情/新机制/新怪物/人物换地图过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
   ],
   "doNotRecap": ["仅限【前文正文已经向读者明确写过】的旧情节禁重复啰嗦（后台设定卡里有但正文尚未向读者讲过的前因严禁放此处，必须放进 contextGrounding 讲清楚！）"],
   "secretsDoNotRevealYet": ["仅放真正留待中后期的大底牌与终极真相（严禁锁住本章眼前冲突的来龙去脉与人物当下动机）"],
@@ -407,7 +411,7 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
   // 4. Mid-chapter escalation + single-arena lens order + cold-reader context grounding
   directives.push(
     "【中段推进与单主线镜头秩序】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；单章严格锚定 1 个前台主现场围绕 povCharacter 一气呵成（严禁单章在三四个地点/支线间来回乱切；人物若较上章换了位置，第 1 拍必须写清转移过渡）。",
-    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、暗账、专有机制、新物证/新怪物，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前这一仗的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前对线写成对暗号或谜语人！",
+    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、隐情、专有机制、新物证/新怪物，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前这一仗的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前对线写成对暗号或谜语人！",
     formatNarrativeModeRoleDirective(mode, "outliner"),
   );
 
@@ -539,7 +543,7 @@ export async function generateChapterBeats(
 
   if (cooldownLockedResolutionTypes.length > 0 && !hasDirectorOverride) {
     directives.push(
-      `【破局机制冷却锁（代码硬门禁）】近 4 章已高频使用并锁定的破局类型：${cooldownLockedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。本章 resolutionType 严禁选用上述锁定项（且禁止在情节里换皮继续写同类对账/抠法条暂缓），必须从以下可用机制中实质破局：${allowedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join(" / ")}。`,
+      `【破局机制冷却锁（代码硬门禁）】近 4 章已高频使用并锁定的破局类型：${cooldownLockedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。本章 resolutionType 严禁选用上述锁定项（禁止换皮重复同类程序推诿或口舌拖延），必须从以下可用机制中实质破局：${allowedResolutionTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join(" / ")}。`,
     );
   }
   if (mustRetireAntagonists.length > 0 && !hasDirectorOverride) {
@@ -606,9 +610,11 @@ export async function generateChapterBeats(
     }
   }
 
+  const hasTrackedResources = (input.worldLedger?.resources?.length ?? 0) > 0;
   const beatsHint = buildChapterBeatsHint(
     input.config.style.narrativeMode,
     hasDirectorOverride ? ALL_RESOLUTION_TYPES : allowedResolutionTypes,
+    hasTrackedResources,
   );
   directives.push("", "严格按以下 JSON 结构输出：", beatsHint);
 

@@ -267,7 +267,7 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
     // Volume 1 & 2 were compressed into Saga 1 and are outside recent-2 window -> omitted to save tokens!
     expect(volMsg).not.toContain("旧卷1");
     expect(volMsg).not.toContain("旧卷2");
-    expect(volMsg).toContain("当前活世界与势力版图账本");
+    expect(volMsg).toContain("当前世界局势与势力格局");
   });
 
   it("does not trigger premature book_finale in ongoing serialMode", () => {

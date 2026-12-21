@@ -7,11 +7,15 @@ import {
   StoryOrchestrator,
   assembleTransparentContextPreview,
   buildItemCustodyLedger,
+  buildStaticSystemPrefix,
+  buildVolumeContextMessage,
   buildWriterBriefingMarkdown,
   checkChapterConsistency,
   continueWritingWithContext,
   createDefaultContextPinConfig,
   createDefaultNovelConfig,
+  formatNarrativeModeRoleDirective,
+  formatNarrativeModeSystemDirective,
   mergeChapterStateDiff,
   type BookOutline,
   type CanonicalFact,
@@ -778,5 +782,47 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     expect(codes).toContain("wrong_item_holder");
     expect(codes).toContain("fallen_faction_active");
     expect(codes).toContain("numeric_ledger_mismatch");
+  });
+
+  it("keeps LLM-facing story prompts free of ledger/accounting priming terms", () => {
+    const fx = makeFixtureData();
+    const modes = ["engaging_plot", "high_payoff", "literary_suspense"] as const;
+    const roles = [
+      "proposal",
+      "architect",
+      "style_guide_reshape",
+      "outliner",
+      "writer",
+      "critic",
+      "lineEditor",
+    ] as const;
+
+    const biasRegex = /(?:账本|暗账|算账|查账|对账|念账|报账|收获结算|到账|yise_essence|几缕源质)/;
+
+    for (const mode of modes) {
+      expect(formatNarrativeModeSystemDirective(mode)).not.toMatch(biasRegex);
+      for (const role of roles) {
+        expect(formatNarrativeModeRoleDirective(mode, role)).not.toMatch(biasRegex);
+      }
+      const prefix = buildStaticSystemPrefix({
+        roleInstruction: "请自然推进剧情。",
+        worldBible: "# 世界观\n双城争锋。",
+        styleGuide: "# 文风\n明快自然。",
+        bookOutline: {
+          ...fx.bookOutline,
+          premise: "双城少年突围成长",
+        },
+        narrativeMode: mode,
+      });
+      expect(prefix).not.toMatch(biasRegex);
+    }
+
+    const volMsg = buildVolumeContextMessage({
+      volumeOutline: fx.volumeOutline,
+      volumeSummaries: [],
+      worldLedger: fx.worldLedger,
+    });
+    expect(volMsg).toContain("当前世界局势与势力格局");
+    expect(volMsg).not.toContain("账本");
   });
 });

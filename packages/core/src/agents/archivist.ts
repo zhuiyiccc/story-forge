@@ -51,7 +51,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，仅限可携带实物，禁止塞入账目/情报/想法或已丢弃物)"],
       "inventoryRemove": ["失去/交出/消耗/烧毁的物品名称(优先与已有物品列表同名)"],
       "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的近期动态(精炼短句)"],
-      "coreFactsAdd": ["仅填全书恒定不变的身世/底层铁律！严禁填入当前余额、几缕源质、待办目标等会变的状态快照"],
+      "coreFactsAdd": ["仅填全书恒定不变的身世/底层铁律！勿填入临时变化的数量或短期计划"],
       "relationshipUpdates": { "char_xxx": "变化后的关系简述" }
     }
   ],
@@ -88,14 +88,14 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
   ],
   "ledgerUpdates": [
     {
-      "key": "已有账本项key(如 yise_essence)或新追踪核心资源key",
+      "key": "已有资源key或新追踪的关键资源key(如 clan_troops)",
       "label": "资源名称",
       "owner": "归属人(可选)",
-      "unit": "缕/次/枚等单位",
+      "unit": "人/件/枚/两等单位",
       "currentDelta": 0,
       "occupiedDelta": 0,
       "maxDelta": 0,
-      "reason": "仅当本章正文实际发生了该核心数值增减/占用/清偿或首次亮明新配额上限时填写；无变动留空数组 []"
+      "reason": "仅当本章正文明确发生了该关键资源数量增减时填写；常规剧情无量化变动留空数组 []"
     }
   ],
   "worldUpdates": {
@@ -215,7 +215,7 @@ export async function extractChapterStateDiff(
   const existingLedgerResources =
     input.worldLedger?.resources && input.worldLedger.resources.length > 0
       ? input.worldLedger.resources.map((r) => `- ${formatResourceSnapshotLine(r)}`).join("\n")
-      : "暂无已登记数值槽（若本章正文明确管理核心量化资源池或配额上限，可通过 ledgerUpdates 的 initializeAt 首次建槽）";
+      : "暂无已追踪的关键量化资源（仅当本章正文明确出现需要持续追踪的关键数量指标时再通过 ledgerUpdates 登记，常规剧情请保持空数组 []）";
 
   const existingWorldLedgerSummary = formatWorldLedgerForPrompt(input.worldLedger);
 
@@ -226,7 +226,7 @@ export async function extractChapterStateDiff(
     "【当前势力格局与地域版图（若本章出现新势力、势力立场/地盘变化、地域易主或主角阶位晋升，请立即通过 worldUpdates 增量更新并复用已有 id；无变化可省略 worldUpdates）】",
     existingWorldLedgerSummary || "暂无已登记势力与地域（若本章正文首次明确重要势力格局或地盘归属，可在 worldUpdates 中登记）",
     "",
-    "【当前结构化数值资源账本（有增减变动时请复用精确 key 填入 ledgerUpdates，勿再重复写进 canonicalFactsAdd[number] 或 coreFactsAdd）】",
+    "【当前已追踪的关键量化资源（仅有明确变动时复用精确 key 填入 ledgerUpdates，无变动留空 []）】",
     existingLedgerResources,
     "",
     "【当前活跃/关联角色清单（更新时请使用精确 id）】",
@@ -283,7 +283,7 @@ export async function summarizeCompletedVolume(input: {
 
   const userPrompt = [
     `请为已完结的第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》（第 ${startCh}-${endCh} 章）生成紧凑卷级总结，并同步提炼本卷引起的主舞台/主角阶位/势力与地域版图演进（worldProgression）：`,
-    ...(ledgerText ? ["", "【本卷开始前的世界与势力账本】", ledgerText] : []),
+    ...(ledgerText ? ["", "【本卷开始前的世界局势与势力格局】", ledgerText] : []),
     "",
     "【本卷各章摘要】",
     inVol.map((s) => `- 第${s.chapterNumber}章《${s.title}》：${s.summary}`).join("\n"),

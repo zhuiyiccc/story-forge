@@ -41,7 +41,7 @@ function buildCriticReviewHint(mode?: NarrativeMode): string {
     ? "如何改成更像活人交锋或更干脆利落（禁止要求补充无关环境景物道具）"
     : "如何改成更像活人说的话或更有画面呼吸感";
   const trimAdvice = isHighPayoff
-    ? "如何删改水分或冗余景物（严禁误删主角直白利害算账与收获结算句）"
+    ? "如何删改水分或冗余景物（严禁误删主角清晰的利害判断与战果推进句）"
     : "如何删改水分";
 
   return `{

@@ -930,7 +930,7 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     const criticLit = formatNarrativeModeRoleDirective("literary_suspense", "critic");
     expect(criticHigh).toContain("禁止使用 `missing_sensory_anchor`");
     expect(criticHigh).toContain("纯读者盲测");
-    expect(criticHigh).toContain("严禁误删必要前因/算账");
+    expect(criticHigh).toContain("严禁误删必要前因/判断");
     expect(criticLit).toContain("守护冷峻质感与留白");
 
     // 2. Critic deterministically strips rogue missing_sensory_anchor ONLY in high_payoff

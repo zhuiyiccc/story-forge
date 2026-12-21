@@ -14,6 +14,7 @@ import {
   assembleTransparentContextPreview,
   buildItemCustodyLedger,
   buildWriterBriefingMarkdown,
+  checkChapterConsistency,
   resolveActiveDirectorNotes,
 } from "@story-forge/core";
 import type { BufferedEvent } from "../job-manager.js";
@@ -48,6 +49,19 @@ const IngestStateBodySchema = z.object({
   fromChapter: z.number().int().min(1).optional(),
   toChapter: z.number().int().min(1).optional(),
   resetLedgerBeforeIngest: z.boolean().default(false),
+});
+
+const UpdateChapterSummaryBodySchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  summary: z.string().min(1).max(600),
+  keyEvents: z.array(z.string().min(1)).min(1).max(8),
+  unresolvedThreads: z.array(z.string()).default([]),
+  closingScenePattern: z.string().max(80).optional(),
+  endingState: z.string().max(300).optional(),
+});
+
+const ConsistencyCheckBodySchema = z.object({
+  body: z.string().optional(),
 });
 
 export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): void {
@@ -190,6 +204,95 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
     await repo.writeTimeline(parsed.data);
     return c.json({ ok: true, timeline: parsed.data });
+  });
+
+  // 9a-4b. Update a chapter's Previously-On summary (summary, keyEvents, unresolvedThreads, endingState)
+  app.put("/api/novels/:slug/summaries/:num", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再编辑前情摘要" }, 409);
+    }
+    const parsed = UpdateChapterSummaryBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "前情摘要校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const summaries = await repo.readChapterSummaries();
+    const idx = summaries.findIndex((s) => s.chapterNumber === num);
+    if (idx < 0) {
+      return c.json({ error: `第 ${num} 章摘要不存在` }, 404);
+    }
+
+    const prev = summaries[idx]!;
+    const updated = {
+      ...prev,
+      title: parsed.data.title?.trim() || prev.title,
+      summary: parsed.data.summary.trim(),
+      keyEvents: parsed.data.keyEvents.map((e) => e.trim()).filter(Boolean),
+      unresolvedThreads: parsed.data.unresolvedThreads.map((t) => t.trim()).filter(Boolean),
+      closingScenePattern:
+        parsed.data.closingScenePattern !== undefined
+          ? parsed.data.closingScenePattern.trim() || undefined
+          : prev.closingScenePattern,
+      endingState:
+        parsed.data.endingState !== undefined
+          ? parsed.data.endingState.trim() || undefined
+          : prev.endingState,
+    };
+    summaries[idx] = updated;
+    await repo.writeChapterSummaries(summaries);
+
+    const body = await repo.readChapterText(num);
+    if (body !== null) {
+      await repo.upsertChapterSearchIndex(num, updated.title, updated.summary, body);
+    }
+    return c.json({ ok: true, summary: updated });
+  });
+
+  // 9a-4c. 0-Token Ledger Consistency Conflict Check (works on saved chapter or live unsaved draft body)
+  app.post("/api/novels/:slug/chapters/:num/consistency-check", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const parsed = ConsistencyCheckBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "一致性体检参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [savedBody, characters, worldLedger, canonicalFacts, foreshadowing] = await Promise.all([
+      repo.readChapterText(num),
+      repo.readCharacters(),
+      repo.readWorldLedger(),
+      repo.readCanonicalFacts(),
+      repo.readForeshadowing(),
+    ]);
+
+    const bodyToCheck =
+      parsed.data.body !== undefined ? parsed.data.body : (savedBody ?? "");
+    if (!bodyToCheck.trim()) {
+      return c.json({ error: "章节正文为空，无法执行账本一致性体检" }, 400);
+    }
+
+    const report = checkChapterConsistency({
+      chapterNumber: num,
+      body: bodyToCheck,
+      characters,
+      worldLedger,
+      canonicalFacts,
+      foreshadowing,
+    });
+
+    return c.json({ ok: true, report });
   });
 
   // 9a-5. Read & Save Writer Context Pin Config

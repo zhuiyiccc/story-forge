@@ -5,7 +5,9 @@ import type {
   ChapterDetail,
   ChapterDiffRecord,
   ChapterIllustrationInfo,
+  ChapterListItem,
   CharacterItem,
+  ConsistencyCheckReportData,
   ContextPinConfigData,
   ContextPreviewPayload,
   ContinueWritingMode,
@@ -571,6 +573,35 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload ?? {}),
     }),
+
+  saveChapterSummary: (
+    slug: string,
+    num: number,
+    payload: {
+      title?: string;
+      summary: string;
+      keyEvents: string[];
+      unresolvedThreads: string[];
+      closingScenePattern?: string;
+      endingState?: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; summary: ChapterListItem }>(
+      `/api/novels/${encodeURIComponent(slug)}/summaries/${num}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  checkChapterConsistency: (slug: string, num: number, body?: string) =>
+    requestJson<{ ok: boolean; report: ConsistencyCheckReportData }>(
+      `/api/novels/${encodeURIComponent(slug)}/chapters/${num}/consistency-check`,
+      {
+        method: "POST",
+        body: JSON.stringify(body !== undefined ? { body } : {}),
+      },
+    ),
 
   inlineRewriteChapter: (
     slug: string,

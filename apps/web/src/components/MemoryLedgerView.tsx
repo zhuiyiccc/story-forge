@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
+  BookOpen,
   Clock,
   Compass,
   GitBranch,
@@ -28,6 +29,7 @@ import { AnalyticsDashboard } from "./AnalyticsDashboard";
 import { ContextComposerPanel } from "./context/ContextComposerPanel";
 import { CharactersEditorPanel } from "./memory/CharactersEditorPanel";
 import { ForeshadowingEditorPanel } from "./memory/ForeshadowingEditorPanel";
+import { StoryTimelinePanel } from "./memory/StoryTimelinePanel";
 import { WorldLedgerEditor } from "./memory/WorldLedgerEditor";
 import { WriterBriefingPanel } from "./memory/WriterBriefingPanel";
 import { RelationshipGraph } from "./RelationshipGraph";
@@ -43,6 +45,7 @@ interface MemoryLedgerViewProps {
 type SubTab =
   | "briefing"
   | "context"
+  | "timeline"
   | "world"
   | "characters"
   | "facts"
@@ -252,6 +255,11 @@ export function MemoryLedgerView({
           { id: "briefing" as const, label: "态势总览", icon: Compass },
           { id: "context" as const, label: "AI 上下文", icon: Layers },
           {
+            id: "timeline" as const,
+            label: `前情脉络 (${(memory.chapterSummaries ?? chapters).length})`,
+            icon: BookOpen,
+          },
+          {
             id: "world" as const,
             label: `活世界与篇章 (${(memory.worldLedger?.factions.length ?? 0) + (memory.worldLedger?.regions.length ?? 0) + (memory.sagaSummaries?.length ?? 0)})`,
             icon: Globe2,
@@ -304,6 +312,20 @@ export function MemoryLedgerView({
           slug={slug}
           targetChapter={overview.runState.completedChapters + 1}
           memory={memory}
+        />
+      )}
+
+      {tab === "timeline" && (
+        <StoryTimelinePanel
+          slug={slug}
+          summaries={memory.chapterSummaries ?? chapters}
+          onSummaryUpdated={(updated) => {
+            const list = (memory.chapterSummaries ?? chapters).map((s) =>
+              s.chapterNumber === updated.chapterNumber ? updated : s,
+            );
+            setMemory({ ...memory, chapterSummaries: list });
+          }}
+          onJumpToChapter={onJumpToChapter}
         />
       )}
 

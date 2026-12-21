@@ -7,6 +7,7 @@ export * from "./quality/text-utils.js";
 export * from "./quality/banlist-tracker.js";
 export * from "./quality/dialogue-splitter.js";
 export * from "./quality/novel-evaluator.js";
+export * from "./quality/consistency-checker.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/context-composer.js";

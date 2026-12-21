@@ -8,6 +8,7 @@ import {
   assembleTransparentContextPreview,
   buildItemCustodyLedger,
   buildWriterBriefingMarkdown,
+  checkChapterConsistency,
   continueWritingWithContext,
   createDefaultContextPinConfig,
   createDefaultNovelConfig,
@@ -710,5 +711,72 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     expect(capturedPrompt).toContain("翡翠航运");
     expect(capturedPrompt).toContain("注意强光手电一直在陈砚右袋里");
     expect(capturedPrompt).toContain("让陈砚用随身强光手电照向门后黑影");
+  });
+
+  it("audits prose with 0-Token consistency checker (dead actor, archived item, wrong holder, fallen faction, numeric mismatch & memory exemption)", () => {
+    const fx = makeFixtureData();
+    fx.characters.push({
+      id: "char_oldzhou",
+      name: "老周",
+      gender: "male",
+      aliases: [],
+      role: "supporting",
+      status: "dead",
+      location: "雾港公墓",
+      personalityCore: "稳重",
+      speechStyle: "慢条斯理",
+      voiceSamples: ["“账对不上就别签。”"],
+      currentGoal: "无",
+      inventory: [],
+      archivedItems: [],
+      coreFacts: [],
+      knownFacts: [],
+      relationships: {},
+      lastAppearedChapter: 1,
+    });
+    fx.worldLedger.factions.push({
+      id: "fac_oldguild",
+      name: "黑潮帮",
+      stance: "fallen",
+      territory: "旧码头",
+      powerLevel: "已瓦解",
+      notes: "已被彻底剿灭",
+      lastUpdatedVolume: 1,
+    });
+
+    // Clean prose mentioning dead character only in memory context -> CLEAN
+    const cleanReport = checkChapterConsistency({
+      chapterNumber: 4,
+      body: "陈砚想起已故的老周当年说过的话，低头翻开手里的三号泊位原始箱单，决定今晚核查暗访经费（剩余12万元，上限15万元）。",
+      characters: fx.characters,
+      worldLedger: fx.worldLedger,
+    });
+    expect(cleanReport.verdict).toBe("CLEAN");
+    expect(cleanReport.issues).toHaveLength(0);
+
+    // Prose containing multiple real ledger conflicts
+    const conflictBody = [
+      "老周冷笑一声说道：“今晚谁也别想走。”",
+      "陈砚伸手从兜里掏出临时通行证晃了晃。",
+      "邵家栋冷着脸掏出便携强光手电照向墙壁。",
+      "黑潮帮下令封锁整个外港码头。",
+      "陈砚算了一笔暗访经费：上限15万元，占用3万元，可用9万元。",
+    ].join("\n\n");
+
+    const conflictReport = checkChapterConsistency({
+      chapterNumber: 4,
+      body: conflictBody,
+      characters: fx.characters,
+      worldLedger: fx.worldLedger,
+    });
+
+    expect(conflictReport.verdict).toBe("CONFLICT");
+    expect(conflictReport.score).toBeLessThan(60);
+    const codes = conflictReport.issues.map((i) => i.code);
+    expect(codes).toContain("dead_character_acting");
+    expect(codes).toContain("archived_item_used");
+    expect(codes).toContain("wrong_item_holder");
+    expect(codes).toContain("fallen_faction_active");
+    expect(codes).toContain("numeric_ledger_mismatch");
   });
 });

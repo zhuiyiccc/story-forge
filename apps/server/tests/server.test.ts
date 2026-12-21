@@ -2320,4 +2320,78 @@ describe("Story Forge HTTP/SSE Server API", () => {
     };
     expect(memAfter.worldLedger.factions.some((f) => f.name === "暗港冷链帮")).toBe(true);
   });
+
+  it("supports editing Previously-On chapter summaries and running 0-Token consistency checks", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-phase3-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "phase3-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // 1. Edit Chapter 1 Previously-On summary
+    const sumRes = await app.request("/api/novels/phase3-book/summaries/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: "陈砚核验三号泊位冷库箱单，确认少了一箱精密轴承并锁定暗账线索。",
+        keyEvents: ["核验冷库箱单", "锁定精密轴承失踪"],
+        unresolvedThreads: ["第四箱轴承去向"],
+        endingState: "陈砚在雨夜冷库外盯紧了翡翠航运的货车。",
+      }),
+    });
+    expect(sumRes.status).toBe(200);
+    const sumData = (await sumRes.json()) as {
+      ok: boolean;
+      summary: { summary: string; endingState?: string };
+    };
+    expect(sumData.ok).toBe(true);
+    expect(sumData.summary.endingState).toContain("翡翠航运的货车");
+
+    // 2. Seed a dead character to verify live 0-Token consistency check catches conflicts
+    await app.request("/api/novels/phase3-book/characters", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        characters: [
+          {
+            id: "char_dead_guard",
+            name: "赵老栓",
+            gender: "male",
+            aliases: [],
+            role: "minor",
+            status: "dead",
+            location: "三号泊位",
+            personalityCore: "老实",
+            speechStyle: "木讷",
+            voiceSamples: ["“锁好了。”"],
+            currentGoal: "无",
+            inventory: [],
+            archivedItems: ["三号冷库旧铜钥"],
+            coreFacts: [],
+            knownFacts: [],
+            relationships: {},
+            lastAppearedChapter: 1,
+          },
+        ],
+      }),
+    });
+
+    const checkRes = await app.request("/api/novels/phase3-book/chapters/1/consistency-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        body: "赵老栓推门走进来冷笑说道：“东西我收下了。”随后他掏出三号冷库旧铜钥丢在桌上。",
+      }),
+    });
+    expect(checkRes.status).toBe(200);
+    const checkData = (await checkRes.json()) as {
+      ok: boolean;
+      report: { verdict: string; issues: Array<{ code: string }> };
+    };
+    expect(checkData.ok).toBe(true);
+    expect(checkData.report.verdict).toBe("CONFLICT");
+    expect(checkData.report.issues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(["dead_character_acting", "archived_item_used"]),
+    );
+  });
 });

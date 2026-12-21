@@ -469,7 +469,10 @@ export interface ChapterListItem {
   emotionalBeat?: string;
   conflictPattern: string;
   summary: string;
+  keyEvents?: string[];
+  unresolvedThreads?: string[];
   closingScenePattern?: string;
+  endingState?: string;
   finalScore: number | null;
   linterScore: number | null;
   criticScore: number | null;
@@ -880,6 +883,37 @@ export interface ContinueWritingResponse {
     charactersCount: number;
     factsCount: number;
     summariesCount: number;
+  };
+}
+
+export interface ConsistencyIssueItem {
+  code:
+    | "dead_character_acting"
+    | "missing_or_captured_character_acting"
+    | "archived_item_used"
+    | "wrong_item_holder"
+    | "fallen_faction_active"
+    | "numeric_ledger_mismatch";
+  severity: "error" | "warn" | "info";
+  paragraphIndex: number;
+  entityName: string;
+  snippet: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface ConsistencyCheckReportData {
+  chapterNumber: number;
+  verdict: "CLEAN" | "WARNING" | "CONFLICT";
+  score: number;
+  issues: ConsistencyIssueItem[];
+  checkedStats: {
+    paragraphCount: number;
+    charactersChecked: number;
+    activeItemsChecked: number;
+    archivedItemsChecked: number;
+    factionsChecked: number;
+    numericResourcesChecked: number;
   };
 }
 

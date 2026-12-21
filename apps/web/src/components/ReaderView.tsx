@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Bookmark,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CloudDownload,
@@ -44,6 +46,7 @@ import {
 import type {
   ChapterDetail,
   ChapterListItem,
+  ConsistencyCheckReportData,
   FontSize,
   LintReport,
   ReadingProgress,
@@ -135,6 +138,10 @@ export function ReaderView({
   const [writerIntent, setWriterIntent] = useState("");
   const [showStateSidebar, setShowStateSidebar] = useState(false);
   const [stateSidebarNonce, setStateSidebarNonce] = useState(0);
+  const [consistencyChecking, setConsistencyChecking] = useState(false);
+  const [consistencyReport, setConsistencyReport] = useState<ConsistencyCheckReportData | null>(
+    null,
+  );
 
   // New reader capabilities: search, diff, chapter illustrations, TTS audio mode
   const [showSearchModal, setShowSearchModal] = useState(false);
@@ -916,8 +923,31 @@ export function ReaderView({
     setNewChapterBody("");
     setWriterIntent("");
     setSaveMessage(null);
+    setConsistencyReport(null);
     if (typeof window !== "undefined" && window.innerWidth >= 1024) {
       setShowStateSidebar(true);
+    }
+  };
+
+  const handleRunConsistencyCheck = async () => {
+    const chNum = creatingChapter ? nextNewChapterNum : detail?.chapterNumber ?? selectedChapter;
+    const liveBody = creatingChapter
+      ? newChapterBody
+      : editing
+        ? editBody
+        : detail?.body ?? "";
+    if (!liveBody.trim()) {
+      setSaveMessage("当前章节正文为空，请先输入文字再执行账本一致性体检。");
+      return;
+    }
+    setConsistencyChecking(true);
+    try {
+      const res = await api.checkChapterConsistency(slug, chNum, liveBody);
+      setConsistencyReport(res.report);
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConsistencyChecking(false);
     }
   };
 
@@ -1279,6 +1309,29 @@ export function ReaderView({
               <ShieldCheck className="h-3.5 w-3.5" />
               <span>质检</span>
             </button>
+
+            {!isOffline && (
+              <button
+                type="button"
+                disabled={consistencyChecking}
+                onClick={() => void handleRunConsistencyCheck()}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                  consistencyReport?.verdict === "CONFLICT"
+                    ? "border-rose-400 bg-rose-500/10 text-rose-700"
+                    : consistencyReport?.verdict === "WARNING"
+                      ? "border-amber-400 bg-amber-500/10 text-amber-800"
+                      : ""
+                }`}
+                title="0-Token 核对当前正文与人物状态/物品归属/势力/数值账本是否存在冲突"
+              >
+                {consistencyChecking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                )}
+                <span className="hidden md:inline">冲突体检</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1301,6 +1354,67 @@ export function ReaderView({
                 <X className="h-3 w-3" />
                 清除高亮
               </button>
+            </div>
+          )}
+
+          {consistencyReport && (
+            <div
+              data-testid="consistency-report-banner"
+              className={`mb-4 rounded-2xl border p-4 text-xs ${
+                consistencyReport.verdict === "CLEAN"
+                  ? "border-emerald-300 bg-emerald-50/90 text-emerald-950"
+                  : consistencyReport.verdict === "WARNING"
+                    ? "border-amber-300 bg-amber-50/90 text-amber-950"
+                    : "border-rose-300 bg-rose-50/90 text-rose-950"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold">
+                  {consistencyReport.verdict === "CLEAN" ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  )}
+                  0-Token 账本一致性体检：{consistencyReport.verdict}（{consistencyReport.score}/100）
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] opacity-75">
+                    核对 {consistencyReport.checkedStats.charactersChecked} 人物 ·{" "}
+                    {consistencyReport.checkedStats.activeItemsChecked} 活跃物 ·{" "}
+                    {consistencyReport.checkedStats.factionsChecked} 势力 ·{" "}
+                    {consistencyReport.checkedStats.numericResourcesChecked} 数值槽
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConsistencyReport(null)}
+                    className="rounded p-0.5 opacity-70 hover:opacity-100"
+                    aria-label="关闭冲突体检结果"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              {consistencyReport.issues.length === 0 ? (
+                <p className="mt-1.5 text-[11px]">
+                  未发现已故角色出场、已归档道具误用、持有人错位、覆灭势力误动或数值守恒冲突。
+                </p>
+              ) : (
+                <ul className="mt-2.5 space-y-2">
+                  {consistencyReport.issues.map((iss, idx) => (
+                    <li
+                      key={idx}
+                      className="rounded-xl bg-white/90 p-2.5 text-[11px] text-stone-800 ring-1 ring-stone-200"
+                    >
+                      <div className="font-semibold">
+                        [{iss.severity === "error" ? "冲突" : "提醒"} · 第 {iss.paragraphIndex + 1} 段 ·{" "}
+                        {iss.entityName}] {iss.detail}
+                      </div>
+                      <div className="mt-0.5 text-stone-500">摘录：{iss.snippet}</div>
+                      <div className="mt-0.5 text-amber-800">建议：{iss.suggestion}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

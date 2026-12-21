@@ -1088,4 +1088,49 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.unroute("**/api/novels/e2e-harbor/chapters/4/continue");
     expect(errors).toEqual([]);
   });
+
+  test("前情脉络时间轴编辑与 0-Token 账本一致性冲突体检", async ({ page }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+
+    const harborCard = page
+      .locator("div.group")
+      .filter({ has: page.getByRole("heading", { name: "《雾港测试卷》" }) });
+    await harborCard.getByRole("button", { name: "态势总览" }).click();
+
+    // Open Previously-On Story Timeline tab
+    await page.getByRole("button", { name: /前情脉络/ }).click();
+    await expect(page.getByText(/分章前情脉络时间轴/)).toBeVisible();
+
+    // Edit summary & ending state of the top chapter card
+    await page.getByRole("button", { name: "编辑前情" }).first().click();
+    await page
+      .getByPlaceholder(/陈砚守在三号冷库门外/)
+      .fill("陈砚握紧箱单原件，目光锁定正在驶离的冷链货车。");
+    const saveSumPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/summaries/") && res.request().method() === "PUT",
+    );
+    await page.getByRole("button", { name: "保存前情摘要" }).click();
+    expect((await saveSumPromise).status()).toBe(200);
+    await expect(page.getByText(/已保存第 \d+ 章.*前情脉络/)).toBeVisible();
+
+    // Trigger 0-Token Consistency Check on the timeline card
+    const timelineCheckPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/novels/e2e-harbor/chapters/") &&
+        res.url().includes("/consistency-check") &&
+        res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "0-Token 冲突体检" }).first().click();
+    expect((await timelineCheckPromise).status()).toBe(200);
+    await expect(page.getByText(/0-Token 账本一致性体检：/)).toBeVisible();
+
+    // Also trigger 0-Token Consistency Check from the Reader/Writer toolbar
+    await page.getByRole("button", { name: "阅读器" }).click();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+    await page.getByRole("button", { name: "冲突体检" }).click();
+    await expect(page.getByTestId("consistency-report-banner")).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

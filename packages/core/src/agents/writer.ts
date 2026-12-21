@@ -42,6 +42,7 @@ export interface DraftChapterInput {
   beats: ChapterBeats;
   timeline: TimelineState;
   characters: CharacterState[];
+  featuredNamesOrIdsOverride?: string[];
   relevantForeshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
@@ -101,7 +102,7 @@ export async function draftChapter(
     chapterNumber: input.beats.chapterNumber,
     timeline: input.timeline,
     characters: input.characters,
-    featuredNamesOrIds: input.beats.featuredCharacters,
+    featuredNamesOrIds: input.featuredNamesOrIdsOverride ?? input.beats.featuredCharacters,
     relevantForeshadowing: input.relevantForeshadowing,
     canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,
@@ -165,7 +166,7 @@ export async function reviseChapter(
     chapterNumber: input.beats.chapterNumber,
     timeline: input.timeline,
     characters: input.characters,
-    featuredNamesOrIds: input.beats.featuredCharacters,
+    featuredNamesOrIds: input.featuredNamesOrIdsOverride ?? input.beats.featuredCharacters,
     relevantForeshadowing: input.relevantForeshadowing,
     canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries,

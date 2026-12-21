@@ -32,7 +32,7 @@ export interface LiveStreamPreview {
 export interface JobSnapshot {
   jobId: string;
   slug: string;
-  kind: "init" | "run" | "plan" | "revise" | "resync";
+  kind: "init" | "run" | "plan" | "revise" | "resync" | "ingest";
   status: "running" | "completed" | "failed" | "stopped";
   startedAt: string;
   finishedAt?: string;
@@ -58,7 +58,7 @@ export interface CanonicalFactItem {
   category: "timeline" | "number" | "rule" | "identity" | "item_custody" | "location";
   fact: string;
   sourceChapter: number;
-  status: "active" | "superseded";
+  status: "active" | "superseded" | "expired";
   supersededNote?: string;
   pinned?: boolean;
   entities?: string[];
@@ -82,13 +82,96 @@ export interface WorldRegionItem {
   notes: string;
 }
 
+export interface NumericResourceEntryItem {
+  key: string;
+  label: string;
+  owner?: string;
+  unit: string;
+  current: number;
+  occupied?: number;
+  max?: number;
+  aliases: string[];
+  notes?: string;
+  lastUpdatedChapter: number;
+}
+
 export interface WorldLedgerData {
   currentStage: string;
   protagonistTier: string;
   powerLadderSummary: string;
   factions: WorldFactionItem[];
   regions: WorldRegionItem[];
+  resources?: NumericResourceEntryItem[];
   updatedAtVolume: number;
+}
+
+export interface ItemCustodyHolderItem {
+  characterId: string;
+  characterName: string;
+  role: string;
+  status: string;
+  location: string;
+  faction?: string;
+  itemRawName: string;
+  state: "active" | "archived";
+}
+
+export interface ItemCustodyEntryItem {
+  normalizedKey: string;
+  displayName: string;
+  activeCount: number;
+  archivedCount: number;
+  holders: ItemCustodyHolderItem[];
+  relatedFacts: Array<{ id: string; fact: string; sourceChapter: number }>;
+}
+
+export interface ContextPinConfigData {
+  pinnedFactionIds: string[];
+  excludedFactionIds: string[];
+  pinnedCharacterIds: string[];
+  excludedCharacterIds: string[];
+  pinnedFactIds: string[];
+  excludedFactIds: string[];
+  pinnedForeshadowingIds: string[];
+  pinnedHistoryChapters: number[];
+  includeWorldBible: boolean;
+  includeStyleGuide: boolean;
+  includeWorldLedger: boolean;
+  includeNumericLedger: boolean;
+  includePreviousChapterTail: boolean;
+  recentSummariesCount: number;
+  customBriefingNote: string;
+  updatedAt: string;
+}
+
+export interface ContextPreviewSectionData {
+  id: string;
+  group: "existing" | "upcoming";
+  title: string;
+  summary: string;
+  content: string;
+  charCount: number;
+  estimatedTokens: number;
+  enabled: boolean;
+  itemCount: number;
+}
+
+export interface ContextPreviewPayload {
+  targetChapter: number;
+  volumeNumber: number;
+  existingSections: ContextPreviewSectionData[];
+  upcomingSections: ContextPreviewSectionData[];
+  totals: {
+    existingChars: number;
+    upcomingChars: number;
+    totalChars: number;
+    existingTokens: number;
+    upcomingTokens: number;
+    totalTokens: number;
+    existingRatio: number;
+  };
+  pinConfig: ContextPinConfigData;
+  combinedPromptPreview: string;
 }
 
 export interface SagaSummaryItem {
@@ -386,7 +469,10 @@ export interface ChapterListItem {
   emotionalBeat?: string;
   conflictPattern: string;
   summary: string;
+  keyEvents?: string[];
+  unresolvedThreads?: string[];
   closingScenePattern?: string;
+  endingState?: string;
   finalScore: number | null;
   linterScore: number | null;
   criticScore: number | null;
@@ -693,6 +779,7 @@ export interface MemoryPayload {
   directorNotes?: DirectorNoteItem[];
   timeline: NovelOverview["timeline"];
   audits: AuditReport[];
+  chapterSummaries?: ChapterListItem[];
   volumeSummaries: Array<{
     volumeNumber: number;
     title: string;
@@ -702,6 +789,8 @@ export interface MemoryPayload {
   }>;
   sagaSummaries?: SagaSummaryItem[];
   worldLedger?: WorldLedgerData;
+  contextPin?: ContextPinConfigData;
+  itemCustody?: ItemCustodyEntryItem[];
   snapshotChapters?: number[];
 }
 
@@ -779,6 +868,54 @@ export interface VoiceCastPayload {
 }
 
 export type InlineRewriteAction = "expand" | "tighten" | "dialogue" | "sensory" | "custom";
+
+export type ContinueWritingMode = "paragraph" | "scene" | "finish_chapter";
+
+export interface ContinueWritingResponse {
+  ok: boolean;
+  chapterNumber: number;
+  mode: ContinueWritingMode;
+  continuation: string;
+  wordCount: number;
+  contextTokensEstimate: number;
+  usedExistingSummary: {
+    factionsCount: number;
+    charactersCount: number;
+    factsCount: number;
+    summariesCount: number;
+  };
+}
+
+export interface ConsistencyIssueItem {
+  code:
+    | "dead_character_acting"
+    | "missing_or_captured_character_acting"
+    | "archived_item_used"
+    | "wrong_item_holder"
+    | "fallen_faction_active"
+    | "numeric_ledger_mismatch";
+  severity: "error" | "warn" | "info";
+  paragraphIndex: number;
+  entityName: string;
+  snippet: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface ConsistencyCheckReportData {
+  chapterNumber: number;
+  verdict: "CLEAN" | "WARNING" | "CONFLICT";
+  score: number;
+  issues: ConsistencyIssueItem[];
+  checkedStats: {
+    paragraphCount: number;
+    charactersChecked: number;
+    activeItemsChecked: number;
+    archivedItemsChecked: number;
+    factionsChecked: number;
+    numericResourcesChecked: number;
+  };
+}
 
 export interface InlineRewriteResponse {
   ok: boolean;

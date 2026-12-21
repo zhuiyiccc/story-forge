@@ -98,6 +98,16 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "reason": "仅当本章正文实际发生了该核心数值增减/占用/清偿或首次亮明新配额上限时填写；无变动留空数组 []"
     }
   ],
+  "worldUpdates": {
+    "currentStage": "仅当本章发生明显主舞台/地图切换时填写，否则省略",
+    "protagonistTier": "仅当主角实力阶位/官方地位在本章明确晋升或变更时填写，否则省略",
+    "factionsUpsert": [
+      { "id": "已有势力id或新fac_xxx", "name": "势力名", "stance": "ally | hostile | neutral | fallen", "territory": "据点/管辖范围", "powerLevel": "实力评级", "notes": "本章势力格局新变化", "lastUpdatedVolume": ${currentVolumeNumber} }
+    ],
+    "regionsUpsert": [
+      { "id": "已有地域id或新reg_xxx", "name": "地域/据点名", "controller": "当前控制方", "status": "当前状态", "notes": "本章变更说明" }
+    ]
+  },
   "timelineAdvance": {
     "daysElapsed": 0,
     "newTimeOfDay": "深夜(若跨天/次日/过午夜，daysElapsed必须>=1)",
@@ -207,9 +217,14 @@ export async function extractChapterStateDiff(
       ? input.worldLedger.resources.map((r) => `- ${formatResourceSnapshotLine(r)}`).join("\n")
       : "暂无已登记数值槽（若本章正文明确管理核心量化资源池或配额上限，可通过 ledgerUpdates 的 initializeAt 首次建槽）";
 
+  const existingWorldLedgerSummary = formatWorldLedgerForPrompt(input.worldLedger);
+
   const userPrompt = [
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
     closingDirective ? `\n${closingDirective}` : "",
+    "",
+    "【当前势力格局与地域版图（若本章出现新势力、势力立场/地盘变化、地域易主或主角阶位晋升，请立即通过 worldUpdates 增量更新并复用已有 id；无变化可省略 worldUpdates）】",
+    existingWorldLedgerSummary || "暂无已登记势力与地域（若本章正文首次明确重要势力格局或地盘归属，可在 worldUpdates 中登记）",
     "",
     "【当前结构化数值资源账本（有增减变动时请复用精确 key 填入 ledgerUpdates，勿再重复写进 canonicalFactsAdd[number] 或 coreFactsAdd）】",
     existingLedgerResources,

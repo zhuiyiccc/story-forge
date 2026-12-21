@@ -2087,4 +2087,311 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(bibleAfter.styleGuideMarkdown).toContain("网文爽文重塑版");
     expect(bibleAfter.config.style.narrativeMode).toBe("high_payoff");
   });
+
+  it("supports Writer Briefing, editable foreshadowing/timeline ledgers, and transparent AI context preview & pinning", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-writer-briefing-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "briefing-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // 1. GET /memory includes itemCustody, chapterSummaries & contextPin
+    const memRes = await app.request("/api/novels/briefing-book/memory");
+    expect(memRes.status).toBe(200);
+    const memData = (await memRes.json()) as {
+      itemCustody: Array<{ displayName: string }>;
+      chapterSummaries: Array<{ chapterNumber: number }>;
+      contextPin: { includeWorldLedger: boolean };
+    };
+    expect(Array.isArray(memData.itemCustody)).toBe(true);
+    expect(memData.chapterSummaries.length).toBeGreaterThan(0);
+    expect(memData.contextPin.includeWorldLedger).toBe(true);
+
+    // 2. GET /briefing returns structured Markdown snapshot
+    const briefRes = await app.request("/api/novels/briefing-book/briefing");
+    expect(briefRes.status).toBe(200);
+    const briefData = (await briefRes.json()) as { markdown: string; completedChapters: number };
+    expect(briefData.markdown).toContain("当前创作态势简报");
+    expect(briefData.markdown).toContain("全书关键物品与归属总表");
+
+    // 3. PUT /foreshadowing persists manual edits
+    const fsPutRes = await app.request("/api/novels/briefing-book/foreshadowing", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        foreshadowing: [
+          {
+            id: "fs_001",
+            plantedChapter: 1,
+            summary: "冷库第四箱货单的隐藏签收人",
+            clues: ["签收栏被墨水涂抹"],
+            status: "hinted",
+          },
+        ],
+      }),
+    });
+    expect(fsPutRes.status).toBe(200);
+
+    // 4. PUT /timeline persists writer timeline adjustments
+    const tlPutRes = await app.request("/api/novels/briefing-book/timeline", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        timeline: {
+          currentDay: 5,
+          timeOfDay: "傍晚",
+          seasonOrDate: "初冬",
+          recentEvents: [{ chapter: 1, day: 1, event: "核验箱单" }],
+        },
+      }),
+    });
+    expect(tlPutRes.status).toBe(200);
+
+    // 5. PUT /context-pin & POST /context-preview reflect writer selections and token totals
+    const pinPutRes = await app.request("/api/novels/briefing-book/context-pin", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contextPin: {
+          pinnedFactionIds: [],
+          excludedFactionIds: [],
+          pinnedCharacterIds: [],
+          excludedCharacterIds: [],
+          pinnedFactIds: [],
+          excludedFactIds: [],
+          pinnedForeshadowingIds: ["fs_001"],
+          pinnedHistoryChapters: [1],
+          includeWorldBible: false,
+          includeStyleGuide: true,
+          includeWorldLedger: true,
+          includeNumericLedger: true,
+          includePreviousChapterTail: true,
+          recentSummariesCount: 4,
+          customBriefingNote: "请重点承接第四箱货单签收人线索。",
+          updatedAt: "",
+        },
+      }),
+    });
+    expect(pinPutRes.status).toBe(200);
+
+    const previewRes = await app.request("/api/novels/briefing-book/context-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewData = (await previewRes.json()) as {
+      preview: {
+        existingSections: Array<{ id: string; enabled: boolean; content: string }>;
+        upcomingSections: Array<{ id: string; content: string }>;
+        totals: { totalTokens: number; existingTokens: number; upcomingTokens: number };
+      };
+    };
+    expect(previewData.preview.totals.totalTokens).toBeGreaterThan(0);
+    const wb = previewData.preview.existingSections.find((s) => s.id === "world_bible");
+    expect(wb?.enabled).toBe(false);
+    const dir = previewData.preview.upcomingSections.find((s) => s.id === "director_notes");
+    expect(dir?.content).toContain("第四箱货单签收人线索");
+  });
+
+  it("supports creating manual chapters, AI context-aware continuation, and batch ingest-state", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-cowrite-phase2-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "cowrite-book");
+
+    const mockGateway: LLMGateway = {
+      complete: async (req): Promise<LLMCallResult> => {
+        if (req.role === "archivist") {
+          return {
+            content: JSON.stringify({
+              chapterSummary: {
+                summary: "陈砚在新建章节中查出冷库秘密通道。",
+                keyEvents: ["发现冷库秘密通道"],
+                unresolvedThreads: ["通道尽头通向何处"],
+              },
+              characterUpdates: [],
+              newCharacters: [],
+              newForeshadowing: [],
+              foreshadowingUpdates: [],
+              worldUpdates: {
+                factionsUpsert: [
+                  {
+                    id: "fac_smuggler",
+                    name: "暗港冷链帮",
+                    stance: "hostile",
+                    territory: "地下冷库通道",
+                    powerLevel: "地下走私网",
+                    notes: "第2章首次暴露据点",
+                    lastUpdatedVolume: 1,
+                  },
+                ],
+              },
+              timelineAdvance: { daysElapsed: 0, newTimeOfDay: "深夜" },
+            }),
+            model: "mock-chat",
+            promptTokens: 250,
+            completionTokens: 120,
+            cacheHitTokens: 0,
+            cacheMissTokens: 250,
+            costUsd: 0.0004,
+            latencyMs: 5,
+          };
+        }
+        return {
+          content: "陈砚把强光手电压低半寸，光束扫过冷库铁门底缝里那道新蹭出的油渍。",
+          model: "mock-chat",
+          promptTokens: 320,
+          completionTokens: 45,
+          cacheHitTokens: 0,
+          cacheMissTokens: 320,
+          costUsd: 0.0004,
+          latencyMs: 5,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 320,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 45,
+        estimatedCostUsd: 0.0004,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      gatewayFactory: () => mockGateway,
+    });
+
+    // 1. AI context-aware continuation for a new Chapter 2 draft
+    const contRes = await app.request("/api/novels/cowrite-book/chapters/2/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "冷库暗道",
+        currentBody: "雾气沿着铁门往下沉，陈砚停住脚步。",
+        mode: "paragraph",
+        writerIntent: "用手电发现铁门底缝的油渍线索",
+      }),
+    });
+    expect(contRes.status).toBe(200);
+    const contData = (await contRes.json()) as {
+      ok: boolean;
+      continuation: string;
+      contextTokensEstimate: number;
+    };
+    expect(contData.ok).toBe(true);
+    expect(contData.continuation).toContain("强光手电");
+    expect(contData.contextTokensEstimate).toBeGreaterThan(0);
+
+    // 2. Create Chapter 2 manually via POST /chapters
+    const createRes = await app.request("/api/novels/cowrite-book/chapters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "冷库暗道",
+        body: `雾气沿着铁门往下沉，陈砚停住脚步。\n\n${contData.continuation}`,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { ok: boolean; chapterNumber: number };
+    expect(created.ok).toBe(true);
+    expect(created.chapterNumber).toBe(2);
+
+    // 3. Batch ingest existing chapters 1..2 via POST /ingest-state
+    const ingestRes = await app.request("/api/novels/cowrite-book/ingest-state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromChapter: 1, toChapter: 2 }),
+    });
+    expect(ingestRes.status).toBe(202);
+
+    // Wait briefly for the async mock ingest job to complete
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 30));
+      const ov = (await (await app.request("/api/novels/cowrite-book")).json()) as {
+        job: { status: string } | null;
+      };
+      if (!ov.job || ov.job.status !== "running") break;
+    }
+
+    const memAfter = (await (await app.request("/api/novels/cowrite-book/memory")).json()) as {
+      worldLedger: { factions: Array<{ name: string }> };
+    };
+    expect(memAfter.worldLedger.factions.some((f) => f.name === "暗港冷链帮")).toBe(true);
+  });
+
+  it("supports editing Previously-On chapter summaries and running 0-Token consistency checks", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-phase3-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "phase3-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // 1. Edit Chapter 1 Previously-On summary
+    const sumRes = await app.request("/api/novels/phase3-book/summaries/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: "陈砚核验三号泊位冷库箱单，确认少了一箱精密轴承并锁定暗账线索。",
+        keyEvents: ["核验冷库箱单", "锁定精密轴承失踪"],
+        unresolvedThreads: ["第四箱轴承去向"],
+        endingState: "陈砚在雨夜冷库外盯紧了翡翠航运的货车。",
+      }),
+    });
+    expect(sumRes.status).toBe(200);
+    const sumData = (await sumRes.json()) as {
+      ok: boolean;
+      summary: { summary: string; endingState?: string };
+    };
+    expect(sumData.ok).toBe(true);
+    expect(sumData.summary.endingState).toContain("翡翠航运的货车");
+
+    // 2. Seed a dead character to verify live 0-Token consistency check catches conflicts
+    await app.request("/api/novels/phase3-book/characters", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        characters: [
+          {
+            id: "char_dead_guard",
+            name: "赵老栓",
+            gender: "male",
+            aliases: [],
+            role: "minor",
+            status: "dead",
+            location: "三号泊位",
+            personalityCore: "老实",
+            speechStyle: "木讷",
+            voiceSamples: ["“锁好了。”"],
+            currentGoal: "无",
+            inventory: [],
+            archivedItems: ["三号冷库旧铜钥"],
+            coreFacts: [],
+            knownFacts: [],
+            relationships: {},
+            lastAppearedChapter: 1,
+          },
+        ],
+      }),
+    });
+
+    const checkRes = await app.request("/api/novels/phase3-book/chapters/1/consistency-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        body: "赵老栓推门走进来冷笑说道：“东西我收下了。”随后他掏出三号冷库旧铜钥丢在桌上。",
+      }),
+    });
+    expect(checkRes.status).toBe(200);
+    const checkData = (await checkRes.json()) as {
+      ok: boolean;
+      report: { verdict: string; issues: Array<{ code: string }> };
+    };
+    expect(checkData.ok).toBe(true);
+    expect(checkData.report.verdict).toBe("CONFLICT");
+    expect(checkData.report.issues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(["dead_character_acting", "archived_item_used"]),
+    );
+  });
 });

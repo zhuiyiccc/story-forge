@@ -5,11 +5,18 @@ import type {
   ChapterDetail,
   ChapterDiffRecord,
   ChapterIllustrationInfo,
+  ChapterListItem,
   CharacterItem,
+  ConsistencyCheckReportData,
+  ContextPinConfigData,
+  ContextPreviewPayload,
+  ContinueWritingMode,
+  ContinueWritingResponse,
   DefaultModelProfile,
   DirectorNoteItem,
   FolderConflictPolicy,
   FolderScanResult,
+  ForeshadowingItem,
   GlobalImageSettingsPayload,
   GlobalProvidersPayload,
   GlobalTtsSettingsPayload,
@@ -18,6 +25,7 @@ import type {
   ImportedNovelResult,
   InlineRewriteAction,
   InlineRewriteResponse,
+  ItemCustodyEntryItem,
   JobSnapshot,
   LibrarySettingsInfo,
   LintReport,
@@ -520,6 +528,81 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  createChapter: (
+    slug: string,
+    payload: { chapterNumber?: number; title: string; body: string },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      chapterNumber: number;
+      title: string;
+      wordCount: number;
+      lintReport: LintReport;
+    }>(`/api/novels/${encodeURIComponent(slug)}/chapters`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  continueChapter: (
+    slug: string,
+    num: number,
+    payload: {
+      title?: string;
+      currentBody: string;
+      mode: ContinueWritingMode;
+      writerIntent?: string;
+    },
+  ) =>
+    requestJson<ContinueWritingResponse>(
+      `/api/novels/${encodeURIComponent(slug)}/chapters/${num}/continue`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  ingestExistingState: (
+    slug: string,
+    payload?: {
+      fromChapter?: number;
+      toChapter?: number;
+      resetLedgerBeforeIngest?: boolean;
+    },
+  ) =>
+    requestJson<{ job: JobSnapshot }>(`/api/novels/${encodeURIComponent(slug)}/ingest-state`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  saveChapterSummary: (
+    slug: string,
+    num: number,
+    payload: {
+      title?: string;
+      summary: string;
+      keyEvents: string[];
+      unresolvedThreads: string[];
+      closingScenePattern?: string;
+      endingState?: string;
+    },
+  ) =>
+    requestJson<{ ok: boolean; summary: ChapterListItem }>(
+      `/api/novels/${encodeURIComponent(slug)}/summaries/${num}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  checkChapterConsistency: (slug: string, num: number, body?: string) =>
+    requestJson<{ ok: boolean; report: ConsistencyCheckReportData }>(
+      `/api/novels/${encodeURIComponent(slug)}/chapters/${num}/consistency-check`,
+      {
+        method: "POST",
+        body: JSON.stringify(body !== undefined ? { body } : {}),
+      },
+    ),
+
   inlineRewriteChapter: (
     slug: string,
     num: number,
@@ -667,11 +750,67 @@ export const api = {
 
   getMemory: (slug: string) => requestJson<MemoryPayload>(`/api/novels/${slug}/memory`),
 
+  getBriefing: (slug: string) =>
+    requestJson<{
+      markdown: string;
+      itemCustody: ItemCustodyEntryItem[];
+      completedChapters: number;
+      totalWords: number;
+    }>(`/api/novels/${encodeURIComponent(slug)}/briefing`),
+
   saveCharacters: (slug: string, characters: CharacterItem[]) =>
     requestJson<{ ok: boolean }>(`/api/novels/${slug}/characters`, {
       method: "PUT",
       body: JSON.stringify({ characters }),
     }),
+
+  saveForeshadowing: (slug: string, foreshadowing: ForeshadowingItem[]) =>
+    requestJson<{ ok: boolean; foreshadowing: ForeshadowingItem[] }>(
+      `/api/novels/${encodeURIComponent(slug)}/foreshadowing`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ foreshadowing }),
+      },
+    ),
+
+  saveTimeline: (slug: string, timeline: NovelOverview["timeline"]) =>
+    requestJson<{ ok: boolean; timeline: NovelOverview["timeline"] }>(
+      `/api/novels/${encodeURIComponent(slug)}/timeline`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ timeline }),
+      },
+    ),
+
+  getContextPin: (slug: string) =>
+    requestJson<{ contextPin: ContextPinConfigData }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-pin`,
+    ),
+
+  saveContextPin: (slug: string, contextPin: ContextPinConfigData) =>
+    requestJson<{ ok: boolean; contextPin: ContextPinConfigData }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-pin`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ contextPin }),
+      },
+    ),
+
+  previewContext: (
+    slug: string,
+    payload?: {
+      targetChapter?: number;
+      pinConfig?: ContextPinConfigData;
+      directorNote?: string;
+    },
+  ) =>
+    requestJson<{ preview: ContextPreviewPayload }>(
+      `/api/novels/${encodeURIComponent(slug)}/context-preview`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
 
   startRun: (
     slug: string,

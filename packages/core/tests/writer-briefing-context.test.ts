@@ -1,0 +1,782 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FileSystemNovelRepository,
+  StoryOrchestrator,
+  assembleTransparentContextPreview,
+  buildItemCustodyLedger,
+  buildWriterBriefingMarkdown,
+  checkChapterConsistency,
+  continueWritingWithContext,
+  createDefaultContextPinConfig,
+  createDefaultNovelConfig,
+  mergeChapterStateDiff,
+  type BookOutline,
+  type CanonicalFact,
+  type ChapterBeats,
+  type ChapterSummary,
+  type CharacterState,
+  type ForeshadowingItem,
+  type LLMCallResult,
+  type LLMGateway,
+  type StateExtractionDiff,
+  type TimelineState,
+  type VolumeOutline,
+  type WorldLedger,
+} from "../src/index.js";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+function makeFixtureData() {
+  const characters: CharacterState[] = [
+    {
+      id: "char_chen",
+      name: "陈砚",
+      gender: "male",
+      aliases: [],
+      role: "protagonist",
+      status: "alive",
+      faction: "海港调查署",
+      location: "三号泊位冷库",
+      personalityCore: "冷静克制、重证据链",
+      speechStyle: "短句直截了当",
+      voiceSamples: ["“先把箱单和封条对上。”"],
+      currentGoal: "查清冷链暗账与幕后保护伞",
+      inventory: ["三号泊位原始箱单", "便携强光手电"],
+      archivedItems: ["临时通行证"],
+      coreFacts: ["父亲曾任雾港老舵手"],
+      knownFacts: ["邵家栋暗中拖延理赔"],
+      relationships: { 邵家栋: "表面配合实则防备" },
+      lastAppearedChapter: 3,
+    },
+    {
+      id: "char_shao",
+      name: "邵家栋",
+      gender: "male",
+      aliases: [],
+      role: "antagonist",
+      status: "alive",
+      faction: "翡翠航运",
+      location: "港口办公楼",
+      personalityCore: "笑面虎、老谋深算",
+      speechStyle: "官腔客套带软钉子",
+      voiceSamples: ["“流程没走完，谁也开不了库门。”"],
+      currentGoal: "拖延调查直到货船离港",
+      inventory: ["翡翠航运秘钥"],
+      archivedItems: [],
+      coreFacts: [],
+      knownFacts: ["三号泊位昨晚停电四十分钟"],
+      relationships: { 陈砚: "眼中钉" },
+      lastAppearedChapter: 3,
+    },
+  ];
+
+  const worldLedger: WorldLedger = {
+    currentStage: "雾港三号码头调查阶段",
+    protagonistTier: "海港调查署高级调查员",
+    powerLadderSummary: "基层调查员 → 署长 → 省港总署",
+    factions: [
+      {
+        id: "fac_bureau",
+        name: "海港调查署",
+        stance: "ally",
+        territory: "雾港北区",
+        powerLevel: "地方执法机构",
+        notes: "内部存在信息泄露隐患",
+        lastUpdatedVolume: 1,
+      },
+      {
+        id: "fac_jade",
+        name: "翡翠航运",
+        stance: "hostile",
+        territory: "三号泊位及冷链仓",
+        powerLevel: "垄断航运巨头",
+        notes: "疑似涉入冷链走私",
+        lastUpdatedVolume: 1,
+      },
+    ],
+    regions: [
+      {
+        id: "reg_berth3",
+        name: "三号泊位冷库",
+        controller: "翡翠航运",
+        status: "封控核查中",
+        notes: "停电期间监控缺失",
+      },
+    ],
+    resources: [
+      {
+        key: "invest_budget",
+        label: "暗访经费",
+        owner: "陈砚",
+        unit: "万元",
+        current: 12,
+        occupied: 3,
+        max: 15,
+        aliases: ["经费"],
+        notes: "需凭票核销",
+        lastUpdatedChapter: 3,
+      },
+    ],
+    updatedAtVolume: 1,
+  };
+
+  const canonicalFacts: CanonicalFact[] = [
+    {
+      id: "cf_001",
+      category: "item_custody",
+      fact: "三号泊位原始箱单目前由陈砚贴身保管",
+      sourceChapter: 1,
+      status: "active",
+      pinned: true,
+      entities: ["陈砚", "三号泊位原始箱单"],
+    },
+    {
+      id: "cf_002",
+      category: "timeline",
+      fact: "货船将在第三天午夜前离港",
+      sourceChapter: 2,
+      status: "active",
+      entities: ["货船"],
+    },
+  ];
+
+  const foreshadowing: ForeshadowingItem[] = [
+    {
+      id: "fs_001",
+      plantedChapter: 1,
+      summary: "失踪的第四箱轴承去向不明",
+      clues: ["箱单显示共四箱，冷库实点仅三箱"],
+      status: "open",
+      targetResolveVolume: 1,
+    },
+  ];
+
+  const timeline: TimelineState = {
+    currentDay: 2,
+    timeOfDay: "深夜",
+    seasonOrDate: "深秋",
+    recentEvents: [{ chapter: 2, day: 2, event: "三号泊位停电四十分钟" }],
+  };
+
+  const summaries: ChapterSummary[] = [
+    {
+      chapterNumber: 1,
+      volumeNumber: 1,
+      title: "三箱轴承",
+      wordCount: 3000,
+      openingType: "action",
+      endingType: "hook",
+      conflictPattern: "现场核验",
+      summary: "陈砚在三号泊位查出少了一箱轴承，拿到原始箱单。",
+      keyEvents: ["发现箱单异常"],
+      unresolvedThreads: ["第四箱去向"],
+    },
+    {
+      chapterNumber: 2,
+      volumeNumber: 1,
+      title: "停电四十分钟",
+      wordCount: 3200,
+      openingType: "dialogue",
+      endingType: "reveal",
+      conflictPattern: "停电交锋",
+      summary: "冷库突发停电，陈砚察觉邵家栋故意拖延。",
+      keyEvents: ["冷库停电"],
+      unresolvedThreads: ["监控缺口"],
+    },
+    {
+      chapterNumber: 3,
+      volumeNumber: 1,
+      title: "暗账底单",
+      wordCount: 3100,
+      openingType: "detail",
+      endingType: "hook",
+      conflictPattern: "暗账对质",
+      summary: "陈砚锁定翡翠航运秘钥线索，准备夜探档案室。",
+      keyEvents: ["锁定秘钥线索"],
+      unresolvedThreads: ["夜探档案室"],
+      endingState: "陈砚站在档案室外走廊，听见门内传来脚步声。",
+    },
+  ];
+
+  const bookOutline: BookOutline = {
+    premise: "海港调查员追查冷链暗账",
+    theme: "真相与代价",
+    protagonistArc: "从独行调查员成长为掀翻保护伞的执灯者",
+    endingAnchor: "彻底捣毁走私网络并公之于众",
+    volumes: [
+      {
+        volumeNumber: 1,
+        title: "雾港暗流",
+        chapterRange: [1, 15],
+        goal: "查清三号泊位走私链",
+        climax: "夜袭货轮截取底账",
+        keyTurningPoint: "发现总署内鬼",
+      },
+    ],
+  };
+
+  const volumeOutline: VolumeOutline = {
+    volumeNumber: 1,
+    title: "雾港暗流",
+    mainConflict: "陈砚与翡翠航运的生死博弈",
+    milestones: [
+      { targetChapter: 5, event: "夺取秘钥打开暗账", mustResolveForeshadowing: ["fs_001"] },
+    ],
+    chapterSketches: [
+      {
+        chapterNumber: 4,
+        workingTitle: "档案室门后",
+        summary: "陈砚潜入档案室与内应碰头，截获出货清单。",
+        conflictPattern: "潜入截获",
+      },
+    ],
+  };
+
+  return {
+    characters,
+    worldLedger,
+    canonicalFacts,
+    foreshadowing,
+    timeline,
+    summaries,
+    bookOutline,
+    volumeOutline,
+  };
+}
+
+describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Composer", () => {
+  it("updates factions, regions and protagonist tier per chapter via mergeChapterStateDiff", () => {
+    const fx = makeFixtureData();
+    const beats: ChapterBeats = {
+      chapterNumber: 4,
+      volumeNumber: 1,
+      title: "档案室门后",
+      povCharacter: "陈砚",
+      openingType: "action",
+      endingType: "hook",
+      emotionalBeat: "payoff",
+      conflictPattern: "潜入截获",
+      featuredCharacters: ["char_chen", "char_shao"],
+      beats: [
+        {
+          order: 1,
+          sceneLocation: "档案室",
+          characters: ["陈砚"],
+          action: "截获账册并揭露港口巡防队倒戈",
+          delta: "势力格局改写",
+        },
+      ],
+      doNotRecap: [],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [2800, 3500],
+    };
+
+    const diff: StateExtractionDiff = {
+      chapterSummary: {
+        summary: "陈砚在档案室拿到新账册，港口巡防队表态转向支持调查署。",
+        keyEvents: ["巡防队转盟"],
+        unresolvedThreads: [],
+      },
+      characterUpdates: [],
+      newCharacters: [],
+      newForeshadowing: [],
+      foreshadowingUpdates: [],
+      worldUpdates: {
+        currentStage: "雾港全港清查阶段",
+        protagonistTier: "专案组负责人",
+        factionsUpsert: [
+          {
+            id: "fac_patrol",
+            name: "港口巡防队",
+            stance: "ally",
+            territory: "外港防波堤",
+            powerLevel: "武装巡逻队",
+            notes: "第4章正式倒向调查署",
+            lastUpdatedVolume: 1,
+          },
+          {
+            id: "fac_jade",
+            name: "翡翠航运",
+            stance: "hostile",
+            territory: "三号泊位及冷链仓",
+            powerLevel: "垄断航运巨头",
+            notes: "已失去巡防队掩护",
+            lastUpdatedVolume: 1,
+          },
+        ],
+        regionsUpsert: [
+          {
+            id: "reg_berth3",
+            name: "三号泊位冷库",
+            controller: "海港调查署联合巡防队",
+            status: "已接管",
+            notes: "完成封存",
+          },
+        ],
+      },
+      timelineAdvance: {
+        daysElapsed: 0,
+        newTimeOfDay: "凌晨",
+      },
+    };
+
+    const merged = mergeChapterStateDiff({
+      chapterNumber: 4,
+      volumeNumber: 1,
+      wordCount: 3100,
+      beats,
+      diff,
+      characters: fx.characters,
+      foreshadowing: fx.foreshadowing,
+      canonicalFacts: fx.canonicalFacts,
+      timeline: fx.timeline,
+      worldLedger: fx.worldLedger,
+    });
+
+    expect(merged.worldLedger.currentStage).toBe("雾港全港清查阶段");
+    expect(merged.worldLedger.protagonistTier).toBe("专案组负责人");
+    expect(merged.worldLedger.factions.find((f) => f.id === "fac_patrol")?.stance).toBe("ally");
+    expect(merged.worldLedger.factions.find((f) => f.id === "fac_jade")?.notes).toContain(
+      "失去巡防队掩护",
+    );
+    expect(merged.worldLedger.regions.find((r) => r.id === "reg_berth3")?.controller).toBe(
+      "海港调查署联合巡防队",
+    );
+  });
+
+  it("aggregates book-wide item custody and generates compact Writer Briefing Markdown", () => {
+    const fx = makeFixtureData();
+    const itemLedger = buildItemCustodyLedger(fx.characters, fx.canonicalFacts);
+
+    const manifestItem = itemLedger.find((i) => i.displayName === "三号泊位原始箱单");
+    expect(manifestItem).toBeDefined();
+    expect(manifestItem?.activeCount).toBe(1);
+    expect(manifestItem?.holders[0]?.characterName).toBe("陈砚");
+    expect(manifestItem?.relatedFacts.length).toBeGreaterThan(0);
+
+    const archivedPass = itemLedger.find((i) => i.displayName === "临时通行证");
+    expect(archivedPass?.activeCount).toBe(0);
+    expect(archivedPass?.archivedCount).toBe(1);
+
+    const md = buildWriterBriefingMarkdown({
+      title: "雾港暗账",
+      genre: "都市悬疑",
+      completedChapters: 3,
+      targetTotalChapters: 30,
+      totalWords: 9300,
+      timeline: fx.timeline,
+      worldLedger: fx.worldLedger,
+      characters: fx.characters,
+      canonicalFacts: fx.canonicalFacts,
+      foreshadowing: fx.foreshadowing,
+      chapterSummaries: fx.summaries,
+      volumeSummaries: [],
+    });
+
+    expect(md).toContain("当前势力格局与地域版图");
+    expect(md).toContain("翡翠航运");
+    expect(md).toContain("暗访经费");
+    expect(md).toContain("三号泊位原始箱单");
+    expect(md).toContain("陈砚");
+    expect(md).toContain("失踪的第四箱轴承去向不明");
+  });
+
+  it("assembles transparent context preview respecting pins, exclusions & token accounting", () => {
+    const fx = makeFixtureData();
+    const pin = {
+      ...createDefaultContextPinConfig(),
+      excludedFactionIds: ["fac_bureau"],
+      pinnedCharacterIds: ["char_shao"],
+      pinnedHistoryChapters: [1],
+      recentSummariesCount: 1,
+      includeWorldBible: false,
+      customBriefingNote: "本章必须交代第四箱轴承的去向线索。",
+    };
+
+    const preview = assembleTransparentContextPreview({
+      targetChapter: 4,
+      volumeNumber: 1,
+      worldBible: "# 世界观\n雾港是北方不冻港。",
+      styleGuide: "# 文风\n克制冷峻。",
+      bookOutline: fx.bookOutline,
+      volumeOutline: fx.volumeOutline,
+      volumeSummaries: [],
+      worldLedger: fx.worldLedger,
+      timeline: fx.timeline,
+      characters: fx.characters,
+      foreshadowing: fx.foreshadowing,
+      canonicalFacts: fx.canonicalFacts,
+      allChapterSummaries: fx.summaries,
+      previousChapterTail: "走廊尽头的灯闪烁了一下，门锁发出轻响。",
+      pinConfig: pin,
+    });
+
+    expect(preview.totals.totalTokens).toBeGreaterThan(0);
+    expect(preview.totals.existingTokens).toBeGreaterThan(0);
+    expect(preview.totals.upcomingTokens).toBeGreaterThan(0);
+
+    const worldBibleSec = preview.existingSections.find((s) => s.id === "world_bible");
+    expect(worldBibleSec?.enabled).toBe(false);
+    expect(worldBibleSec?.estimatedTokens).toBe(0);
+
+    const worldLedgerSec = preview.existingSections.find((s) => s.id === "world_ledger");
+    expect(worldLedgerSec?.content).toContain("- 翡翠航运");
+    expect(worldLedgerSec?.content).not.toContain("- 海港调查署");
+
+    const prevArcSec = preview.existingSections.find((s) => s.id === "previous_story_arc");
+    expect(prevArcSec?.content).toContain("[钉选]第1章《三箱轴承》");
+    expect(prevArcSec?.content).toContain("第3章《暗账底单》");
+    expect(prevArcSec?.content).not.toContain("第2章《停电四十分钟》");
+
+    const directorSec = preview.upcomingSections.find((s) => s.id === "director_notes");
+    expect(directorSec?.content).toContain("本章必须交代第四箱轴承的去向线索");
+  });
+
+  it("persists ContextPinConfig via FileSystemNovelRepository", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-ctx-pin-"));
+    tempDirs.push(tmpDir);
+    const repo = new FileSystemNovelRepository(tmpDir);
+    await repo.initStructure();
+
+    const defaultPin = await repo.readContextPinConfig();
+    expect(defaultPin.includeWorldLedger).toBe(true);
+    expect(defaultPin.recentSummariesCount).toBe(6);
+
+    await repo.writeContextPinConfig({
+      ...defaultPin,
+      pinnedFactionIds: ["fac_jade"],
+      pinnedHistoryChapters: [1, 3],
+      recentSummariesCount: 4,
+      customBriefingNote: "聚焦冷库走私线",
+    });
+
+    const reloaded = await repo.readContextPinConfig();
+    expect(reloaded.pinnedFactionIds).toEqual(["fac_jade"]);
+    expect(reloaded.pinnedHistoryChapters).toEqual([1, 3]);
+    expect(reloaded.recentSummariesCount).toBe(4);
+    expect(reloaded.customBriefingNote).toBe("聚焦冷库走私线");
+    expect(reloaded.updatedAt).toBeTruthy();
+  });
+
+  it("ingests existing chapters incrementally to extract factions, characters, items & summaries", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-ingest-"));
+    tempDirs.push(tmpDir);
+    const repo = new FileSystemNovelRepository(tmpDir);
+    await repo.initStructure();
+
+    const cfg = createDefaultNovelConfig({
+      slug: "ingest-demo",
+      title: "雾港旧稿",
+      genre: "都市悬疑",
+      premise: "导入的两章存量旧稿，需要自动沉淀势力、人物与物品账本。",
+      targetTotalChapters: 12,
+      chaptersPerVolume: 6,
+    });
+    await repo.writeConfig(cfg);
+    await repo.writeWorldBible("# 世界观\n雾港是北方深水港。");
+    await repo.writeStyleGuide("# 文风\n冷峻干脆。");
+    await repo.writeBookOutline({
+      premise: cfg.premise,
+      theme: "真相",
+      protagonistArc: "成长",
+      endingAnchor: "落定",
+      volumes: [
+        {
+          volumeNumber: 1,
+          title: "第一卷",
+          chapterRange: [1, 12],
+          goal: "查案",
+          climax: "对峙",
+          keyTurningPoint: "揭露",
+        },
+      ],
+    });
+    await repo.writeCharacters([]);
+    await repo.writeForeshadowing([]);
+    await repo.writeCanonicalFacts([]);
+    await repo.writeDirectorNotes([]);
+    await repo.writeTimeline({
+      currentDay: 1,
+      timeOfDay: "清晨",
+      seasonOrDate: "深秋",
+      recentEvents: [],
+    });
+    await repo.writeChapterSummaries([]);
+    await repo.writeVolumeSummaries([]);
+    await repo.writeRunState({
+      currentChapter: 3,
+      currentStage: "OUTLINE",
+      completedChapters: 2,
+      rewriteAttempt: 0,
+      usage: {
+        totalPromptTokens: 0,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 0,
+        estimatedCostUsd: 0,
+      },
+      updatedAt: new Date().toISOString(),
+    });
+    await repo.writeChapterText(1, "冷库初查", "陈砚拿着原始箱单走进三号泊位冷库，查出翡翠航运少了一箱轴承。");
+    await repo.writeChapterText(2, "港务对峙", "邵家栋带着港口保安堵住大门，陈砚亮出调查署搜查令压场。");
+    await repo.saveSnapshot(0);
+
+    let callIdx = 0;
+    const mockGateway: LLMGateway = {
+      complete: async (): Promise<LLMCallResult> => {
+        callIdx += 1;
+        const diff: StateExtractionDiff =
+          callIdx === 1
+            ? {
+                chapterSummary: {
+                  summary: "陈砚核验三号泊位冷库箱单，发现翡翠航运少了一箱轴承。",
+                  keyEvents: ["陈砚拿到原始箱单"],
+                  unresolvedThreads: ["失踪轴承去向"],
+                  endingState: "陈砚守在冷库门口等待封条核查。",
+                },
+                characterUpdates: [],
+                newCharacters: [
+                  {
+                    id: "char_chen",
+                    name: "陈砚",
+                    gender: "male",
+                    aliases: [],
+                    role: "protagonist",
+                    status: "alive",
+                    faction: "海港调查署",
+                    location: "三号泊位冷库",
+                    personalityCore: "冷静重证",
+                    speechStyle: "短句直给",
+                    voiceSamples: ["“箱单少了一箱。”"],
+                    currentGoal: "查清冷库缺货真相",
+                    inventory: ["原始箱单"],
+                    knownFacts: ["冷库少了一箱轴承"],
+                    coreFacts: [],
+                    relationships: {},
+                  },
+                ],
+                newForeshadowing: [
+                  { summary: "失踪轴承的真正流向", clues: ["箱单与实盘差一箱"], targetResolveVolume: 1 },
+                ],
+                foreshadowingUpdates: [],
+                worldUpdates: {
+                  currentStage: "三号泊位封查阶段",
+                  factionsUpsert: [
+                    {
+                      id: "fac_jade",
+                      name: "翡翠航运",
+                      stance: "hostile",
+                      territory: "三号泊位",
+                      powerLevel: "垄断航运商",
+                      notes: "冷库账目异常",
+                      lastUpdatedVolume: 1,
+                    },
+                  ],
+                },
+                timelineAdvance: { daysElapsed: 0, newTimeOfDay: "上午" },
+              }
+            : {
+                chapterSummary: {
+                  summary: "邵家栋带人阻挠调查，陈砚亮出搜查令反压。",
+                  keyEvents: ["陈砚亮出搜查令"],
+                  unresolvedThreads: [],
+                  endingState: "邵家栋被迫让开冷库通道。",
+                },
+                characterUpdates: [
+                  {
+                    id: "char_chen",
+                    inventoryAdd: ["调查署搜查令"],
+                    inventoryRemove: [],
+                    knownFactsAdd: ["邵家栋试图阻挠开库"],
+                    relationshipUpdates: { 邵家栋: "正面交锋" },
+                  },
+                ],
+                newCharacters: [],
+                newForeshadowing: [],
+                foreshadowingUpdates: [],
+                timelineAdvance: { daysElapsed: 0, newTimeOfDay: "中午" },
+              };
+        return {
+          content: JSON.stringify(diff),
+          model: "mock-chat",
+          promptTokens: 300,
+          completionTokens: 150,
+          cacheHitTokens: 0,
+          cacheMissTokens: 300,
+          costUsd: 0.0005,
+          latencyMs: 5,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: callIdx * 300,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: callIdx * 150,
+        estimatedCostUsd: callIdx * 0.0005,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const orchestrator = new StoryOrchestrator(repo, mockGateway);
+    const result = await orchestrator.ingestExistingChapters({
+      fromChapter: 1,
+      toChapter: 2,
+      resetLedgerBeforeIngest: true,
+    });
+
+    expect(result.processedChapters).toBe(2);
+    expect(result.totalFactions).toBe(1);
+    expect(result.totalCharacters).toBe(1);
+    expect(result.totalItems).toBe(2);
+
+    const savedChars = await repo.readCharacters();
+    expect(savedChars[0]?.inventory).toEqual(expect.arrayContaining(["原始箱单", "调查署搜查令"]));
+    const savedLedger = await repo.readWorldLedger();
+    expect(savedLedger.factions[0]?.name).toBe("翡翠航运");
+    const savedSummaries = await repo.readChapterSummaries();
+    expect(savedSummaries).toHaveLength(2);
+    expect(savedSummaries[0]?.summary).toContain("翡翠航运少了一箱轴承");
+  });
+
+  it("continues writing with existing world state & saved ContextPinConfig", async () => {
+    const fx = makeFixtureData();
+    let capturedPrompt = "";
+    const mockGateway: LLMGateway = {
+      complete: async (req): Promise<LLMCallResult> => {
+        capturedPrompt = req.messages.map((m) => m.content).join("\n");
+        return {
+          content:
+            "<think>先核对箱单与人物持有物</think>\n# 第4章 档案室门后\n\n陈砚没有退，反手扣开便携强光手电，光柱直刺门缝后那道黑影。",
+          model: "mock-chat",
+          promptTokens: 400,
+          completionTokens: 80,
+          cacheHitTokens: 0,
+          cacheMissTokens: 400,
+          costUsd: 0.0006,
+          latencyMs: 5,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 400,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 80,
+        estimatedCostUsd: 0.0006,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const res = await continueWritingWithContext({
+      gateway: mockGateway,
+      chapterNumber: 4,
+      volumeNumber: 1,
+      chapterTitle: "档案室门后",
+      currentBody: "走廊尽头的白炽灯闪了一下，门锁发出咔哒轻响。",
+      mode: "paragraph",
+      writerIntent: "让陈砚用随身强光手电照向门后黑影",
+      worldBible: "# 世界观\n雾港暗账。",
+      styleGuide: "# 文风\n冷峻干脆。",
+      bookOutline: fx.bookOutline,
+      volumeOutline: fx.volumeOutline,
+      volumeSummaries: [],
+      worldLedger: fx.worldLedger,
+      timeline: fx.timeline,
+      characters: fx.characters,
+      foreshadowing: fx.foreshadowing,
+      canonicalFacts: fx.canonicalFacts,
+      allChapterSummaries: fx.summaries,
+      previousChapterTail: "陈砚站在档案室外走廊。",
+      pinConfig: {
+        ...createDefaultContextPinConfig(),
+        excludedFactionIds: ["fac_bureau"],
+        customBriefingNote: "注意强光手电一直在陈砚右袋里。",
+      },
+    });
+
+    expect(res.continuation).not.toContain("<think>");
+    expect(res.continuation).not.toContain("# 第4章");
+    expect(res.continuation).toContain("便携强光手电");
+    expect(res.contextTokensEstimate).toBeGreaterThan(0);
+    expect(capturedPrompt).toContain("翡翠航运");
+    expect(capturedPrompt).toContain("注意强光手电一直在陈砚右袋里");
+    expect(capturedPrompt).toContain("让陈砚用随身强光手电照向门后黑影");
+  });
+
+  it("audits prose with 0-Token consistency checker (dead actor, archived item, wrong holder, fallen faction, numeric mismatch & memory exemption)", () => {
+    const fx = makeFixtureData();
+    fx.characters.push({
+      id: "char_oldzhou",
+      name: "老周",
+      gender: "male",
+      aliases: [],
+      role: "supporting",
+      status: "dead",
+      location: "雾港公墓",
+      personalityCore: "稳重",
+      speechStyle: "慢条斯理",
+      voiceSamples: ["“账对不上就别签。”"],
+      currentGoal: "无",
+      inventory: [],
+      archivedItems: [],
+      coreFacts: [],
+      knownFacts: [],
+      relationships: {},
+      lastAppearedChapter: 1,
+    });
+    fx.worldLedger.factions.push({
+      id: "fac_oldguild",
+      name: "黑潮帮",
+      stance: "fallen",
+      territory: "旧码头",
+      powerLevel: "已瓦解",
+      notes: "已被彻底剿灭",
+      lastUpdatedVolume: 1,
+    });
+
+    // Clean prose mentioning dead character only in memory context -> CLEAN
+    const cleanReport = checkChapterConsistency({
+      chapterNumber: 4,
+      body: "陈砚想起已故的老周当年说过的话，低头翻开手里的三号泊位原始箱单，决定今晚核查暗访经费（剩余12万元，上限15万元）。",
+      characters: fx.characters,
+      worldLedger: fx.worldLedger,
+    });
+    expect(cleanReport.verdict).toBe("CLEAN");
+    expect(cleanReport.issues).toHaveLength(0);
+
+    // Prose containing multiple real ledger conflicts
+    const conflictBody = [
+      "老周冷笑一声说道：“今晚谁也别想走。”",
+      "陈砚伸手从兜里掏出临时通行证晃了晃。",
+      "邵家栋冷着脸掏出便携强光手电照向墙壁。",
+      "黑潮帮下令封锁整个外港码头。",
+      "陈砚算了一笔暗访经费：上限15万元，占用3万元，可用9万元。",
+    ].join("\n\n");
+
+    const conflictReport = checkChapterConsistency({
+      chapterNumber: 4,
+      body: conflictBody,
+      characters: fx.characters,
+      worldLedger: fx.worldLedger,
+    });
+
+    expect(conflictReport.verdict).toBe("CONFLICT");
+    expect(conflictReport.score).toBeLessThan(60);
+    const codes = conflictReport.issues.map((i) => i.code);
+    expect(codes).toContain("dead_character_acting");
+    expect(codes).toContain("archived_item_used");
+    expect(codes).toContain("wrong_item_holder");
+    expect(codes).toContain("fallen_faction_active");
+    expect(codes).toContain("numeric_ledger_mismatch");
+  });
+});

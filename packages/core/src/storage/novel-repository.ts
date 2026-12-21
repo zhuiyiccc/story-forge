@@ -9,6 +9,7 @@ import {
   ChapterReviewLogSchema,
   ChapterSummarySchema,
   CharacterStateSchema,
+  ContextPinConfigSchema,
   DirectorNoteSchema,
   ForeshadowingItemSchema,
   NovelConfigSchema,
@@ -27,6 +28,7 @@ import {
   type ChapterReviewLog,
   type ChapterSummary,
   type CharacterState,
+  type ContextPinConfig,
   type DirectorNote,
   type ForeshadowingItem,
   type NovelConfig,
@@ -40,6 +42,7 @@ import {
   type WorldLedger,
 } from "../schemas/index.js";
 import { z } from "zod";
+import { createDefaultContextPinConfig } from "../core/context-composer.js";
 import { createEmptyStyleReferenceProfile } from "../core/style-reference.js";
 import { createEmptyWorldLedger } from "../core/world-ledger.js";
 import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
@@ -153,6 +156,9 @@ export interface NovelRepository {
 
   readWorldLedger(): Promise<WorldLedger>;
   writeWorldLedger(ledger: WorldLedger): Promise<void>;
+
+  readContextPinConfig(): Promise<ContextPinConfig>;
+  writeContextPinConfig(config: ContextPinConfig): Promise<void>;
 
   readChapterText(chapterNumber: number): Promise<string | null>;
   writeChapterText(chapterNumber: number, title: string, body: string): Promise<void>;
@@ -567,6 +573,24 @@ export class FileSystemNovelRepository implements NovelRepository {
     const validated = WorldLedgerSchema.parse(ledger);
     await atomicWrite(
       this.p("state", "world-ledger.json"),
+      JSON.stringify(validated, null, 2) + "\n",
+    );
+  }
+
+  async readContextPinConfig(): Promise<ContextPinConfig> {
+    const filePath = this.p("state", "context-pin.json");
+    if (!(await fileExists(filePath))) return createDefaultContextPinConfig();
+    const raw = await fs.readFile(filePath, "utf8");
+    return ContextPinConfigSchema.parse(JSON.parse(raw));
+  }
+
+  async writeContextPinConfig(config: ContextPinConfig): Promise<void> {
+    const validated = ContextPinConfigSchema.parse({
+      ...config,
+      updatedAt: new Date().toISOString(),
+    });
+    await atomicWrite(
+      this.p("state", "context-pin.json"),
       JSON.stringify(validated, null, 2) + "\n",
     );
   }

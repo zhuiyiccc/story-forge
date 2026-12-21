@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Download, PanelLeftClose, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, PanelLeftClose, Plus, X } from "lucide-react";
 import { api } from "../../api";
 import type { ChapterListItem } from "../../types";
 import type { ReaderPalette } from "./readerTheme";
@@ -175,6 +175,7 @@ export interface ReaderTocDesktopSidebarProps {
   palette: ReaderPalette;
   onToggleTocDesktop: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
+  onCreateChapter?: () => void;
 }
 
 export function ReaderTocDesktopSidebar({
@@ -188,6 +189,7 @@ export function ReaderTocDesktopSidebar({
   palette,
   onToggleTocDesktop,
   onSelectChapter,
+  onCreateChapter,
 }: ReaderTocDesktopSidebarProps) {
   return (
     <aside
@@ -242,6 +244,18 @@ export function ReaderTocDesktopSidebar({
             </button>
           </div>
         </div>
+        {!isOffline && onCreateChapter && (
+          <div className={`border-b px-2.5 py-2 ${palette.border}`}>
+            <button
+              type="button"
+              onClick={onCreateChapter}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新建第 {chapters.length + 1} 章（手写/共创）
+            </button>
+          </div>
+        )}
         <ReaderTocList
           chapters={chapters}
           selectedChapter={selectedChapter}
@@ -267,6 +281,7 @@ export interface ReaderTocMobileDrawerProps {
   palette: ReaderPalette;
   onClose: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
+  onCreateChapter?: () => void;
 }
 
 export function ReaderTocMobileDrawer({
@@ -280,6 +295,7 @@ export function ReaderTocMobileDrawer({
   palette,
   onClose,
   onSelectChapter,
+  onCreateChapter,
 }: ReaderTocMobileDrawerProps) {
   if (!open) return null;
   return (
@@ -293,6 +309,21 @@ export function ReaderTocMobileDrawer({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto">
+          {!isOffline && onCreateChapter && (
+            <div className={`border-b p-2.5 ${palette.border}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateChapter();
+                  onClose();
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                新建第 {chapters.length + 1} 章（手写/共创）
+              </button>
+            </div>
+          )}
           <ReaderTocList
             chapters={chapters}
             selectedChapter={selectedChapter}

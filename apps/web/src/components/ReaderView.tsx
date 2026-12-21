@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Bookmark,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CloudDownload,
+  Compass,
   Edit3,
   FileCheck2,
   GitCompareArrows,
@@ -14,6 +17,8 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightOpen,
+  Plus,
   RefreshCw,
   Save,
   Search,
@@ -41,6 +46,7 @@ import {
 import type {
   ChapterDetail,
   ChapterListItem,
+  ConsistencyCheckReportData,
   FontSize,
   LintReport,
   ReadingProgress,
@@ -62,6 +68,8 @@ import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { ReaderAudioBar } from "./reader/ReaderAudioBar";
 import { InlineRewriteModal } from "./reader/InlineRewriteModal";
 import { VoiceCastModal } from "./reader/VoiceCastModal";
+import { WriterStateSidebar } from "./reader/WriterStateSidebar";
+import { CoWriteAssistDock } from "./reader/CoWriteAssistDock";
 
 interface ReaderViewProps {
   slug: string;
@@ -79,6 +87,7 @@ interface ReaderViewProps {
   fontSize: FontSize;
   onFontSizeChange: (f: FontSize) => void;
   onChapterEdited: () => void;
+  onOpenBriefing?: () => void;
 }
 
 export function ReaderView({
@@ -97,6 +106,7 @@ export function ReaderView({
   fontSize,
   onFontSizeChange,
   onChapterEdited,
+  onOpenBriefing,
 }: ReaderViewProps) {
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -121,6 +131,17 @@ export function ReaderView({
   const [revising, setRevising] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [justManualSaved, setJustManualSaved] = useState(false);
+  const [creatingChapter, setCreatingChapter] = useState(false);
+  const [newChapterTitle, setNewChapterTitle] = useState("");
+  const [newChapterBody, setNewChapterBody] = useState("");
+  const [creatingBusy, setCreatingBusy] = useState(false);
+  const [writerIntent, setWriterIntent] = useState("");
+  const [showStateSidebar, setShowStateSidebar] = useState(false);
+  const [stateSidebarNonce, setStateSidebarNonce] = useState(0);
+  const [consistencyChecking, setConsistencyChecking] = useState(false);
+  const [consistencyReport, setConsistencyReport] = useState<ConsistencyCheckReportData | null>(
+    null,
+  );
 
   // New reader capabilities: search, diff, chapter illustrations, TTS audio mode
   const [showSearchModal, setShowSearchModal] = useState(false);
@@ -889,14 +910,95 @@ export function ReaderView({
     }
   };
 
-  if (chapters.length === 0) {
+  const nextNewChapterNum = useMemo(
+    () => chapters.reduce((m, c) => Math.max(m, c.chapterNumber), 0) + 1,
+    [chapters],
+  );
+
+  const openNewChapterComposer = () => {
+    setEditing(false);
+    setShowReviseBox(false);
+    setCreatingChapter(true);
+    setNewChapterTitle(`第${nextNewChapterNum}章`);
+    setNewChapterBody("");
+    setWriterIntent("");
+    setSaveMessage(null);
+    setConsistencyReport(null);
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+      setShowStateSidebar(true);
+    }
+  };
+
+  const handleRunConsistencyCheck = async () => {
+    const chNum = creatingChapter ? nextNewChapterNum : detail?.chapterNumber ?? selectedChapter;
+    const liveBody = creatingChapter
+      ? newChapterBody
+      : editing
+        ? editBody
+        : detail?.body ?? "";
+    if (!liveBody.trim()) {
+      setSaveMessage("当前章节正文为空，请先输入文字再执行账本一致性体检。");
+      return;
+    }
+    setConsistencyChecking(true);
+    try {
+      const res = await api.checkChapterConsistency(slug, chNum, liveBody);
+      setConsistencyReport(res.report);
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConsistencyChecking(false);
+    }
+  };
+
+  const handleCreateNewChapter = async () => {
+    if (!newChapterTitle.trim() || !newChapterBody.trim()) {
+      setSaveMessage("请填写新章节标题与正文内容。");
+      return;
+    }
+    setCreatingBusy(true);
+    setSaveMessage(null);
+    try {
+      const res = await api.createChapter(slug, {
+        chapterNumber: nextNewChapterNum,
+        title: newChapterTitle.trim(),
+        body: newChapterBody.trim(),
+      });
+      setCreatingChapter(false);
+      setEditLint(res.lintReport);
+      setJustManualSaved(true);
+      setSaveMessage(
+        `已创建第 ${res.chapterNumber} 章《${res.title}》（${res.wordCount} 字 · Linter ${res.lintReport.score}/100）。建议点击右侧按钮将本章人物/势力/物品变动同步至记忆账本。`,
+      );
+      setStateSidebarNonce((n) => n + 1);
+      onChapterEdited();
+      onSelectChapter(res.chapterNumber);
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingBusy(false);
+    }
+  };
+
+  if (chapters.length === 0 && !creatingChapter) {
     return (
       <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
         <FileCheck2 className="mb-3 h-10 w-10 text-stone-400" />
         <p className="text-base font-medium text-stone-700">《{title}》尚未生成章节</p>
         <p className="mt-1 text-sm text-stone-500">
-          切换到「自动创作」标签页，点击「开始生成」即可边生成边实时追更阅读。
+          你可以直接手写/AI 共创第 1 章，或切换到「自动创作」标签页按大纲自动生成。
         </p>
+        {!isOffline && (
+          <button
+            type="button"
+            onClick={openNewChapterComposer}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-amber-700"
+          >
+            <Plus className="h-4 w-4" />
+            手写 / 共创第 1 章
+          </button>
+        )}
       </div>
     );
   }
@@ -915,7 +1017,11 @@ export function ReaderView({
         cachedChapterSet={cachedChapterSet}
         palette={palette}
         onToggleTocDesktop={toggleTocDesktop}
-        onSelectChapter={navigateToChapter}
+        onSelectChapter={(num, chTitle) => {
+          setCreatingChapter(false);
+          navigateToChapter(num, chTitle);
+        }}
+        onCreateChapter={openNewChapterComposer}
       />
 
       {/* Main Reading Area */}
@@ -1135,6 +1241,30 @@ export function ReaderView({
 
             {!isOffline && (
               <>
+                {onOpenBriefing && (
+                  <button
+                    type="button"
+                    onClick={onOpenBriefing}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border}`}
+                    title="打开完整作家态势总览与 AI 上下文编排"
+                  >
+                    <Compass className="h-3.5 w-3.5 text-amber-600" />
+                    <span className="hidden sm:inline">态势</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowStateSidebar((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                    showStateSidebar ? "bg-amber-600 text-white border-amber-600" : ""
+                  }`}
+                  title="在编辑器右侧展开/收起实时态势速查栏（势力/人物物品/伏笔/前情）"
+                >
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">态势栏</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setShowReviseBox((v) => !v)}
@@ -1149,7 +1279,16 @@ export function ReaderView({
 
                 <button
                   type="button"
-                  onClick={() => setEditing((v) => !v)}
+                  onClick={() => {
+                    setCreatingChapter(false);
+                    setEditing((v) => {
+                      const next = !v;
+                      if (next && typeof window !== "undefined" && window.innerWidth >= 1024) {
+                        setShowStateSidebar(true);
+                      }
+                      return next;
+                    });
+                  }}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
                     editing ? "bg-amber-500 text-white border-amber-500" : ""
                   }`}
@@ -1170,6 +1309,29 @@ export function ReaderView({
               <ShieldCheck className="h-3.5 w-3.5" />
               <span>质检</span>
             </button>
+
+            {!isOffline && (
+              <button
+                type="button"
+                disabled={consistencyChecking}
+                onClick={() => void handleRunConsistencyCheck()}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                  consistencyReport?.verdict === "CONFLICT"
+                    ? "border-rose-400 bg-rose-500/10 text-rose-700"
+                    : consistencyReport?.verdict === "WARNING"
+                      ? "border-amber-400 bg-amber-500/10 text-amber-800"
+                      : ""
+                }`}
+                title="0-Token 核对当前正文与人物状态/物品归属/势力/数值账本是否存在冲突"
+              >
+                {consistencyChecking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                )}
+                <span className="hidden md:inline">冲突体检</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1192,6 +1354,67 @@ export function ReaderView({
                 <X className="h-3 w-3" />
                 清除高亮
               </button>
+            </div>
+          )}
+
+          {consistencyReport && (
+            <div
+              data-testid="consistency-report-banner"
+              className={`mb-4 rounded-2xl border p-4 text-xs ${
+                consistencyReport.verdict === "CLEAN"
+                  ? "border-emerald-300 bg-emerald-50/90 text-emerald-950"
+                  : consistencyReport.verdict === "WARNING"
+                    ? "border-amber-300 bg-amber-50/90 text-amber-950"
+                    : "border-rose-300 bg-rose-50/90 text-rose-950"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold">
+                  {consistencyReport.verdict === "CLEAN" ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  )}
+                  0-Token 账本一致性体检：{consistencyReport.verdict}（{consistencyReport.score}/100）
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] opacity-75">
+                    核对 {consistencyReport.checkedStats.charactersChecked} 人物 ·{" "}
+                    {consistencyReport.checkedStats.activeItemsChecked} 活跃物 ·{" "}
+                    {consistencyReport.checkedStats.factionsChecked} 势力 ·{" "}
+                    {consistencyReport.checkedStats.numericResourcesChecked} 数值槽
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConsistencyReport(null)}
+                    className="rounded p-0.5 opacity-70 hover:opacity-100"
+                    aria-label="关闭冲突体检结果"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              {consistencyReport.issues.length === 0 ? (
+                <p className="mt-1.5 text-[11px]">
+                  未发现已故角色出场、已归档道具误用、持有人错位、覆灭势力误动或数值守恒冲突。
+                </p>
+              ) : (
+                <ul className="mt-2.5 space-y-2">
+                  {consistencyReport.issues.map((iss, idx) => (
+                    <li
+                      key={idx}
+                      className="rounded-xl bg-white/90 p-2.5 text-[11px] text-stone-800 ring-1 ring-stone-200"
+                    >
+                      <div className="font-semibold">
+                        [{iss.severity === "error" ? "冲突" : "提醒"} · 第 {iss.paragraphIndex + 1} 段 ·{" "}
+                        {iss.entityName}] {iss.detail}
+                      </div>
+                      <div className="mt-0.5 text-stone-500">摘录：{iss.snippet}</div>
+                      <div className="mt-0.5 text-amber-800">建议：{iss.suggestion}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -1265,7 +1488,65 @@ export function ReaderView({
             </form>
           )}
 
-          {loading ? (
+          {creatingChapter ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                    作家共创写作台 · 新建第 {nextNewChapterNum} 章
+                  </span>
+                </div>
+                <span className={`text-xs ${palette.muted}`}>
+                  当前约 {newChapterBody.replace(/\s+/g, "").length} 字
+                </span>
+              </div>
+              <input
+                value={newChapterTitle}
+                onChange={(e) => setNewChapterTitle(e.target.value)}
+                placeholder="输入新章节标题，例如：夜探档案室"
+                className={`w-full rounded-xl border px-4 py-2.5 text-lg font-bold ${palette.border} ${palette.card}`}
+              />
+              <textarea
+                rows={18}
+                value={newChapterBody}
+                onChange={(e) => setNewChapterBody(e.target.value)}
+                placeholder="在这里直接撰写本章正文，或在下方使用「AI 带上下文续写」基于当前势力格局、人物物品与前情共同推进……"
+                className={`reader-serif w-full rounded-xl border p-4 text-base leading-8 ${palette.border} ${palette.card}`}
+              />
+              <CoWriteAssistDock
+                slug={slug}
+                chapterNumber={nextNewChapterNum}
+                chapterTitle={newChapterTitle || `第${nextNewChapterNum}章`}
+                currentBody={newChapterBody}
+                writerIntent={writerIntent}
+                onChangeWriterIntent={setWriterIntent}
+                onAppendContinuation={(text) =>
+                  setNewChapterBody((prev) =>
+                    prev.trim() ? `${prev.trim()}\n\n${text.trim()}` : text.trim(),
+                  )
+                }
+                palette={palette}
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreatingChapter(false)}
+                  className={`rounded-lg border px-4 py-2 text-sm ${palette.border}`}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingBusy || !newChapterTitle.trim() || !newChapterBody.trim()}
+                  onClick={() => void handleCreateNewChapter()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  {creatingBusy ? "保存新章节中..." : `保存第 ${nextNewChapterNum} 章`}
+                </button>
+              </div>
+            </div>
+          ) : loading ? (
             <div className={`py-20 text-center text-sm ${palette.muted}`}>正在加载章节正文...</div>
           ) : detail ? (
             editing ? (
@@ -1276,10 +1557,24 @@ export function ReaderView({
                   className={`w-full rounded-xl border px-4 py-2.5 text-lg font-bold ${palette.border} ${palette.card}`}
                 />
                 <textarea
-                  rows={22}
+                  rows={20}
                   value={editBody}
                   onChange={(e) => setEditBody(e.target.value)}
                   className={`reader-serif w-full rounded-xl border p-4 text-base leading-8 ${palette.border} ${palette.card}`}
+                />
+                <CoWriteAssistDock
+                  slug={slug}
+                  chapterNumber={detail.chapterNumber}
+                  chapterTitle={editTitle || detail.title}
+                  currentBody={editBody}
+                  writerIntent={writerIntent}
+                  onChangeWriterIntent={setWriterIntent}
+                  onAppendContinuation={(text) =>
+                    setEditBody((prev) =>
+                      prev.trim() ? `${prev.trim()}\n\n${text.trim()}` : text.trim(),
+                    )
+                  }
+                  palette={palette}
                 />
                 <div className="flex justify-end gap-2">
                   <button
@@ -1507,6 +1802,25 @@ export function ReaderView({
         </article>
       </div>
 
+      {/* Live Writer State Reference Sidebar (Desktop sticky right pane / Mobile overlay) */}
+      {showStateSidebar && !isOffline && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:bg-transparent">
+          <WriterStateSidebar
+            slug={slug}
+            palette={palette}
+            refreshNonce={stateSidebarNonce}
+            onClose={() => setShowStateSidebar(false)}
+            onOpenFullBriefing={onOpenBriefing}
+            onInsertReference={
+              editing || creatingChapter
+                ? (snippet) =>
+                    setWriterIntent((prev) => (prev.trim() ? `${prev.trim()}；${snippet}` : snippet))
+                : undefined
+            }
+          />
+        </div>
+      )}
+
       {/* Review & Beats Inspector Drawer (also pinned independently on wide screens) */}
       {showInspector && detail && (
         <ReaderInspectorDrawer
@@ -1529,7 +1843,11 @@ export function ReaderView({
         cachedChapterSet={cachedChapterSet}
         palette={palette}
         onClose={() => setShowTocMobile(false)}
-        onSelectChapter={navigateToChapter}
+        onSelectChapter={(num, chTitle) => {
+          setCreatingChapter(false);
+          navigateToChapter(num, chTitle);
+        }}
+        onCreateChapter={openNewChapterComposer}
       />
 
       {/* Floating Audio / TTS Player Bar */}

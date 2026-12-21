@@ -627,6 +627,7 @@ export function App() {
             fontSize={fontSize}
             onFontSizeChange={handleFontSizeChange}
             onChapterEdited={() => void refreshOverview(selectedSlug)}
+            onOpenBriefing={() => setActiveTab("memory")}
           />
         </ErrorBoundary>
       ) : isOffline ? (

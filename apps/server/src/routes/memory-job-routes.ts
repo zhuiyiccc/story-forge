@@ -5,9 +5,17 @@ import {
   CanonicalFactSchema,
   ChapterBeatsSchema,
   CharacterStateSchema,
+  ContextPinConfigSchema,
   DirectorNoteScopeSchema,
+  ForeshadowingItemSchema,
   StoryOrchestrator,
+  TimelineStateSchema,
   WorldLedgerSchema,
+  assembleTransparentContextPreview,
+  buildItemCustodyLedger,
+  buildWriterBriefingMarkdown,
+  checkChapterConsistency,
+  resolveActiveDirectorNotes,
 } from "@story-forge/core";
 import type { BufferedEvent } from "../job-manager.js";
 import { validateSlug, type ServerRouteContext } from "./context.js";
@@ -37,6 +45,25 @@ const RollbackBodySchema = z.object({
   targetChapter: z.number().int().min(0),
 });
 
+const IngestStateBodySchema = z.object({
+  fromChapter: z.number().int().min(1).optional(),
+  toChapter: z.number().int().min(1).optional(),
+  resetLedgerBeforeIngest: z.boolean().default(false),
+});
+
+const UpdateChapterSummaryBodySchema = z.object({
+  title: z.string().min(1).max(120).optional(),
+  summary: z.string().min(1).max(600),
+  keyEvents: z.array(z.string().min(1)).min(1).max(8),
+  unresolvedThreads: z.array(z.string()).default([]),
+  closingScenePattern: z.string().max(80).optional(),
+  endingState: z.string().max(300).optional(),
+});
+
+const ConsistencyCheckBodySchema = z.object({
+  body: z.string().optional(),
+});
+
 export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): void {
   const { jobs, makeGateway, extendingSlugs } = ctx;
 
@@ -53,9 +80,11 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       directorNotes,
       timeline,
       audits,
+      chapterSummaries,
       volumeSummaries,
       sagaSummaries,
       worldLedger,
+      contextPin,
       snapshotChapters,
     ] = await Promise.all([
       repo.readCharacters(),
@@ -64,9 +93,11 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       repo.readDirectorNotes(),
       repo.readTimeline(),
       repo.listAuditReports(),
+      repo.readChapterSummaries(),
       repo.readVolumeSummaries(),
       repo.readSagaSummaries(),
       repo.readWorldLedger(),
+      repo.readContextPinConfig(),
       repo.listSnapshotChapters(),
     ]);
 
@@ -77,11 +108,316 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       directorNotes,
       timeline,
       audits,
+      chapterSummaries,
       volumeSummaries,
       sagaSummaries,
       worldLedger,
+      contextPin,
+      itemCustody: buildItemCustodyLedger(characters, canonicalFacts),
       snapshotChapters,
     });
+  });
+
+  // 9a-1. Writer Briefing Markdown & Item Custody Snapshot
+  app.get("/api/novels/:slug/briefing", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [
+      config,
+      runState,
+      timeline,
+      worldLedger,
+      characters,
+      canonicalFacts,
+      foreshadowing,
+      chapterSummaries,
+      volumeSummaries,
+    ] = await Promise.all([
+      repo.readConfig(),
+      repo.readRunState(),
+      repo.readTimeline(),
+      repo.readWorldLedger(),
+      repo.readCharacters(),
+      repo.readCanonicalFacts(),
+      repo.readForeshadowing(),
+      repo.readChapterSummaries(),
+      repo.readVolumeSummaries(),
+    ]);
+
+    const totalWords = chapterSummaries.reduce((acc, s) => acc + s.wordCount, 0);
+    const markdown = buildWriterBriefingMarkdown({
+      title: config.title,
+      genre: config.genre,
+      completedChapters: runState.completedChapters,
+      targetTotalChapters: config.targetTotalChapters,
+      totalWords,
+      timeline,
+      worldLedger,
+      characters,
+      canonicalFacts,
+      foreshadowing,
+      chapterSummaries,
+      volumeSummaries,
+    });
+
+    return c.json({
+      markdown,
+      itemCustody: buildItemCustodyLedger(characters, canonicalFacts),
+      completedChapters: runState.completedChapters,
+      totalWords,
+    });
+  });
+
+  // 9a-3. Save Foreshadowing Ledger
+  app.put("/api/novels/:slug/foreshadowing", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改伏笔账本" }, 409);
+    }
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = z
+      .object({ foreshadowing: z.array(ForeshadowingItemSchema) })
+      .safeParse(raw?.foreshadowing ? raw : { foreshadowing: raw });
+    if (!parsed.success) {
+      return c.json({ error: "伏笔账本校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeForeshadowing(parsed.data.foreshadowing);
+    return c.json({ ok: true, foreshadowing: parsed.data.foreshadowing });
+  });
+
+  // 9a-4. Save Timeline State
+  app.put("/api/novels/:slug/timeline", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改时间线" }, 409);
+    }
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = TimelineStateSchema.safeParse(raw?.timeline ?? raw);
+    if (!parsed.success) {
+      return c.json({ error: "时间线校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeTimeline(parsed.data);
+    return c.json({ ok: true, timeline: parsed.data });
+  });
+
+  // 9a-4b. Update a chapter's Previously-On summary (summary, keyEvents, unresolvedThreads, endingState)
+  app.put("/api/novels/:slug/summaries/:num", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再编辑前情摘要" }, 409);
+    }
+    const parsed = UpdateChapterSummaryBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "前情摘要校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const summaries = await repo.readChapterSummaries();
+    const idx = summaries.findIndex((s) => s.chapterNumber === num);
+    if (idx < 0) {
+      return c.json({ error: `第 ${num} 章摘要不存在` }, 404);
+    }
+
+    const prev = summaries[idx]!;
+    const updated = {
+      ...prev,
+      title: parsed.data.title?.trim() || prev.title,
+      summary: parsed.data.summary.trim(),
+      keyEvents: parsed.data.keyEvents.map((e) => e.trim()).filter(Boolean),
+      unresolvedThreads: parsed.data.unresolvedThreads.map((t) => t.trim()).filter(Boolean),
+      closingScenePattern:
+        parsed.data.closingScenePattern !== undefined
+          ? parsed.data.closingScenePattern.trim() || undefined
+          : prev.closingScenePattern,
+      endingState:
+        parsed.data.endingState !== undefined
+          ? parsed.data.endingState.trim() || undefined
+          : prev.endingState,
+    };
+    summaries[idx] = updated;
+    await repo.writeChapterSummaries(summaries);
+
+    const body = await repo.readChapterText(num);
+    if (body !== null) {
+      await repo.upsertChapterSearchIndex(num, updated.title, updated.summary, body);
+    }
+    return c.json({ ok: true, summary: updated });
+  });
+
+  // 9a-4c. 0-Token Ledger Consistency Conflict Check (works on saved chapter or live unsaved draft body)
+  app.post("/api/novels/:slug/chapters/:num/consistency-check", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const parsed = ConsistencyCheckBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "一致性体检参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [savedBody, characters, worldLedger, canonicalFacts, foreshadowing] = await Promise.all([
+      repo.readChapterText(num),
+      repo.readCharacters(),
+      repo.readWorldLedger(),
+      repo.readCanonicalFacts(),
+      repo.readForeshadowing(),
+    ]);
+
+    const bodyToCheck =
+      parsed.data.body !== undefined ? parsed.data.body : (savedBody ?? "");
+    if (!bodyToCheck.trim()) {
+      return c.json({ error: "章节正文为空，无法执行账本一致性体检" }, 400);
+    }
+
+    const report = checkChapterConsistency({
+      chapterNumber: num,
+      body: bodyToCheck,
+      characters,
+      worldLedger,
+      canonicalFacts,
+      foreshadowing,
+    });
+
+    return c.json({ ok: true, report });
+  });
+
+  // 9a-5. Read & Save Writer Context Pin Config
+  app.get("/api/novels/:slug/context-pin", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const contextPin = await repo.readContextPinConfig();
+    return c.json({ contextPin });
+  });
+
+  app.put("/api/novels/:slug/context-pin", async (c) => {
+    const slug = c.req.param("slug");
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = ContextPinConfigSchema.safeParse(raw?.contextPin ?? raw);
+    if (!parsed.success) {
+      return c.json({ error: "上下文编排配置校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    await repo.writeContextPinConfig(parsed.data);
+    const saved = await repo.readContextPinConfig();
+    return c.json({ ok: true, contextPin: saved });
+  });
+
+  // 9a-6. Transparent AI Context Preview (Existing Content vs Upcoming Plot + Token Budget)
+  app.post("/api/novels/:slug/context-preview", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const raw = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const [
+      config,
+      runState,
+      worldBible,
+      styleGuide,
+      styleReference,
+      bookOutline,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      timeline,
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      directorNotes,
+      allChapterSummaries,
+      savedPin,
+    ] = await Promise.all([
+      repo.readConfig(),
+      repo.readRunState(),
+      repo.readWorldBible(),
+      repo.readStyleGuide(),
+      repo.readStyleReference(),
+      repo.readBookOutline(),
+      repo.readVolumeSummaries(),
+      repo.readSagaSummaries(),
+      repo.readWorldLedger(),
+      repo.readTimeline(),
+      repo.readCharacters(),
+      repo.readForeshadowing(),
+      repo.readCanonicalFacts(),
+      repo.readDirectorNotes(),
+      repo.readChapterSummaries(),
+      repo.readContextPinConfig(),
+    ]);
+
+    const requestedChapter =
+      typeof raw?.targetChapter === "number" &&
+      Number.isInteger(raw.targetChapter) &&
+      raw.targetChapter >= 1
+        ? raw.targetChapter
+        : runState.completedChapters + 1;
+    const volumeNumber = Math.floor((requestedChapter - 1) / Math.max(1, config.chaptersPerVolume)) + 1;
+
+    let effectivePin = savedPin;
+    if (raw?.pinConfig && typeof raw.pinConfig === "object") {
+      const parsedPin = ContextPinConfigSchema.safeParse(raw.pinConfig);
+      if (parsedPin.success) {
+        effectivePin = parsedPin.data;
+      }
+    }
+
+    const adHocNote =
+      typeof raw?.directorNote === "string" && raw.directorNote.trim()
+        ? raw.directorNote.trim()
+        : undefined;
+    const { text: directorDirectivesText } = resolveActiveDirectorNotes(
+      directorNotes,
+      requestedChapter,
+      volumeNumber,
+      adHocNote,
+    );
+
+    const [volumeOutline, beats, prevChapterBody] = await Promise.all([
+      repo.readVolumeOutline(volumeNumber),
+      repo.readChapterBeats(requestedChapter),
+      requestedChapter > 1 ? repo.readChapterText(requestedChapter - 1) : Promise.resolve(null),
+    ]);
+
+    const preview = assembleTransparentContextPreview({
+      targetChapter: requestedChapter,
+      volumeNumber,
+      worldBible,
+      styleGuide,
+      styleReference,
+      bookOutline,
+      volumeOutline,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      timeline,
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      allChapterSummaries,
+      previousChapterTail: prevChapterBody ? prevChapterBody.slice(-1200) : undefined,
+      beats,
+      directorDirectivesText,
+      narrativeMode: config.style.narrativeMode,
+      pinConfig: effectivePin,
+    });
+
+    return c.json({ preview });
   });
 
   // 9a-2. Save Living World & Faction Ledger
@@ -380,6 +716,57 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         };
       },
       1,
+    );
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 11e. Batch-ingest existing / imported chapters to summarize factions, characters, items, facts & plot arcs
+  app.post("/api/novels/:slug/ingest-state", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
+      return c.json({ error: "该小说已有正在运行的任务，请等待完成或暂停后再汇总" }, 409);
+    }
+    const parsed = IngestStateBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "汇总参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const existingChapters = await repo.listChapterNumbers();
+    if (existingChapters.length === 0) {
+      return c.json({ error: "当前书库没有已有章节可供提取汇总" }, 400);
+    }
+    const fromCh = parsed.data.fromChapter ?? existingChapters[0]!;
+    const toCh = parsed.data.toChapter ?? existingChapters[existingChapters.length - 1]!;
+    if (fromCh > toCh) {
+      return c.json({ error: "起始章号不能大于结束章号" }, 400);
+    }
+    const targetCount = existingChapters.filter((n) => n >= fromCh && n <= toCh).length;
+    if (targetCount === 0) {
+      return c.json({ error: `第 ${fromCh}–${toCh} 章范围内没有可提取的正文` }, 400);
+    }
+
+    const config = await repo.readConfig();
+    const snapshot = jobs.startJob(
+      slug,
+      "ingest",
+      async ({ signal, forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const res = await orchestrator.ingestExistingChapters({
+          fromChapter: fromCh,
+          toChapter: toCh,
+          resetLedgerBeforeIngest: parsed.data.resetLedgerBeforeIngest,
+          signal,
+          onEvent: emit,
+        });
+        return {
+          stoppedEarly: res.stoppedEarly,
+          message: `已汇总 ${res.processedChapters} 章（第 ${res.fromChapter}–${res.toChapter} 章）：沉淀 ${res.totalFactions} 势力、${res.totalCharacters} 人物、${res.totalItems} 活跃物品、${res.totalCanonicalFacts} 硬事实、${res.totalOpenForeshadowing} 未收伏笔`,
+        };
+      },
+      targetCount,
     );
     return c.json({ job: snapshot }, 202);
   });

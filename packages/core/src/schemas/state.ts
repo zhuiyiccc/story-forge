@@ -278,6 +278,7 @@ export const StateExtractionDiffSchema = z.object({
     )
     .optional(),
   ledgerUpdates: z.array(LedgerDeltaSchema).optional(),
+  worldUpdates: VolumeWorldProgressionSchema.optional(),
   timelineAdvance: z.object({
     daysElapsed: z.number().int().min(0).default(0),
     newTimeOfDay: z.string().min(1),
@@ -346,6 +347,27 @@ export const VoiceCastConfigSchema = z.object({
   characterVoices: z.record(z.string(), VoiceCastEntrySchema).default({}),
   updatedAt: z.string(),
 });
+
+export const ContextPinConfigSchema = z.object({
+  pinnedFactionIds: z.array(z.string().min(1)).default([]),
+  excludedFactionIds: z.array(z.string().min(1)).default([]),
+  pinnedCharacterIds: z.array(z.string().min(1)).default([]),
+  excludedCharacterIds: z.array(z.string().min(1)).default([]),
+  pinnedFactIds: z.array(z.string().min(1)).default([]),
+  excludedFactIds: z.array(z.string().min(1)).default([]),
+  pinnedForeshadowingIds: z.array(z.string().min(1)).default([]),
+  pinnedHistoryChapters: z.array(z.number().int().positive()).default([]),
+  includeWorldBible: z.boolean().default(true),
+  includeStyleGuide: z.boolean().default(true),
+  includeWorldLedger: z.boolean().default(true),
+  includeNumericLedger: z.boolean().default(true),
+  includePreviousChapterTail: z.boolean().default(true),
+  recentSummariesCount: z.number().int().min(0).max(20).default(6),
+  customBriefingNote: z.string().max(2000).default(""),
+  updatedAt: z.string().default(""),
+});
+
+export type ContextPinConfig = z.infer<typeof ContextPinConfigSchema>;
 
 export type StyleReferenceIntensity = z.infer<typeof StyleReferenceIntensitySchema>;
 export type StyleReferenceMetrics = z.infer<typeof StyleReferenceMetricsSchema>;

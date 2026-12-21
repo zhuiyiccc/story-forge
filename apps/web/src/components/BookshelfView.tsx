@@ -8,6 +8,7 @@ import {
   CloudDownload,
   CloudOff,
   Coins,
+  Compass,
   Cpu,
   FileUp,
   FolderOpen,
@@ -57,7 +58,7 @@ interface BookshelfViewProps {
   updater: AppUpdaterController;
   onRefresh: () => void;
   onOfflineCacheUpdated: () => void;
-  onSelectNovel: (slug: string, initialTab?: "reader" | "run") => void;
+  onSelectNovel: (slug: string, initialTab?: "reader" | "run" | "memory" | "bible") => void;
 }
 
 export function BookshelfView({
@@ -602,6 +603,17 @@ export function BookshelfView({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="flex items-center gap-1">
+                          {!isOffline && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectNovel(novel.slug, "memory")}
+                              className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                              title="打开作家态势总览（势力格局、人物物品与 AI 上下文编排）"
+                            >
+                              <Compass className="h-3 w-3" />
+                              态势总览
+                            </button>
+                          )}
                           {!isOffline && novel.completedChapters > 0 && (
                             <button
                               type="button"

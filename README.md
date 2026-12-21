@@ -6,13 +6,20 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.10.0 质量、超长篇架构、状态机硬门禁、全链路模式解耦与流式离线演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.11.0 质量、超长篇架构、状态机硬门禁、全链路模式解耦、流式离线与作家中心共创台演进记录）
 
 ---
 
-## 核心能力（v0.10.0）
+## 核心能力（v0.11.0）
 
-- **代码级硬数值账本、破局冷却锁、反派生命周期清算与记忆卫生门禁（v0.10.0 新增）**：
+- **作家中心 · 人机共创写作台（v0.11.0 新增）**：
+  - **作家态势总览（Writer's Briefing）与全书物品归属总表**：一屏汇总截至当前章的时间线（可内联修改）、主舞台与主角阶位、势力格局与控制地域、核心数值资源账本、**跨角色全书物品归属总表（支持登记新物品、一键跨角色转移与归档）**、核心人物态势、未回收伏笔与近期前情脉络，支持一键复制或导出紧凑 Markdown 简报；人物档案（含随身物/核心事实/认知边界/人际关系）、势力/地域/数值资源槽与伏笔账本全面支持作家直接增删改，且 `Archivist` 升级为**逐章实时更新势力格局与地域控制**。
+  - **透明 AI 上下文工作台（Context Composer）**：将 AI 实际看到的上下文清晰拆分为**「已有内容（世界快照 / 势力与地域 / 出场人物与物品 / 数值资源 / 硬事实 / 伏笔 / 前情摘要 / 钉选历史章 / 上章尾段）」**与**「接下来剧情（总纲 / 卷纲 / 细纲 / 导演指令）」**并实时估算 Token 分布；支持模块开关与势力/人物/硬事实/伏笔/历史章回的置顶与排除，持久化保存（`state/context-pin.json`）并真实控制 `Outliner / Writer / Critic / Co-Writer` 上下文，防 AI 忘前文编造虚构剧情，同时避免重读全文浪费 Token。
+  - **已有正文一键汇总建档（Existing Manuscript Ingestion）**：针对导入的存量草稿或手写多章正文，新增 `POST /api/novels/:slug/ingest-state` 异步任务与态势总览一键入口，按指定章节区间逐章提取沉淀势力格局、人物档案、随身物品、硬事实、伏笔与客观章摘要（支持断点快照与两段式安全暂停）。
+  - **作家双栏写作台 & AI 带上下文续写（Co-Writing Desk）**：支持直接**新建手写/共创章节**（`POST /api/novels/:slug/chapters`），编辑与新建章节时右侧常驻可折叠的**实时态势速查栏**（势力/人物物品/硬事实伏笔/前情随查随用，点击一键填入续写意图）；内嵌**AI 带上下文续写面板**（`续写下一段 / 续写下一小节 / 续写至本章收尾`），严格复用作家上下文置顶配置与既有世界状态。
+  - **可编辑分章前情脉络时间轴 & 0-Token 账本一致性冲突体检**：新增「前情脉络」视图支持直接修正每章客观摘要、关键事件、未解悬念与章末现场锚点并刷新 FTS5 索引；内置 0-Token 账本一致性体检引擎（支持已保存章节或编辑中实时草稿），毫秒级检测已故角色直接出场（豁免回忆语境）、失踪/被俘角色自由活动、已归档道具再使用、物品持有人错位、覆灭势力发号施令与数值守恒冲突。
+
+- **代码级硬数值账本、破局冷却锁、反派生命周期清算与记忆卫生门禁（v0.10.0）**：
   - **代码级硬数值账本与 0-Token 算术守恒门禁（`NumericLedger`）**：`WorldLedger` 新增结构化数值资源槽（支持普通余量与 `上限 = 占用 + 可用` 守恒池，兼容中文/阿拉伯数字），L3 细纲 `plannedLedgerDeltas` 在规划阶段前置拦截透支与守恒违规；由 TypeScript 确定性推算章前/章后唯一合法真值注入 `Writer / Critic / LineEditor`，并在 0-Token `StyleLinter` 新增 `ledger_math_mismatch`（`HARD_FAIL`）与 `LineEditor` 防算术退化守门，彻底杜绝模型心算错账或私编扣减项。
   - **破局机制滑动冷却锁与反派超限强制清算**：细纲引入 8 类 `ResolutionType` 破局机制枚举，基于近 4 章显式标签与历史文本特征自动锁定过热套路并拦截“换标签不换内容”的贴牌复读（单章 `DirectorNote` 可显式豁免）；反派角色新增阶位与退场状态机（`active → must_retire → retired`），挫败达上限即强制安排彻底下线清算（击杀/废黜/收押/换地图），终结小反派反复跳脸拉扯。
   - **记忆账本卫生治理、分卷章号硬对齐与卷末即时归档**：自动剥离 `coreFacts` 中混入的临时余额快照、将非实体账目/情报分流至 `knownFacts`、随身道具归属词与量词归一化去重、同指标 `number` 硬事实自动新替旧（`superseded`），短期 `timeline` 硬事实自动到期失效（`expired`，禁 `pinned`）；`Architect` 严格对齐各卷 `chapterRange`，且每卷末章提交当场归档 `VolumeSummary` 与更新 `WorldLedger`。

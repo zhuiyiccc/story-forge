@@ -1,6 +1,6 @@
-# 04. Story Forge 墨工坊 — 生成质量、超长篇架构与安全加固演进记录（v0.4 → v0.10.0）
+# 04. Story Forge 墨工坊 — 生成质量、超长篇架构与作家共创台演进记录（v0.4 → v0.11.0）
 
-本文档记录墨工坊从 `v0.4` 写作质量与导演共创体系，到 `v0.5–v0.7` 跨端视听工作台与百万字超长篇架构，`v0.7.1` 全链路安全与稳定性加固，`v0.8.0` 实时流式共创与真离线追更，`v0.9.0` 三档全链路模式解耦与纯读者防谜语引擎，再到 `v0.10.0` 代码级硬数值账本与状态机硬门禁升级的完整演进脉络。
+本文档记录墨工坊从 `v0.4` 写作质量与导演共创体系，到 `v0.5–v0.7` 跨端视听工作台与百万字超长篇架构，`v0.7.1` 全链路安全与稳定性加固，`v0.8.0` 实时流式共创与真离线追更，`v0.9.0` 三档全链路模式解耦与纯读者防谜语引擎，`v0.10.0` 代码级硬数值账本与状态机硬门禁，再到 `v0.11.0` 作家中心人机共创写作台全面升级的完整演进脉络。
 
 ---
 
@@ -117,3 +117,8 @@
    - **代码级硬数值账本与 0-Token 算术校验（`NumericLedger`）**：`WorldLedger` 引入结构化资源与守恒池（`max = occupied + current`），L3 细纲前置校验 `plannedLedgerDeltas`，TypeScript 确定性推算章前/章后唯一合法数值真值，`StyleLinter` 新增 `ledger_math_mismatch`（`HARD_FAIL`）与 `LineEditor` 防算术退化守门；
    - **破局机制冷却锁与反派超限清算门禁**：细纲 Zod 门禁落地 8 类 `ResolutionType` 近 4 章滑动冷却锁（含历史摘要推断与防贴牌复读检测，支持单章 `DirectorNote` 显式覆写）及反派生命周期状态机（`active → must_retire → retired`），并与 `ArcAuditor` 联动预警；
    - **记忆卫生治理、卷章硬对齐与卷末即时归档**：自动剥离 `coreFacts` 临时余额快照、分流非实体账目/情报至 `knownFacts`、归一化随身道具去重、同指标 `number` 硬事实自动新替旧、短期 `timeline` 硬事实自动到期 `expired`；`Architect` 强制对齐各卷 `chapterRange`，卷末章 `COMMIT` 当场归档 `VolumeSummary` 并写入快照。
+8. **v0.11.0（已完成）**：
+   - **作家态势总览、物品归属总表与逐章势力提取**：`Archivist` 与 `state-merger` 新增每章增量 `worldUpdates`，前端落地一屏式「作家态势总览」（支持复制/导出 Markdown 简报与跨角色物品登记/转移/归档），补齐人物、势力/地域/数值资源槽、伏笔与时间线的全面可编辑能力；
+   - **透明 AI 上下文工作台（`ContextComposer`）**：拆分展示「已有内容」与「接下来剧情」及估算 Token 占比，支持模块开关与实体/历史章回三态置顶/排除并持久化至 `state/context-pin.json`，真实驱动 `Outliner / Writer / Critic / Co-Writer`；
+   - **已有正文一键汇总建档与作家双栏写作台**：新增 `ingestExistingChapters` 批量增量提取任务（`POST /ingest-state`），支持直接新建手写章节（`POST /chapters`）、编辑区右侧实时态势速查栏与 AI 带上下文续写（`POST /chapters/:num/continue`）；
+   - **可编辑前情脉络时间轴与 0-Token 账本一致性体检**：支持作家直接修订每章客观前情摘要与章末现场锚点（`PUT /summaries/:num`），并新增 0-Token 一致性冲突体检（`POST /chapters/:num/consistency-check`）实时检测已故角色出场、已归档道具误用、持有人错位、覆灭势力误动与数值守恒冲突。

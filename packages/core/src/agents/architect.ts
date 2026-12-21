@@ -35,7 +35,7 @@ const PROPOSAL_BATCH_HINT = `{
       "id": "proposal_1",
       "angleLabel": "切入类别/风味标签(4-10字，彼此风格明显不同)",
       "suggestedTitle": "有辨识度的书名",
-      "suggestedGenre": "具体细分题材(如 乱世权谋西幻 / 暗黑成长奇幻 / 群像战火奇幻)",
+      "suggestedGenre": "具体细分题材(严格贴合用户创意，如 都市行业博弈 / 历史权谋 / 科幻探索 / 东方仙侠 / 情感成长 等)",
       "recommendedNarrativeMode": "engaging_plot | high_payoff | literary_suspense",
       "hookPitch": "一句话核心卖点与追读钩子(30-70字)",
       "worldFlavor": "世界局势、核心势力冲突与氛围气质(80-160字)",
@@ -96,11 +96,11 @@ const INITIAL_BUNDLE_HINT = `{
       "lastAppearedChapter": 0
     }
   ],
-  "initialTimeline": { "currentDay": 1, "timeOfDay": "清晨", "seasonOrDate": "深秋" },
+  "initialTimeline": { "currentDay": 1, "timeOfDay": "贴合开篇场景的时段(如 上午/黄昏/深夜)", "seasonOrDate": "贴合本书设定的季节、年份或纪元" },
   "initialWorldLedger": {
-    "currentStage": "开局主舞台名称与局面(如 边陲裂地/初入秩序)",
-    "protagonistTier": "主角开局实力/地位档位",
-    "powerLadderSummary": "世界实力或地位阶梯概览(可选)",
+    "currentStage": "开局主舞台名称与当前局面(贴合本书世界观)",
+    "protagonistTier": "主角开局身份、处境或能力层级",
+    "powerLadderSummary": "世界实力、职级或地位阶梯概览(可选)",
     "factions": [{ "id": "fac_1", "name": "势力名", "stance": "neutral | hostile | ally", "territory": "据点", "powerLevel": "实力描述", "notes": "当前动向", "lastUpdatedVolume": 1 }],
     "regions": [{ "id": "reg_1", "name": "地域名", "controller": "控制方", "status": "局势", "notes": "特征" }],
     "updatedAtVolume": 1

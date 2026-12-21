@@ -45,25 +45,29 @@ export const EmotionalBeatSchema = z.enum([
 ]);
 
 export const ResolutionTypeSchema = z.enum([
-  "force_suppression",    // 正面武力/硬实力碾压破局
-  "power_breakthrough",   // 临阵晋升/超凡新机制克制破局
-  "tactical_trap",        // 设局诱敌/地形暗算/反猎杀
-  "faction_leverage",     // 阵营借势/挑拨分兵/借刀压人
-  "evidence_rule_check",  // 铁证揭露/规则法条程序反将
-  "unseen_deterrence",    // 幕后异象/未知神威信息差震慑
-  "cost_sacrifice",       // 惨烈代价置换/断腕换命破局
-  "stealth_infiltration", // 潜行奇袭/暗度陈仓夺物转移
+  "force_suppression",      // 正面硬实力压制破局
+  "power_breakthrough",     // 能力/境界/技能突破破局
+  "tactical_trap",          // 设局反制/战术陷阱
+  "faction_leverage",       // 势力借势/多方博弈借力
+  "evidence_rule_check",    // 实证揭露/规则机制反制
+  "unseen_deterrence",      // 信息差威慑/气势震慑
+  "cost_sacrifice",         // 代价置换/险中求胜
+  "stealth_infiltration",   // 潜行奇袭/暗线夺取
+  "negotiation_deal",       // 谈判交易/利益筹码破局
+  "intellect_breakthrough", // 智谋破解/技术与洞察突破
 ]);
 
 export const RESOLUTION_TYPE_LABELS: Record<z.infer<typeof ResolutionTypeSchema>, string> = {
-  force_suppression: "正面武力碾压",
-  power_breakthrough: "能力晋升/机制克制",
-  tactical_trap: "设局诱杀/战术暗算",
-  faction_leverage: "阵营借势/挑拨借刀",
-  evidence_rule_check: "铁证揭露/规则程序反将",
-  unseen_deterrence: "异象威慑/信息差震慑",
-  cost_sacrifice: "代价置换/断腕破局",
-  stealth_infiltration: "潜行奇袭/暗线夺物",
+  force_suppression: "正面硬实力压制",
+  power_breakthrough: "能力突破/机制克制",
+  tactical_trap: "设局反制/战术破局",
+  faction_leverage: "阵营借势/多方博弈",
+  evidence_rule_check: "实证揭露/规则反制",
+  unseen_deterrence: "信息差威慑/气势压制",
+  cost_sacrifice: "代价置换/险中求胜",
+  stealth_infiltration: "潜行奇袭/暗线夺取",
+  negotiation_deal: "谈判交易/筹码破局",
+  intellect_breakthrough: "智谋破解/技术与洞察突破",
 };
 
 export const LedgerDeltaSchema = z.object({

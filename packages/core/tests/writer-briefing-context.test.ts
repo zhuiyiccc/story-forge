@@ -7,6 +7,7 @@ import {
   StoryOrchestrator,
   assembleTransparentContextPreview,
   buildItemCustodyLedger,
+  buildOutlinerGateSchema,
   buildStaticSystemPrefix,
   buildVolumeContextMessage,
   buildWriterBriefingMarkdown,
@@ -14,6 +15,7 @@ import {
   continueWritingWithContext,
   createDefaultContextPinConfig,
   createDefaultNovelConfig,
+  formatClosingModeDirective,
   formatNarrativeModeRoleDirective,
   formatNarrativeModeSystemDirective,
   mergeChapterStateDiff,
@@ -280,7 +282,7 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
           delta: "势力格局改写",
         },
       ],
-      doNotRecap: [],
+      doNotRecap: ["不重复前文背景"],
       secretsDoNotRevealYet: [],
       foreshadowingToPlant: [],
       foreshadowingToAdvanceOrResolve: [],
@@ -784,7 +786,7 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     expect(codes).toContain("numeric_ledger_mismatch");
   });
 
-  it("keeps LLM-facing story prompts free of ledger/accounting priming terms", () => {
+  it("keeps LLM-facing story prompts free of ledger/accounting & single-genre/old-book priming terms", () => {
     const fx = makeFixtureData();
     const modes = ["engaging_plot", "high_payoff", "literary_suspense"] as const;
     const roles = [
@@ -797,7 +799,8 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       "lineEditor",
     ] as const;
 
-    const biasRegex = /(?:账本|暗账|算账|查账|对账|念账|报账|收获结算|到账|yise_essence|几缕源质)/;
+    const biasRegex =
+      /(?:账本|暗账|算账|查账|对账|念账|报账|收获结算|到账|yise_essence|几缕源质|光点|细线|岔线|怪物|物证|办公室撕单|车内收短信|下水道|煤灰|发针|烛火|泥水|边陲裂地|乱世权谋西幻|幕后流|造神流|迪化|金手指|数字密码|暗码)/;
 
     for (const mode of modes) {
       expect(formatNarrativeModeSystemDirective(mode)).not.toMatch(biasRegex);
@@ -817,6 +820,33 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       expect(prefix).not.toMatch(biasRegex);
     }
 
+    for (const closingRole of ["outliner", "writer", "critic", "archivist"] as const) {
+      const volClose = formatClosingModeDirective(
+        {
+          mode: "volume_closing",
+          volumeNumber: 1,
+          volumeEndChapter: 15,
+          chaptersRemainingInVolume: 1,
+          isFinalVolume: false,
+          openEnding: false,
+        },
+        closingRole,
+      );
+      const bookClose = formatClosingModeDirective(
+        {
+          mode: "book_finale",
+          volumeNumber: 3,
+          volumeEndChapter: 45,
+          chaptersRemainingInVolume: 1,
+          isFinalVolume: true,
+          openEnding: false,
+        },
+        closingRole,
+      );
+      expect(volClose ?? "").not.toMatch(biasRegex);
+      expect(bookClose ?? "").not.toMatch(biasRegex);
+    }
+
     const volMsg = buildVolumeContextMessage({
       volumeOutline: fx.volumeOutline,
       volumeSummaries: [],
@@ -824,5 +854,67 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     });
     expect(volMsg).toContain("当前世界局势与势力格局");
     expect(volMsg).not.toContain("账本");
+
+    // Verify non-violent permanent exit ("破产出局") & genre-neutral ResolutionTypes pass Outliner gate
+    const gateSchema = buildOutlinerGateSchema({
+      cooldownLockedResolutionTypes: [],
+      characters: [
+        {
+          ...fx.characters[1]!,
+          antagonistLifecycle: "must_retire",
+          defeatCount: 2,
+        },
+      ],
+      ledgerResources: [],
+      hasDirectorOverride: false,
+    });
+    const nonViolentExit = gateSchema.safeParse({
+      chapterNumber: 4,
+      volumeNumber: 1,
+      title: "竞标翻盘",
+      povCharacter: "陈砚",
+      openingType: "dialogue",
+      endingType: "reveal",
+      emotionalBeat: "payoff",
+      resolutionType: "negotiation_deal",
+      conflictPattern: "联合竞标破局",
+      coreConflict: "邵家栋联合资本压价逼宫",
+      protagonistGoal: "签下新合作伙伴逆转竞标",
+      payoffPoint: "新方案当场中标，邵家栋资金链断裂宣布破产彻底出局",
+      featuredCharacters: ["char_chen", "char_shao"],
+      retiredAntagonistIds: ["char_shao"],
+      beats: [
+        {
+          order: 1,
+          sceneLocation: "会议厅",
+          characters: ["陈砚", "邵家栋"],
+          action: "邵家栋抛出低价条款试图逼陈砚退场",
+          obstacle: "评标组暂时倾向低价方案",
+          turn: "陈砚亮出联合供应保障协议",
+          delta: "评标组重新审视履约风险",
+        },
+        {
+          order: 2,
+          sceneLocation: "会议厅",
+          characters: ["陈砚", "邵家栋"],
+          action: "陈砚当场完成谈判签约锁定核心份额",
+          turn: "邵家栋合作银行撤资",
+          delta: "邵家栋竞标惨败破产彻底出局",
+        },
+        {
+          order: 3,
+          sceneLocation: "走廊",
+          characters: ["陈砚"],
+          action: "陈砚收好签约文件望向窗外新航道",
+          delta: "新阶段合作正式启动",
+        },
+      ],
+      doNotRecap: ["不重复前文背景"],
+      secretsDoNotRevealYet: [],
+      foreshadowingToPlant: [],
+      foreshadowingToAdvanceOrResolve: [],
+      targetWordRange: [2000, 3200],
+    });
+    expect(nonViolentExit.success).toBe(true);
   });
 });

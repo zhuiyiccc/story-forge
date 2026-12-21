@@ -108,7 +108,7 @@ export interface OutlinerGateOptions {
 const PROCEDURAL_FILIBUSTER_MARKERS =
   /(?:当众念账|当众报账|翻开账册|核对账目|引教典[^。，]{0,8}附则|照录在案|回执措辞|证物缺失|判词存疑|暂缓采信|暂缓执行)/g;
 const PERMANENT_RETIRE_OUTCOME_REGEX =
-  /(?:击杀|身死|毙命|伏诛|废黜|被废|免职|撤职|收押|押走|关押|入狱|驱逐|调离|逃亡|彻底下台|交出权柄|换任)/;
+  /(?:击杀|身死|毙命|伏诛|废黜|被废|免职|撤职|收押|押走|关押|入狱|驱逐|调离|逃亡|彻底下台|交出权柄|换任|出局|破产|落网|败走|倒台|永久退出|辞职|退学|解约|封杀|流放|退场)/;
 const RUBBER_BAND_STALL_REGEX = /(?:退半步|暂缓执行|改日再核|待回执再定|待大执事回执|下次再算)/;
 
 export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
@@ -233,7 +233,7 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["retiredAntagonistIds"],
-          message: `反派超限强制清算硬门禁：反派「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已败 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中彻底完成击杀/废黜/收押/撤职下台（严禁再写退半步或暂缓待批）；若本章不准备彻底解决他，请将其移出本章出场名单，改由新舞台/更高阶对手推进主线！`,
+          message: `阶段性对手超限清算门禁：对手「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已受挫 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中安排其彻底落幕出局（贴合本书题材，如溃败、逐出、撤换、破产、收押、身死等，严禁再写退半步暂缓）；若本章不准备解决他，请将其移出本章出场名单，推进至新阶段或更高层级的矛盾！`,
         });
       }
     }
@@ -248,13 +248,13 @@ function buildChapterBeatsHint(
   const resolved = mode ?? "engaging_plot";
   const payoffDesc =
     resolved === "high_payoff"
-      ? "本章真爽点与收获兑现（正面压制/反杀清算 + 对手失态或旁观震撼反差 + 明确实力/权柄/筹码收获，严禁拿狼狈逃命或口头扯皮暂缓充数）"
+      ? "本章真爽点与战果兑现（主动破局/反制解决阻碍 + 清晰预期反差或对手/旁观反馈 + 明确成长/局势/实质进展，严禁拿被动退缩或无进展扯皮充数）"
       : resolved === "literary_suspense"
         ? "本章阶段性线索突破、拆招反制或认知翻转（保持冷峻张力但必须有实质推进）"
-        : "本章给读者的具体爽点或情绪回报（主角反制/打脸/破局/拿回主动权/关键收获）";
+        : "本章给读者的具体爽点或情绪回报（主角反制/破局/拿回主动权/关键进展）";
   const subtextDesc =
     resolved === "high_payoff"
-      ? "主角掌握的信息差优势或打脸铺垫（服务正面反差，严禁写成双方打哑谜的谜语对白）"
+      ? "主角掌握的信息差优势或反转铺垫（服务清晰反差，严禁写成双方打哑谜的谜语对白）"
       : resolved === "literary_suspense"
         ? "人物没说出口的算计、顾忌或情绪暗流（藏进动作停顿与言外之意）"
         : "人物未明说的盘算或顾忌（自然服务博弈，不遮蔽核心冲突与阅读理解）";
@@ -285,21 +285,21 @@ function buildChapterBeatsHint(
   "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
   "resolutionType": "${resolutionUnion}",
   "conflictPattern": "本章核心冲突模式简述",
-  "openingBridge": "第1拍如何直接承接上一章末尾的未完动作/电话/对峙/约定（第1章写如何300字内切入核心卖点与即时危机）",
-  "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么拼死阻拦 + 失败的直接后果/赌注",
+  "openingBridge": "第1拍如何直接承接上一章末尾的未完动作、对白、局面或约定（第1章写如何迅速切入核心卖点与眼前矛盾）",
+  "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么阻拦 + 失败的直接后果/赌注",
   "protagonistGoal": "主角在本章必须主动推进的具体目标（拒绝被动旁观）",
   "midChapterTurn": "中段加速点（第2-3拍，约40%-60%处发生的正面碰撞、线索拼合或阶段性反转，严禁拖到最后10行）",
   "payoffPoint": "${payoffDesc}",
   "chapterHook": "本章章末具体的悬念落点或下章追读钩子(具象动作/信息差，严禁空泛标签)",
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
-  "retiredAntagonistIds": ["仅当本章彻底击杀/废黜/收押/调离某个反派使其永久退场时填入其id，否则留空 []"],
+  "retiredAntagonistIds": ["仅当本章让某个阶段性对手彻底落幕出局/永久退出当前主线时填入其id，否则留空 []"],
 ${plannedLedgerField}  "beats": [
     {
       "order": 1,
-      "sceneLocation": "具体地点（单章聚焦1个前台主战场一气呵成，严禁单章跨多城无过渡碎切；若人物较上章换了地点，必须交代怎么过来的）",
+      "sceneLocation": "具体地点（保持单章叙事连贯，避免无过渡碎切跳场；若人物较上章换了地点，必须交代转移过程）",
       "characters": ["人物A", "人物B"],
-      "action": "本节拍发生的具体动作或交锋（首次提及后台旧怨/新物证/新威胁时，顺带向读者讲清来路）",
+      "action": "本节拍发生的具体动作或交锋（首次提及后台旧怨/关键物件/新危机时，顺带向读者讲清来路）",
       "obstacle": "对手反制、环境限制或人情阻力(至少核心节拍必须填写)",
       "turn": "本节拍内的意外转折、反杀或信息差揭露(全章至少2拍要有清晰turn)",
       "subtext": "${subtextDesc}",
@@ -307,7 +307,7 @@ ${plannedLedgerField}  "beats": [
     }
   ],
   "contextGrounding": [
-    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/隐情/新机制/新怪物/人物换地图过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
+    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/隐情/专有机制/关键物件/人物换场过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
   ],
   "doNotRecap": ["仅限【前文正文已经向读者明确写过】的旧情节禁重复啰嗦（后台设定卡里有但正文尚未向读者讲过的前因严禁放此处，必须放进 contextGrounding 讲清楚！）"],
   "secretsDoNotRevealYet": ["仅放真正留待中后期的大底牌与终极真相（严禁锁住本章眼前冲突的来龙去脉与人物当下动机）"],
@@ -408,10 +408,10 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
     }
   }
 
-  // 4. Mid-chapter escalation + single-arena lens order + cold-reader context grounding
+  // 4. Mid-chapter escalation + coherent scene transitions + cold-reader context grounding
   directives.push(
-    "【中段推进与单主线镜头秩序】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；单章严格锚定 1 个前台主现场围绕 povCharacter 一气呵成（严禁单章在三四个地点/支线间来回乱切；人物若较上章换了位置，第 1 拍必须写清转移过渡）。",
-    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、隐情、专有机制、新物证/新怪物，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前这一仗的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前对线写成对暗号或谜语人！",
+    "【中段推进与叙事连贯】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；保持单章叙事主线清晰连贯（避免无过渡的碎切跳场；人物若较上章换了地点或切换视角，须交代清晰过渡）。",
+    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、隐情、专有机制、关键物件或新危机，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前矛盾的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前交锋写成对暗号或谜语人！",
     formatNarrativeModeRoleDirective(mode, "outliner"),
   );
 
@@ -548,7 +548,7 @@ export async function generateChapterBeats(
   }
   if (mustRetireAntagonists.length > 0 && !hasDirectorOverride) {
     directives.push(
-      `【超限反派强制清算门禁（代码硬拦截）】以下反派挫败次数已达阶位上限（must_retire）：${mustRetireAntagonists.map((c) => `${c.name}(${c.id},已败${c.defeatCount ?? 2}次)`).join("、")}。若本章让其出场，必须将其 id 列入 retiredAntagonistIds 并在本章彻底完成击杀/废黜/收押/撤职下台（严禁再写退半步或暂缓待批，也严禁让生死大敌抓获主角却不杀不关牢房的降智保命桥段）；若暂不清算他，请勿排其出场，直接切入新舞台或更高阶对手！`,
+      `【阶段性对手超限退场门禁（代码硬拦截）】以下对手受挫次数已达阶位上限（must_retire）：${mustRetireAntagonists.map((c) => `${c.name}(${c.id},已受挫${c.defeatCount ?? 2}次)`).join("、")}。若本章让其出场，必须将其 id 列入 retiredAntagonistIds 并在本章安排其彻底落幕出局（贴合本书题材：如溃败、驱逐、撤换、破产、收押、身死或永久退出当前舞台，严禁再写反复拉扯拖延）；若暂不解决他，请勿排其出场，直接推进至新阶段或更高层级矛盾！`,
     );
   }
   if (retiredAntagonists.length > 0 && !hasDirectorOverride) {

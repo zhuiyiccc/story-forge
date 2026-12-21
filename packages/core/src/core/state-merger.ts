@@ -154,10 +154,14 @@ export function inferAntagonistTier(
 ): AntagonistTier {
   if (char.antagonistTier) return char.antagonistTier;
   const blob = `${char.name} ${char.personalityCore} ${char.currentGoal}`;
-  if (/(?:大执事|主教|枢机|城主|总督|宗主|国君|统帅|首脑|教皇)/.test(blob)) {
+  if (
+    /(?:大执事|主教|枢机|城主|总督|宗主|国君|统帅|首脑|教皇|董事长|总裁|会长|掌门|首领|司令|局长|院长|幕后黑手)/.test(
+      blob,
+    )
+  ) {
     return "boss";
   }
-  if (/(?:头目|管事|差役|打手|混混|跟班|学徒|小队长|爪牙)/.test(blob)) {
+  if (/(?:头目|管事|差役|打手|混混|跟班|学徒|小队长|爪牙|小弟|保安|跑腿|杂役)/.test(blob)) {
     return "minion";
   }
   return "elite";

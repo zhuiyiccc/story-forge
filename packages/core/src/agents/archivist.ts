@@ -35,7 +35,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
     "summary": "150-300字紧凑客观剧情摘要",
     "keyEvents": ["关键事件1", "关键事件2"],
     "unresolvedThreads": ["本章留下的未解悬念或待办"],
-    "closingScenePattern": "10字内概括本章结尾空间与动作道具(如: 办公室撕单/巷口目送/车内收短信)",
+    "closingScenePattern": "10字内概括本章结尾空间与动作画面(贴合本书题材)",
     "endingState": "30-80字写清本章最后一幕具体位置、正在发生的未完动作/对话/悬念，以及明确约定的下一步时间地点，供下一章硬承接"
   },
   "characterUpdates": [
@@ -44,7 +44,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "gender": "male | female (仅当原档案为 unknown 且本章正文已明确性别时补充，否则省略)",
       "status": "alive | injured | missing | dead | captured (无变化可省略)",
       "antagonistTier": "minion | elite | boss (仅反派首次明确阶位或变更时填写)",
-      "clashOutcome": "antagonist_won | stalemate | antagonist_defeated | antagonist_retired (仅当该反派在本章发生正面交锋时填写：吃瘪退让填 antagonist_defeated；被击杀/收押/废黜/彻底逐出舞台填 antagonist_retired)",
+      "clashOutcome": "antagonist_won | stalemate | antagonist_defeated | antagonist_retired (仅当该反派/对手在本章发生正面交锋时填写：受挫退让填 antagonist_defeated；彻底出局/驱逐/收押/身死或永久退出主线舞台填 antagonist_retired)",
       "faction": "所属势力或阵营(仅变化或首次明确时填写，否则省略)",
       "location": "新地点(无变化可省略)",
       "currentGoal": "新目标(无变化可省略)",

@@ -341,7 +341,7 @@ export function formatDynamicChapterContext(input: {
     }
     sections.push(
       [
-        "【上一章结尾原文与必须承接的现场（硬衔接约束：禁止无视上章未完动作/电话/对峙/约定直接硬切，但也严禁复述前情）】",
+        "【上一章结尾原文与必须承接的现场（硬衔接约束：禁止无视上章未完动作、对白、局面或约定直接硬切，但也严禁复述前情）】",
         ...(handoffHints.length > 0 ? [handoffHints.join("\n"), ""] : []),
         input.previousChapterTail,
       ].join("\n"),
@@ -358,7 +358,7 @@ export function formatDynamicChapterContext(input: {
     );
     if (input.beats.retiredAntagonistIds && input.beats.retiredAntagonistIds.length > 0) {
       sections.push(
-        `【本章强制退场清算反派（硬门禁：必须在正文中彻底击杀/废黜/收押/驱逐下台，严禁留尾巴下次再退半步！）】：${input.beats.retiredAntagonistIds.join("、")}`,
+        `【本章强制落幕出局的阶段性对手（硬门禁：必须在本章正文中让其彻底落幕出局，贴合本书题材如溃败/驱逐/撤换/破产/收押/身死等，严禁留尾巴拖延拉扯）】：${input.beats.retiredAntagonistIds.join("、")}`,
       );
     }
     if (input.beats.openingBridge) {

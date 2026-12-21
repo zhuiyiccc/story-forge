@@ -125,12 +125,12 @@ export async function auditStoryArc(
       .join("\n"),
     ...(lockedResTypes.length > 0
       ? [
-          `【破局机制过热预警】近 4 章已连续高频复用：${lockedResTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。若改写未来简纲 updatedUpcomingSketches，必须彻底换用武力碾压、能力克制、战术设局、阵营借刀或异象威慑等不同解法，并将其写入 bannedConflictPatterns！`,
+          `【破局机制过热预警】近 4 章已连续高频复用：${lockedResTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。若改写未来简纲 updatedUpcomingSketches，必须换用贴合本书题材的其他破局方式（如智谋破解、谈判交易、阵营借势、战术设局或正面突破等），并将其写入 bannedConflictPatterns！`,
         ]
       : []),
     ...(mustRetireChars.length > 0
       ? [
-          `【超限反派清退硬要求】以下反派挫败已达上限（must_retire）：${mustRetireChars.map((c) => `${c.name}(已败${c.defeatCount}次)`).join("、")}。接下来简纲必须立刻安排其彻底退场清算（击杀/废黜/收押/换更高层对手），严禁再写反复拉扯暂缓！`,
+          `【阶段性对手清退硬要求】以下对手受挫已达上限（must_retire）：${mustRetireChars.map((c) => `${c.name}(已受挫${c.defeatCount}次)`).join("、")}。接下来简纲必须安排其彻底落幕出局（贴合题材的退场方式，并切入新阶段或更高层级的矛盾），严禁再写反复拉扯暂缓！`,
         ]
       : []),
     "",

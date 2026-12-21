@@ -998,6 +998,94 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect((await savePinPromise).status()).toBe(200);
     await expect(page.getByText(/已保存 AI 上下文编排配置/)).toBeVisible();
 
+    // Test triggering "从已有正文汇总现状" (mocked 202 response so no external LLM is needed)
+    await page.getByRole("button", { name: "态势总览" }).click();
+    await page.route("**/api/novels/e2e-harbor/ingest-state", async (route) => {
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({
+          job: {
+            jobId: "ingest-e2e-1",
+            slug: "e2e-harbor",
+            kind: "ingest",
+            status: "running",
+            startedAt: new Date().toISOString(),
+            targetChapters: 3,
+            stopRequested: false,
+          },
+        }),
+      });
+    });
+    await page.getByRole("button", { name: "从已有正文汇总现状" }).click();
+    await page.getByRole("button", { name: "开始汇总已有正文" }).click();
+    await expect(page.getByText(/已启动「已有正文汇总建档」任务/)).toBeVisible();
+    await page.unroute("**/api/novels/e2e-harbor/ingest-state");
+
+    expect(errors).toEqual([]);
+  });
+
+  test("作家双栏写作台：新建手写第 4 章 + 右侧态势速查栏 + AI 带上下文续写", async ({ page }) => {
+    const errors = trackPageErrors(page);
+
+    await page.route("**/api/novels/e2e-harbor/chapters/4/continue", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          chapterNumber: 4,
+          mode: "paragraph",
+          continuation:
+            "陈砚反手扣开便携强光手电，光柱穿过铁门缝隙，照见地上那枚半截翡翠航运铅封。",
+          wordCount: 38,
+          contextTokensEstimate: 1450,
+          usedExistingSummary: {
+            factionsCount: 2,
+            charactersCount: 2,
+            factsCount: 1,
+            summariesCount: 3,
+          },
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+
+    // Open New Chapter Composer from TOC sidebar
+    await page.locator("#reader-toc-sidebar").getByRole("button", { name: /新建第 4 章/ }).click();
+    await expect(page.getByText("作家共创写作台 · 新建第 4 章")).toBeVisible();
+
+    // Verify right-hand live state sidebar opened automatically on desktop
+    const stateSidebar = page.getByLabel("实时态势速查栏");
+    await expect(stateSidebar).toBeVisible();
+    await stateSidebar.getByRole("button", { name: "人物/物品" }).click();
+    await expect(stateSidebar.getByText("陈砚")).toBeVisible();
+
+    // Fill title & opening paragraph, then invoke AI context-aware continuation
+    await page.getByPlaceholder(/输入新章节标题/).fill("冷库暗道");
+    await page
+      .getByPlaceholder(/在这里直接撰写本章正文/)
+      .fill("凌晨三点，三号泊位的铁门后传来一声闷响。");
+
+    await page.getByRole("button", { name: "AI 带上下文续写" }).click();
+    await expect(page.getByText(/续写建议（\+38 字）/)).toBeVisible();
+    await page.getByRole("button", { name: "追加到正文末尾" }).click();
+
+    // Save the brand-new Chapter 4
+    const createPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/novels/e2e-harbor/chapters") && res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "保存第 4 章" }).click();
+    expect((await createPromise).status()).toBe(201);
+
+    await expect(page.getByText(/已创建第 4 章《冷库暗道》/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "第4章 冷库暗道" })).toBeVisible();
+    await expect(page.getByText(/照见地上那枚半截翡翠航运铅封/)).toBeVisible();
+
+    await page.unroute("**/api/novels/e2e-harbor/chapters/4/continue");
     expect(errors).toEqual([]);
   });
 });

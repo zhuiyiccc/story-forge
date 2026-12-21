@@ -4,6 +4,7 @@ import type { Hono } from "hono";
 import YAML from "yaml";
 import { z } from "zod";
 import {
+  ContinueWritingModeSchema,
   FileSystemNovelRepository,
   InlineRewriteActionSchema,
   ModelRouteSchema,
@@ -17,6 +18,8 @@ import {
   analyzeStyleSamplesDeterministic,
   analyzeStyleSamplesWithLLM,
   autoSuggestVoiceCast,
+  continueWritingWithContext,
+  countChineseWords,
   createDefaultNovelConfig,
   enrichStyleReferenceSamples,
   evaluateNovelRepository,
@@ -27,6 +30,7 @@ import {
   locateSelectionSpan,
   packZip,
   reshapeStyleGuideForMode,
+  resolveActiveDirectorNotes,
   rewriteParagraphSelection,
   type ZipEntry,
 } from "@story-forge/core";
@@ -179,6 +183,19 @@ const UpdateBibleBodySchema = z.object({
 const UpdateChapterBodySchema = z.object({
   title: z.string().min(1).optional(),
   body: z.string().min(1),
+});
+
+const CreateChapterBodySchema = z.object({
+  chapterNumber: z.number().int().min(1).optional(),
+  title: z.string().min(1, "请输入章节标题").max(120),
+  body: z.string().min(1, "章节正文不能为空"),
+});
+
+const ContinueChapterBodySchema = z.object({
+  title: z.string().max(120).optional(),
+  currentBody: z.string().max(40000).default(""),
+  mode: ContinueWritingModeSchema.default("paragraph"),
+  writerIntent: z.string().max(1500).optional(),
 });
 
 const InlineRewriteBodySchema = z
@@ -841,6 +858,231 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       nextFromChapter: remaining > 0 ? lastBundled + 1 : null,
       chapters,
     });
+  });
+
+  // 5d. Create a new human-authored / co-written chapter directly from the Writer Desk
+  app.post("/api/novels/:slug/chapters", async (c) => {
+    const slug = c.req.param("slug");
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再新建章节" }, 409);
+    }
+    const parsed = CreateChapterBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "新建章节参数校验失败", details: parsed.error.issues },
+        400,
+      );
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [config, runState, existingNums, summaries, chars] = await Promise.all([
+      repo.readConfig(),
+      repo.readRunState(),
+      repo.listChapterNumbers(),
+      repo.readChapterSummaries(),
+      repo.readCharacters(),
+    ]);
+
+    const maxExisting = existingNums.reduce((m, n) => Math.max(m, n), 0);
+    const nextNum = parsed.data.chapterNumber ?? Math.max(runState.completedChapters, maxExisting) + 1;
+    if (existingNums.includes(nextNum)) {
+      return c.json({ error: `第 ${nextNum} 章已存在，请直接在编辑器中修改` }, 409);
+    }
+
+    const title = parsed.data.title.trim();
+    const body = parsed.data.body.trim();
+    const wordCount = Math.max(1, countChineseWords(body));
+    const volumeNumber = Math.floor((nextNum - 1) / Math.max(1, config.chaptersPerVolume)) + 1;
+
+    await repo.writeChapterText(nextNum, title, body);
+
+    const whitelist = extractEntityWhitelist(
+      chars,
+      config.style.antiRepetition.customWhitelistEntities,
+    );
+    const lintReport = lintChapter({
+      body,
+      styleConfig: config.style,
+      beatCount: 4,
+      whitelistEntities: whitelist,
+    });
+
+    const snippet = body.replace(/\s+/g, " ").slice(0, 220);
+    const nextSummaries = [
+      ...summaries.filter((s) => s.chapterNumber !== nextNum),
+      {
+        chapterNumber: nextNum,
+        volumeNumber,
+        title,
+        wordCount,
+        openingType: "detail" as const,
+        endingType: "reveal" as const,
+        emotionalBeat: "buildup" as const,
+        conflictPattern: "作家手写共创",
+        summary: snippet || `作家新建第 ${nextNum} 章《${title}》`,
+        keyEvents: [`撰写第 ${nextNum} 章《${title}》`],
+        unresolvedThreads: [],
+      },
+    ].sort((a, b) => a.chapterNumber - b.chapterNumber);
+
+    await repo.writeChapterSummaries(nextSummaries);
+    await repo.upsertChapterSearchIndex(nextNum, title, snippet, body);
+
+    const newCompleted = Math.max(runState.completedChapters, nextNum);
+    if (newCompleted > config.targetTotalChapters) {
+      await repo.writeConfig({
+        ...config,
+        targetTotalChapters: Math.min(2000, newCompleted + config.chaptersPerVolume),
+      });
+    }
+
+    await repo.writeRunState({
+      ...runState,
+      completedChapters: newCompleted,
+      currentChapter: newCompleted + 1,
+      currentStage: "OUTLINE",
+      rewriteAttempt: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    await repo.saveSnapshot(nextNum);
+
+    return c.json(
+      {
+        ok: true,
+        chapterNumber: nextNum,
+        title,
+        wordCount,
+        lintReport,
+      },
+      201,
+    );
+  });
+
+  // 6c. Writer Desk context-aware AI continuation (uses saved ContextPinConfig + full existing world state)
+  app.post("/api/novels/:slug/chapters/:num/continue", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    if (jobs.isRunning(slug)) {
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再调用 AI 续写" }, 409);
+    }
+    const parsed = ContinueChapterBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "续写参数校验失败", details: parsed.error.issues },
+        400,
+      );
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [
+      config,
+      runState,
+      worldBible,
+      styleGuide,
+      styleReference,
+      bookOutline,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      timeline,
+      characters,
+      foreshadowing,
+      canonicalFacts,
+      directorNotes,
+      allChapterSummaries,
+      contextPin,
+    ] = await Promise.all([
+      repo.readConfig(),
+      repo.readRunState(),
+      repo.readWorldBible(),
+      repo.readStyleGuide(),
+      repo.readStyleReference(),
+      repo.readBookOutline(),
+      repo.readVolumeSummaries(),
+      repo.readSagaSummaries(),
+      repo.readWorldLedger(),
+      repo.readTimeline(),
+      repo.readCharacters(),
+      repo.readForeshadowing(),
+      repo.readCanonicalFacts(),
+      repo.readDirectorNotes(),
+      repo.readChapterSummaries(),
+      repo.readContextPinConfig(),
+    ]);
+
+    const volumeNumber = Math.floor((num - 1) / Math.max(1, config.chaptersPerVolume)) + 1;
+    const [volumeOutline, beats, prevChapterBody] = await Promise.all([
+      repo.readVolumeOutline(volumeNumber),
+      repo.readChapterBeats(num),
+      num > 1 ? repo.readChapterText(num - 1) : Promise.resolve(null),
+    ]);
+
+    const existingSum = allChapterSummaries.find((s) => s.chapterNumber === num);
+    const chapterTitle =
+      parsed.data.title?.trim() || existingSum?.title || beats?.title || `第${num}章`;
+    const { text: directorDirectivesText } = resolveActiveDirectorNotes(
+      directorNotes,
+      num,
+      volumeNumber,
+    );
+
+    try {
+      const gateway = makeGateway(config);
+      gateway.loadUsage(runState.usage);
+      const result = await continueWritingWithContext({
+        gateway,
+        chapterNumber: num,
+        volumeNumber,
+        chapterTitle,
+        currentBody: parsed.data.currentBody,
+        mode: parsed.data.mode,
+        writerIntent: parsed.data.writerIntent?.trim() || undefined,
+        worldBible,
+        styleGuide,
+        styleReference,
+        bookOutline,
+        volumeOutline,
+        volumeSummaries,
+        sagaSummaries,
+        worldLedger,
+        timeline,
+        characters,
+        foreshadowing,
+        canonicalFacts,
+        allChapterSummaries: allChapterSummaries.filter((s) => s.chapterNumber < num),
+        previousChapterTail: prevChapterBody ? prevChapterBody.slice(-1200) : undefined,
+        beats,
+        directorDirectivesText,
+        narrativeMode: config.style.narrativeMode,
+        pinConfig: contextPin,
+      });
+
+      await repo.writeRunState({
+        ...runState,
+        usage: gateway.getUsage(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      return c.json({
+        ok: true,
+        chapterNumber: num,
+        mode: parsed.data.mode,
+        continuation: result.continuation,
+        wordCount: result.wordCount,
+        contextTokensEstimate: result.contextTokensEstimate,
+        usedExistingSummary: result.usedExistingSummary,
+      });
+    } catch (err) {
+      return c.json(
+        { error: `AI 带上下文续写失败：${err instanceof Error ? err.message : String(err)}` },
+        502,
+      );
+    }
   });
 
   // 6. Save manual human edit to a chapter + run 0-token StyleLinter

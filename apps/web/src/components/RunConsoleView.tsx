@@ -57,6 +57,7 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
         plan: "规划单章细纲（二段式共创）",
         revise: "导演批注返工修订",
         resync: "记忆账本重同步",
+        ingest: "汇总已有正文现状（势力/人物/物品/前情）",
       };
       return {
         label: `任务启动 (${kindMap[String(ev.kind)] ?? `连续生成 ${ev.targetChapters ?? 1} 章`})`,

@@ -32,7 +32,7 @@ export interface LiveStreamPreview {
 export interface JobSnapshot {
   jobId: string;
   slug: string;
-  kind: "init" | "run" | "plan" | "revise" | "resync";
+  kind: "init" | "run" | "plan" | "revise" | "resync" | "ingest";
   status: "running" | "completed" | "failed" | "stopped";
   startedAt: string;
   finishedAt?: string;
@@ -865,6 +865,23 @@ export interface VoiceCastPayload {
 }
 
 export type InlineRewriteAction = "expand" | "tighten" | "dialogue" | "sensory" | "custom";
+
+export type ContinueWritingMode = "paragraph" | "scene" | "finish_chapter";
+
+export interface ContinueWritingResponse {
+  ok: boolean;
+  chapterNumber: number;
+  mode: ContinueWritingMode;
+  continuation: string;
+  wordCount: number;
+  contextTokensEstimate: number;
+  usedExistingSummary: {
+    factionsCount: number;
+    charactersCount: number;
+    factsCount: number;
+    summariesCount: number;
+  };
+}
 
 export interface InlineRewriteResponse {
   ok: boolean;

@@ -11,9 +11,11 @@ import {
   GitBranch,
   Globe2,
   Layers,
+  Loader2,
   MapPin,
   Package,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
@@ -116,6 +118,11 @@ export function WriterBriefingPanel({
   const [tlTimeOfDay, setTlTimeOfDay] = useState(memory.timeline.timeOfDay);
   const [tlSeason, setTlSeason] = useState(memory.timeline.seasonOrDate);
   const [savingTimeline, setSavingTimeline] = useState(false);
+  const [showIngestPanel, setShowIngestPanel] = useState(false);
+  const [ingestFrom, setIngestFrom] = useState(1);
+  const [ingestTo, setIngestTo] = useState(Math.max(1, overview.runState.completedChapters || 1));
+  const [ingestReset, setIngestReset] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
 
   const ledger = memory.worldLedger;
   const factions = ledger?.factions ?? [];
@@ -325,6 +332,30 @@ export function WriterBriefingPanel({
     }
   };
 
+  const handleStartIngest = async () => {
+    setIngesting(true);
+    try {
+      await api.ingestExistingState(slug, {
+        fromChapter: Math.max(1, Number(ingestFrom) || 1),
+        toChapter: Math.max(1, Number(ingestTo) || overview.runState.completedChapters || 1),
+        resetLedgerBeforeIngest: ingestReset,
+      });
+      setShowIngestPanel(false);
+      showTempNotice(
+        `已启动「已有正文汇总建档」任务（第 ${ingestFrom}–${ingestTo} 章），正在逐章提取势力格局、人物物品、硬事实与前情摘要，完成后将自动刷新！`,
+      );
+    } catch (err) {
+      showTempNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIngesting(false);
+    }
+  };
+
+  const needsInitialIngestHint =
+    overview.runState.completedChapters > 0 &&
+    factions.length === 0 &&
+    memory.characters.length === 0;
+
   return (
     <div className="space-y-5">
       {/* Top Writer Command Header */}
@@ -345,6 +376,24 @@ export function WriterBriefingPanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {overview.runState.completedChapters > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIngestFrom(1);
+                  setIngestTo(overview.runState.completedChapters);
+                  setShowIngestPanel((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  needsInitialIngestHint || showIngestPanel
+                    ? "border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100"
+                    : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                }`}
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-amber-600" />
+                从已有正文汇总现状
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onSwitchSubTab("context")}
@@ -375,6 +424,67 @@ export function WriterBriefingPanel({
         {notice && (
           <div className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800 ring-1 ring-emerald-200">
             {notice}
+          </div>
+        )}
+
+        {(showIngestPanel || needsInitialIngestHint) && overview.runState.completedChapters > 0 && (
+          <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-amber-950">
+                  从已有正文一键提取汇总（势力格局 / 人物与物品 / 硬事实 / 伏笔 / 前情脉络）
+                </div>
+                <p className="mt-0.5 text-[11px] text-amber-900/80">
+                  适用于导入存量稿件或手写多章后：逐章低成本沉淀结构化世界现状，让 AI 续写直接看精准账本、省去重读原文的巨量 Token。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1 text-[11px] text-stone-700">
+                  第
+                  <input
+                    type="number"
+                    min={1}
+                    max={overview.runState.completedChapters}
+                    value={ingestFrom}
+                    onChange={(e) => setIngestFrom(Number(e.target.value))}
+                    className="w-14 rounded border border-amber-300 bg-white px-1.5 py-1 text-center font-mono"
+                    aria-label="汇总起始章"
+                  />
+                  至
+                  <input
+                    type="number"
+                    min={1}
+                    max={overview.runState.completedChapters}
+                    value={ingestTo}
+                    onChange={(e) => setIngestTo(Number(e.target.value))}
+                    className="w-14 rounded border border-amber-300 bg-white px-1.5 py-1 text-center font-mono"
+                    aria-label="汇总结束章"
+                  />
+                  章
+                </label>
+                <label className="inline-flex items-center gap-1 text-[11px] text-stone-700">
+                  <input
+                    type="checkbox"
+                    checked={ingestReset}
+                    onChange={(e) => setIngestReset(e.target.checked)}
+                  />
+                  从第1章清空重建
+                </label>
+                <button
+                  type="button"
+                  disabled={ingesting}
+                  onClick={() => void handleStartIngest()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {ingesting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {ingesting ? "启动中…" : "开始汇总已有正文"}
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

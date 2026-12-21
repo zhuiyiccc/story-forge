@@ -8,6 +8,8 @@ import type {
   CharacterItem,
   ContextPinConfigData,
   ContextPreviewPayload,
+  ContinueWritingMode,
+  ContinueWritingResponse,
   DefaultModelProfile,
   DirectorNoteItem,
   FolderConflictPolicy,
@@ -522,6 +524,52 @@ export const api = {
     requestJson<{ ok: boolean; lintReport: LintReport }>(`/api/novels/${slug}/chapters/${num}`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+
+  createChapter: (
+    slug: string,
+    payload: { chapterNumber?: number; title: string; body: string },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      chapterNumber: number;
+      title: string;
+      wordCount: number;
+      lintReport: LintReport;
+    }>(`/api/novels/${encodeURIComponent(slug)}/chapters`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  continueChapter: (
+    slug: string,
+    num: number,
+    payload: {
+      title?: string;
+      currentBody: string;
+      mode: ContinueWritingMode;
+      writerIntent?: string;
+    },
+  ) =>
+    requestJson<ContinueWritingResponse>(
+      `/api/novels/${encodeURIComponent(slug)}/chapters/${num}/continue`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  ingestExistingState: (
+    slug: string,
+    payload?: {
+      fromChapter?: number;
+      toChapter?: number;
+      resetLedgerBeforeIngest?: boolean;
+    },
+  ) =>
+    requestJson<{ job: JobSnapshot }>(`/api/novels/${encodeURIComponent(slug)}/ingest-state`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
     }),
 
   inlineRewriteChapter: (

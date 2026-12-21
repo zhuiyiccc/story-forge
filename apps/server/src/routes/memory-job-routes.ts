@@ -44,6 +44,12 @@ const RollbackBodySchema = z.object({
   targetChapter: z.number().int().min(0),
 });
 
+const IngestStateBodySchema = z.object({
+  fromChapter: z.number().int().min(1).optional(),
+  toChapter: z.number().int().min(1).optional(),
+  resetLedgerBeforeIngest: z.boolean().default(false),
+});
+
 export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): void {
   const { jobs, makeGateway, extendingSlugs } = ctx;
 
@@ -607,6 +613,57 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         };
       },
       1,
+    );
+    return c.json({ job: snapshot }, 202);
+  });
+
+  // 11e. Batch-ingest existing / imported chapters to summarize factions, characters, items, facts & plot arcs
+  app.post("/api/novels/:slug/ingest-state", async (c) => {
+    const slug = c.req.param("slug");
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    if (jobs.isRunning(slug) || extendingSlugs.has(slug)) {
+      return c.json({ error: "该小说已有正在运行的任务，请等待完成或暂停后再汇总" }, 409);
+    }
+    const parsed = IngestStateBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "汇总参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const existingChapters = await repo.listChapterNumbers();
+    if (existingChapters.length === 0) {
+      return c.json({ error: "当前书库没有已有章节可供提取汇总" }, 400);
+    }
+    const fromCh = parsed.data.fromChapter ?? existingChapters[0]!;
+    const toCh = parsed.data.toChapter ?? existingChapters[existingChapters.length - 1]!;
+    if (fromCh > toCh) {
+      return c.json({ error: "起始章号不能大于结束章号" }, 400);
+    }
+    const targetCount = existingChapters.filter((n) => n >= fromCh && n <= toCh).length;
+    if (targetCount === 0) {
+      return c.json({ error: `第 ${fromCh}–${toCh} 章范围内没有可提取的正文` }, 400);
+    }
+
+    const config = await repo.readConfig();
+    const snapshot = jobs.startJob(
+      slug,
+      "ingest",
+      async ({ signal, forceSignal, emit }) => {
+        const gateway = makeGateway(config);
+        gateway.setAbortSignal?.(forceSignal);
+        const orchestrator = new StoryOrchestrator(repo, gateway, emit);
+        const res = await orchestrator.ingestExistingChapters({
+          fromChapter: fromCh,
+          toChapter: toCh,
+          resetLedgerBeforeIngest: parsed.data.resetLedgerBeforeIngest,
+          signal,
+          onEvent: emit,
+        });
+        return {
+          stoppedEarly: res.stoppedEarly,
+          message: `已汇总 ${res.processedChapters} 章（第 ${res.fromChapter}–${res.toChapter} 章）：沉淀 ${res.totalFactions} 势力、${res.totalCharacters} 人物、${res.totalItems} 活跃物品、${res.totalCanonicalFacts} 硬事实、${res.totalOpenForeshadowing} 未收伏笔`,
+        };
+      },
+      targetCount,
     );
     return c.json({ job: snapshot }, 202);
   });

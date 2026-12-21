@@ -73,11 +73,18 @@ import {
   executeResyncChapterState,
   executeReviseCommittedChapter,
 } from "./orchestrator/revision-service.js";
+import {
+  executeIngestExistingChapters,
+  type IngestExistingChaptersOptions,
+  type IngestExistingChaptersResult,
+} from "./orchestrator/ingest-service.js";
 
 export {
   evaluateLineEditorGuard,
   type ExtendNovelOptions,
   type ExtendNovelResult,
+  type IngestExistingChaptersOptions,
+  type IngestExistingChaptersResult,
   type LineEditorGuardInput,
   type LineEditorGuardResult,
   type ResyncChapterStateResult,
@@ -224,6 +231,23 @@ export class StoryOrchestrator {
       this.gateway.setEventListener(options.onEvent);
     }
     return executeExtendNovel(
+      { repo: this.repo, gateway: this.gateway, emit: (e) => this.emit(e) },
+      options,
+    );
+  }
+
+  /**
+   * Batch-extracts structured story state (factions, regions, characters, items,
+   * hard facts, foreshadowing & compact chapter summaries) from already-written or imported chapters.
+   */
+  async ingestExistingChapters(
+    options: IngestExistingChaptersOptions = {},
+  ): Promise<IngestExistingChaptersResult> {
+    if (options.onEvent) {
+      this.listener = options.onEvent;
+      this.gateway.setEventListener(options.onEvent);
+    }
+    return executeIngestExistingChapters(
       { repo: this.repo, gateway: this.gateway, emit: (e) => this.emit(e) },
       options,
     );

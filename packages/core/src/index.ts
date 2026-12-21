@@ -47,4 +47,11 @@ export {
   type InlineRewriteResult,
   type LocatedSelectionSpan,
 } from "./agents/inline-editor.js";
+export {
+  ContinueWritingModeSchema,
+  continueWritingWithContext,
+  type ContinueWritingInput,
+  type ContinueWritingMode,
+  type ContinueWritingResult,
+} from "./agents/co-writer.js";
 export * from "./export/epub.js";

@@ -2193,4 +2193,131 @@ describe("Story Forge HTTP/SSE Server API", () => {
     const dir = previewData.preview.upcomingSections.find((s) => s.id === "director_notes");
     expect(dir?.content).toContain("第四箱货单签收人线索");
   });
+
+  it("supports creating manual chapters, AI context-aware continuation, and batch ingest-state", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-cowrite-phase2-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "cowrite-book");
+
+    const mockGateway: LLMGateway = {
+      complete: async (req): Promise<LLMCallResult> => {
+        if (req.role === "archivist") {
+          return {
+            content: JSON.stringify({
+              chapterSummary: {
+                summary: "陈砚在新建章节中查出冷库秘密通道。",
+                keyEvents: ["发现冷库秘密通道"],
+                unresolvedThreads: ["通道尽头通向何处"],
+              },
+              characterUpdates: [],
+              newCharacters: [],
+              newForeshadowing: [],
+              foreshadowingUpdates: [],
+              worldUpdates: {
+                factionsUpsert: [
+                  {
+                    id: "fac_smuggler",
+                    name: "暗港冷链帮",
+                    stance: "hostile",
+                    territory: "地下冷库通道",
+                    powerLevel: "地下走私网",
+                    notes: "第2章首次暴露据点",
+                    lastUpdatedVolume: 1,
+                  },
+                ],
+              },
+              timelineAdvance: { daysElapsed: 0, newTimeOfDay: "深夜" },
+            }),
+            model: "mock-chat",
+            promptTokens: 250,
+            completionTokens: 120,
+            cacheHitTokens: 0,
+            cacheMissTokens: 250,
+            costUsd: 0.0004,
+            latencyMs: 5,
+          };
+        }
+        return {
+          content: "陈砚把强光手电压低半寸，光束扫过冷库铁门底缝里那道新蹭出的油渍。",
+          model: "mock-chat",
+          promptTokens: 320,
+          completionTokens: 45,
+          cacheHitTokens: 0,
+          cacheMissTokens: 320,
+          costUsd: 0.0004,
+          latencyMs: 5,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 320,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 45,
+        estimatedCostUsd: 0.0004,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const app = createServerApp({
+      novelsRootDir: tmpRoot,
+      gatewayFactory: () => mockGateway,
+    });
+
+    // 1. AI context-aware continuation for a new Chapter 2 draft
+    const contRes = await app.request("/api/novels/cowrite-book/chapters/2/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "冷库暗道",
+        currentBody: "雾气沿着铁门往下沉，陈砚停住脚步。",
+        mode: "paragraph",
+        writerIntent: "用手电发现铁门底缝的油渍线索",
+      }),
+    });
+    expect(contRes.status).toBe(200);
+    const contData = (await contRes.json()) as {
+      ok: boolean;
+      continuation: string;
+      contextTokensEstimate: number;
+    };
+    expect(contData.ok).toBe(true);
+    expect(contData.continuation).toContain("强光手电");
+    expect(contData.contextTokensEstimate).toBeGreaterThan(0);
+
+    // 2. Create Chapter 2 manually via POST /chapters
+    const createRes = await app.request("/api/novels/cowrite-book/chapters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "冷库暗道",
+        body: `雾气沿着铁门往下沉，陈砚停住脚步。\n\n${contData.continuation}`,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { ok: boolean; chapterNumber: number };
+    expect(created.ok).toBe(true);
+    expect(created.chapterNumber).toBe(2);
+
+    // 3. Batch ingest existing chapters 1..2 via POST /ingest-state
+    const ingestRes = await app.request("/api/novels/cowrite-book/ingest-state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fromChapter: 1, toChapter: 2 }),
+    });
+    expect(ingestRes.status).toBe(202);
+
+    // Wait briefly for the async mock ingest job to complete
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 30));
+      const ov = (await (await app.request("/api/novels/cowrite-book")).json()) as {
+        job: { status: string } | null;
+      };
+      if (!ov.job || ov.job.status !== "running") break;
+    }
+
+    const memAfter = (await (await app.request("/api/novels/cowrite-book/memory")).json()) as {
+      worldLedger: { factions: Array<{ name: string }> };
+    };
+    expect(memAfter.worldLedger.factions.some((f) => f.name === "暗港冷链帮")).toBe(true);
+  });
 });

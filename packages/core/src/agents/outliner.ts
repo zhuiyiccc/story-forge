@@ -167,7 +167,7 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["payoffPoint"],
-          message: `反套路换皮拦截：「evidence_rule_check（对账/法条程序反将）」已触发冷却锁！严禁仅换个枚举标签却在细纲里继续写当众念账、抠法条字眼或录事记账暂缓退敌（命中：${filibusterHits.slice(0, 3).join("、")}），必须实质切换为超凡武力对抗、战术设局、阵营借刀或异象威慑！`,
+          message: `反套路换皮拦截：「evidence_rule_check（规则反制/程序举证）」已触发冷却锁！严禁仅换个枚举标签却在细纲里继续套用程序条文扯皮拖延（命中：${filibusterHits.slice(0, 3).join("、")}），必须实质切换为其他破局方式（如正面交锋、战术设局、势力博弈、智谋破解或谈判破局）！`,
         });
       }
     }
@@ -286,7 +286,7 @@ function buildChapterBeatsHint(
   "resolutionType": "${resolutionUnion}",
   "conflictPattern": "本章核心冲突模式简述",
   "openingBridge": "第1拍如何直接承接上一章末尾的未完动作、对白、局面或约定（第1章写如何迅速切入核心卖点与眼前矛盾）",
-  "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么阻拦 + 失败的直接后果/赌注",
+  "coreConflict": "本章正面矛盾：谁想达成什么 vs 谁/什么阻拦 + 失败的直接后果",
   "protagonistGoal": "主角在本章必须主动推进的具体目标（拒绝被动旁观）",
   "midChapterTurn": "中段加速点（第2-3拍，约40%-60%处发生的正面碰撞、线索拼合或阶段性反转，严禁拖到最后10行）",
   "payoffPoint": "${payoffDesc}",

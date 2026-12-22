@@ -139,7 +139,7 @@ export function buildVolumeContextMessage(input: {
 
   parts.push(`【当前分卷大纲：第${input.volumeOutline.volumeNumber}卷《${input.volumeOutline.title}》】`);
   parts.push(
-    "（后台蓝图提示：普通读者从未读过以下卷纲！凡尚未在已发布章节正文中向读者交代过的人物来头、事件前因或利益纠葛，首次写进正文时必须用直白人话把来龙去脉讲清楚，严禁默认读者已知而跳步甩暗号。）",
+    "（后台蓝图提示：普通读者从未读过以下卷纲！凡尚未在已发布章节正文中向读者交代过的人物来头、事件前因或人物纠葛，首次写进正文时必须用直白人话把来龙去脉讲清楚，严禁默认读者已知而跳步甩暗号。）",
   );
   parts.push(`核心矛盾：${input.volumeOutline.mainConflict}`);
   if (input.volumeOutline.milestones.length > 0) {
@@ -365,7 +365,7 @@ export function formatDynamicChapterContext(input: {
       sections.push(`承上衔接方案（第 1 拍必须落实）：${input.beats.openingBridge}`);
     }
     if (input.beats.coreConflict) {
-      sections.push(`本章核心矛盾与赌注（开章即亮明）：${input.beats.coreConflict}`);
+      sections.push(`本章核心矛盾与成败后果（开章即亮明）：${input.beats.coreConflict}`);
     }
     if (input.beats.protagonistGoal) {
       sections.push(`主角本章主动目标：${input.beats.protagonistGoal}`);

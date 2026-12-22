@@ -107,7 +107,7 @@ const NARRATIVE_MODE_OPTIONS: Array<{
   {
     id: "high_payoff",
     label: "网文爽文 · 强爽点快节奏",
-    desc: "起点/番茄爽文风：强主控代入、冲突与利益算账直给、极简环境、干脆清算与收获到账结算",
+    desc: "起点/番茄爽文风：强主控代入、冲突与目标直给、极简环境、对手干脆退场与明确突破进展",
   },
   {
     id: "engaging_plot",

@@ -53,7 +53,7 @@ export const ResolutionTypeSchema = z.enum([
   "unseen_deterrence",      // 信息差威慑/气势震慑
   "cost_sacrifice",         // 代价置换/险中求胜
   "stealth_infiltration",   // 潜行奇袭/暗线夺取
-  "negotiation_deal",       // 谈判交易/利益筹码破局
+  "negotiation_deal",       // 谈判协商/条件破局
   "intellect_breakthrough", // 智谋破解/技术与洞察突破
 ]);
 
@@ -66,7 +66,7 @@ export const RESOLUTION_TYPE_LABELS: Record<z.infer<typeof ResolutionTypeSchema>
   unseen_deterrence: "信息差威慑/气势压制",
   cost_sacrifice: "代价置换/险中求胜",
   stealth_infiltration: "潜行奇袭/暗线夺取",
-  negotiation_deal: "谈判交易/筹码破局",
+  negotiation_deal: "谈判协商/条件破局",
   intellect_breakthrough: "智谋破解/技术与洞察突破",
 };
 

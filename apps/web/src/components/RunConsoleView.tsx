@@ -966,7 +966,7 @@ export function RunConsoleView({
               />
             </div>
             <div>
-              <label className="mb-1 block font-medium text-stone-600">核心矛盾与赌注（coreConflict）</label>
+              <label className="mb-1 block font-medium text-stone-600">核心矛盾与后果（coreConflict）</label>
               <input
                 value={pendingBeats.coreConflict ?? ""}
                 onChange={(e) => setPendingBeats({ ...pendingBeats, coreConflict: e.target.value })}

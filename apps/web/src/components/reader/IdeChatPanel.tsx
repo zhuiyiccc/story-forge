@@ -19,10 +19,12 @@ import {
   FileDiff,
   Loader2,
   MessageSquarePlus,
+  Plus,
   RotateCcw,
   Send,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
   Wrench,
   X,
@@ -43,6 +45,11 @@ import type {
   ModelRouteItem,
 } from "../../types";
 import { computeInlineDiff } from "../../utils/textDiff";
+import {
+  filterSlashCommands,
+  parseSlashCommand,
+  type SlashCommandDef,
+} from "../../utils/slashCommands";
 import type { ReaderPalette } from "./readerTheme";
 
 export interface IncomingChatInjection {
@@ -61,10 +68,13 @@ interface IdeChatPanelProps {
   slug: string;
   chapters: ChapterListItem[];
   activeChapterNumber: number;
+  activeChapterTitle?: string;
+  activeChapterBody?: string;
   palette: ReaderPalette;
   incoming?: IncomingChatInjection | null;
   onPendingProposalsChange?: (proposals: ChatProposal[], busyId: string | null) => void;
   onInspectProposalInEditor?: (chapterNumber: number, firstParagraphIdx: number) => void;
+  onAppendContinuation?: (text: string) => void;
   onProposalApplied?: (payload: {
     target: ChatProposal["payload"]["target"];
     chapterNumber?: number;
@@ -72,6 +82,18 @@ interface IdeChatPanelProps {
     updatedTitle?: string;
   }) => void;
   onCheckpointRestored?: (checkpoint: ChatCheckpoint) => void;
+}
+
+interface SlashCardEntry {
+  id: string;
+  commandText: string;
+  title: string;
+  badge: string;
+  status: "ok" | "error";
+  body: string;
+  continuationText?: string;
+  appended?: boolean;
+  createdAt: string;
 }
 
 interface MentionCandidate {
@@ -384,10 +406,13 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
       slug,
       chapters,
       activeChapterNumber,
+      activeChapterTitle,
+      activeChapterBody,
       palette,
       incoming,
       onPendingProposalsChange,
       onInspectProposalInEditor,
+      onAppendContinuation,
       onProposalApplied,
       onCheckpointRestored,
     },
@@ -408,6 +433,11 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionIdx, setMentionIdx] = useState(0);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashQuery, setSlashQuery] = useState("");
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [slashBusy, setSlashBusy] = useState(false);
+  const [slashCards, setSlashCards] = useState<SlashCardEntry[]>([]);
 
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
@@ -508,10 +538,167 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
     setTimeout(() => textareaRef.current?.focus(), 40);
   }, [incoming]);
 
-  // Auto-scroll to bottom on new messages / streaming delta
+  // Auto-scroll to bottom on new messages / streaming delta / slash cards
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [activeSession?.messages.length, streamingText, streamingTools.length]);
+  }, [activeSession?.messages.length, streamingText, streamingTools.length, slashCards.length]);
+
+  const slashCandidates = useMemo<SlashCommandDef[]>(
+    () => filterSlashCommands(slashQuery),
+    [slashQuery],
+  );
+
+  const pickSlashCommand = (cmd: SlashCommandDef) => {
+    setInputText(cmd.needsArg ? `/${cmd.name} ` : `/${cmd.name}`);
+    setSlashOpen(false);
+    setSlashQuery("");
+    textareaRef.current?.focus();
+  };
+
+  const executeSlashCommand = async (rawText: string): Promise<boolean> => {
+    const parsed = parseSlashCommand(rawText);
+    if (!parsed) return false;
+
+    const { command, arg } = parsed;
+    setInputText("");
+    setSlashOpen(false);
+    setErrorMsg(null);
+    setSlashBusy(true);
+
+    const cardId = `slash_${Date.now()}`;
+    const now = new Date().toISOString();
+
+    try {
+      if (command.name === "check") {
+        const res = await api.runChapterDiagnostics(
+          slug,
+          activeChapterNumber,
+          activeChapterBody,
+        );
+        const lines: string[] = [
+          `第 ${activeChapterNumber} 章 0-Token 诊断结果：文风 ${res.lintReport?.score ?? "-"} / 100 · 一致性 ${res.consistencyReport?.score ?? 100} / 100 · 共 ${res.items.length} 条提示`,
+        ];
+        for (const it of res.items.slice(0, 8)) {
+          const pTag = it.paragraphIndex !== undefined ? `[P${it.paragraphIndex + 1}] ` : "";
+          lines.push(`- ${pTag}${it.detail}${it.suggestion ? `（建议：${it.suggestion}）` : ""}`);
+        }
+        if (res.items.length === 0) {
+          lines.push("未发现文风或账本一致性冲突，本章状态干净。");
+        }
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · ${command.label}`,
+            badge: command.badge,
+            status: "ok",
+            body: lines.join("\n"),
+            createdAt: now,
+          },
+        ]);
+      } else if (command.name === "eval") {
+        const res = await api.getNovelEval(slug);
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · ${command.label}`,
+            badge: command.badge,
+            status: "ok",
+            body: res.markdown.slice(0, 1800),
+            createdAt: now,
+          },
+        ]);
+      } else if (command.name === "continue") {
+        const bodyForContinue = activeChapterBody ?? "";
+        const res = await api.continueChapter(slug, activeChapterNumber, {
+          title: activeChapterTitle || `第${activeChapterNumber}章`,
+          currentBody: bodyForContinue,
+          mode: "paragraph",
+          writerIntent: arg || undefined,
+        });
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · 续写建议（+${res.wordCount} 字）`,
+            badge: command.badge,
+            status: "ok",
+            body: res.continuation,
+            continuationText: res.continuation,
+            createdAt: now,
+          },
+        ]);
+      } else if (command.name === "outline") {
+        const res = await api.planNextChapter(slug, arg ? { directorNote: arg } : undefined);
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · 二段式细纲任务已启动`,
+            badge: command.badge,
+            status: "ok",
+            body: `后台任务 ${res.job.jobId} 已启动，正在生成下一章 L3 细纲。完成后可在「自动创作」或左侧细纲标签中审阅。`,
+            createdAt: now,
+          },
+        ]);
+      } else if (command.name === "resync") {
+        const res = await api.resyncChapter(slug, activeChapterNumber);
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · 第 ${activeChapterNumber} 章账本重建已启动`,
+            badge: command.badge,
+            status: "ok",
+            body: `后台任务 ${res.job.jobId} 正在基于上一章快照幂等重建人物、物品、硬事实与伏笔账本。`,
+            createdAt: now,
+          },
+        ]);
+      } else if (command.name === "revise") {
+        if (!arg) {
+          throw new Error("请在 /revise 后填写具体修改意见，例如：/revise 压缩开篇描写加快节奏");
+        }
+        const res = await api.reviseChapter(slug, activeChapterNumber, {
+          instruction: arg,
+          mode: "polish",
+        });
+        setSlashCards((prev) => [
+          ...prev,
+          {
+            id: cardId,
+            commandText: rawText,
+            title: `/${command.name} · 导演精修任务已启动`,
+            badge: command.badge,
+            status: "ok",
+            body: `后台任务 ${res.job.jobId} 正在按指令「${arg}」对第 ${activeChapterNumber} 章执行定点精修。`,
+            createdAt: now,
+          },
+        ]);
+      }
+    } catch (err) {
+      setSlashCards((prev) => [
+        ...prev,
+        {
+          id: cardId,
+          commandText: rawText,
+          title: `/${command.name} · 执行失败`,
+          badge: "Error",
+          status: "error",
+          body: err instanceof Error ? err.message : String(err),
+          createdAt: now,
+        },
+      ]);
+    } finally {
+      setSlashBusy(false);
+    }
+    return true;
+  };
 
   const mentionCandidates = useMemo<MentionCandidate[]>(() => {
     const items: MentionCandidate[] = [
@@ -667,7 +854,12 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
 
   const handleSend = async () => {
     const text = inputText.trim();
-    if (!text || streaming || !activeSession) return;
+    if (!text || streaming || slashBusy || !activeSession) return;
+
+    if (text.startsWith("/") && parseSlashCommand(text)) {
+      await executeSlashCommand(text);
+      return;
+    }
 
     const selectedModelOption = modelOptions.find((o) => o.id === selectedModelId);
     const modelOverride: ModelRouteItem | undefined =
@@ -1146,6 +1338,66 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
           ))
         )}
 
+        {/* Slash Command Action Cards */}
+        {slashCards.map((card) => (
+          <div
+            key={card.id}
+            data-testid={`ide-slash-card-${card.id}`}
+            className={`w-full space-y-2 rounded-2xl border p-3 ${
+              card.status === "error"
+                ? "border-rose-300 bg-rose-500/5"
+                : "border-amber-400/70 bg-amber-500/[0.04]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                <Terminal className="h-3.5 w-3.5 text-amber-600" />
+                {card.title}
+              </span>
+              <span className="rounded bg-stone-500/10 px-1.5 py-0.5 text-[10px] font-medium">
+                {card.badge}
+              </span>
+            </div>
+            <div className="max-h-56 overflow-y-auto whitespace-pre-wrap leading-6">
+              {card.body}
+            </div>
+            {card.continuationText && onAppendContinuation && (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  disabled={card.appended}
+                  onClick={() => {
+                    onAppendContinuation(card.continuationText!);
+                    setSlashCards((prev) =>
+                      prev.map((c) => (c.id === card.id ? { ...c, appended: true } : c)),
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {card.appended ? (
+                    <>
+                      <Check className="h-3 w-3" />
+                      已追加至本章末尾
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3 w-3" />
+                      追加到本章末尾
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {slashBusy && (
+          <div className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs ${palette.border} ${palette.bg}`}>
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+            <span>正在执行斜杠命令…</span>
+          </div>
+        )}
+
         {/* Live Streaming Assistant Bubble */}
         {streaming && (
           <div className={`w-full rounded-2xl rounded-tl-sm border border-amber-400/70 p-3 ${palette.bg}`}>
@@ -1206,8 +1458,61 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Composer Footer with @ Mention Popover */}
+      {/* Composer Footer with @ Mention & / Slash Command Popovers */}
       <div className={`relative border-t p-2.5 ${palette.border} ${palette.card}`}>
+        {/* / Slash Command Picker Popover */}
+        {slashOpen && (
+          <div
+            data-testid="ide-slash-popover"
+            className={`absolute inset-x-2.5 bottom-full z-30 mb-1.5 max-h-64 overflow-y-auto rounded-xl border p-1.5 shadow-xl ${palette.border} ${palette.card}`}
+          >
+            <div className={`flex items-center justify-between px-2 py-1 text-[10px] ${palette.muted}`}>
+              <span>斜杠快捷命令（↑↓ 选择，Enter 填入）</span>
+              <button
+                type="button"
+                onClick={() => setSlashOpen(false)}
+                className="hover:opacity-100"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            {slashCandidates.length === 0 ? (
+              <p className={`px-2 py-2 text-xs ${palette.muted}`}>没有匹配的斜杠命令</p>
+            ) : (
+              slashCandidates.map((cmd, idx) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickSlashCommand(cmd);
+                  }}
+                  className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                    idx === slashIdx
+                      ? "bg-amber-500/15 font-semibold text-amber-900"
+                      : "hover:bg-stone-500/10"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-bold text-amber-700">
+                        {cmd.usage}
+                      </span>
+                      <span className="truncate font-medium">{cmd.label}</span>
+                    </div>
+                    <p className={`truncate text-[10px] font-normal ${palette.muted}`}>
+                      {cmd.description}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded bg-stone-500/10 px-1.5 py-0.5 text-[10px]">
+                    {cmd.badge}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+
         {/* @ Mention Picker Popover */}
         {mentionOpen && (
           <div
@@ -1286,6 +1591,16 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
           onChange={(e) => {
             const val = e.target.value;
             setInputText(val);
+            const slashMatch = val.match(/^\/([^\s]*)$/);
+            if (slashMatch) {
+              setSlashOpen(true);
+              setSlashQuery(slashMatch[1] ?? "");
+              setSlashIdx(0);
+              setMentionOpen(false);
+              return;
+            } else if (slashOpen) {
+              setSlashOpen(false);
+            }
             const match = val.match(/(?:^|\s)@([^\s@]*)$/);
             if (match) {
               setMentionOpen(true);
@@ -1296,6 +1611,29 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
             }
           }}
           onKeyDown={(e) => {
+            if (slashOpen && slashCandidates.length > 0) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSlashIdx((i) => (i + 1) % slashCandidates.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSlashIdx((i) => (i - 1 + slashCandidates.length) % slashCandidates.length);
+                return;
+              }
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                const picked = slashCandidates[slashIdx];
+                if (picked) pickSlashCommand(picked);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setSlashOpen(false);
+                return;
+              }
+            }
             if (mentionOpen && mentionCandidates.length > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -1324,23 +1662,40 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
               void handleSend();
             }
           }}
-          placeholder="直接与 AI 讨论或改稿… 输入 @ 引用章节/人物/伏笔（Enter 发送，Shift+Enter 换行）"
+          placeholder="直接与 AI 讨论或改稿… 输入 @ 引用上下文，或输入 / 召唤快捷命令（Enter 发送）"
           className={`w-full resize-none rounded-xl border px-3 py-2 text-xs leading-5 focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
         />
 
         <div className="mt-1.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setMentionOpen((v) => !v);
-              setMentionQuery("");
-              setMentionIdx(0);
-            }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium hover:bg-stone-500/10 ${palette.border}`}
-          >
-            <AtSign className="h-3 w-3 text-amber-600" />
-            添加上下文
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSlashOpen(false);
+                setMentionOpen((v) => !v);
+                setMentionQuery("");
+                setMentionIdx(0);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium hover:bg-stone-500/10 ${palette.border}`}
+            >
+              <AtSign className="h-3 w-3 text-amber-600" />
+              上下文
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMentionOpen(false);
+                setSlashOpen((v) => !v);
+                setSlashQuery("");
+                setSlashIdx(0);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium hover:bg-stone-500/10 ${palette.border}`}
+              title="打开斜杠快捷命令（/check, /eval, /continue, /outline, /resync, /revise）"
+            >
+              <Terminal className="h-3 w-3 text-amber-600" />
+              / 命令
+            </button>
+          </div>
 
           {streaming ? (
             <button

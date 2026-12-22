@@ -135,3 +135,26 @@
   font-style: italic;
   opacity: 0.75;
 }
+
+.cm-ghost-text {
+  opacity: 0.48;
+  font-style: italic;
+  pointer-events: auto;
+}
+
+.cm-ghost-hint {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-family: "PingFang SC", system-ui, sans-serif;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.6;
+  vertical-align: middle;
+  cursor: pointer;
+}

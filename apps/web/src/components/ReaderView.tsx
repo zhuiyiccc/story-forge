@@ -2352,10 +2352,22 @@ export function ReaderView({
                   slug={slug}
                   chapters={chapters}
                   activeChapterNumber={selectedChapter}
+                  activeChapterTitle={editing ? editTitle : detail?.title}
+                  activeChapterBody={editing ? editBody : detail?.body}
                   palette={palette}
                   incoming={chatInjection}
                   onPendingProposalsChange={handlePendingProposalsChange}
                   onInspectProposalInEditor={handleInspectProposalInEditor}
+                  onAppendContinuation={(text) => {
+                    if (!detail) return;
+                    const base = editing ? editBody : detail.body;
+                    const next = base.trim() ? `${base.trim()}\n\n${text.trim()}` : text.trim();
+                    setEditTitle(editing ? editTitle : detail.title);
+                    setEditBody(next);
+                    setEditing(true);
+                    setActiveTabId(`chapter:${detail.chapterNumber}`);
+                    setSaveMessage("已将 /continue 续写内容追加到编辑器末尾，记得按 ⌘S 或点击保存。");
+                  }}
                   onProposalApplied={(applied) => {
                     if (applied.target === "chapter") {
                       if (
@@ -2443,6 +2455,20 @@ export function ReaderView({
             </div>
           </div>
         </aside>
+      )}
+
+      {/* Mobile / Narrow-Screen Floating AI Copilot Drawer Trigger */}
+      {!isOffline && !rightPaneOpen && !showAudioBar && (
+        <button
+          type="button"
+          data-testid="mobile-ide-chat-fab"
+          onClick={() => toggleRightPane("chat")}
+          className="fixed right-4 bottom-20 z-30 inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg ring-1 ring-amber-400/50 transition hover:bg-stone-800 sm:bottom-6 lg:hidden"
+          title="打开 AI 写作对话抽屉"
+        >
+          <Bot className="h-4 w-4 text-amber-400" />
+          <span>AI 副驾驶</span>
+        </button>
       )}
 
       {/* Review & Beats Inspector Drawer (also pinned independently on wide screens) */}

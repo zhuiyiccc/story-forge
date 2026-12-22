@@ -68,6 +68,42 @@ interface CmdKPreviewState {
 
 const setInlineDiffsEffect = StateEffect.define<InlineDiffEntry[]>();
 const setFlashRangeEffect = StateEffect.define<{ from: number; to: number } | null>();
+const setGhostTextEffect = StateEffect.define<{ pos: number; text: string } | null>();
+
+class GhostTextWidget extends WidgetType {
+  constructor(
+    private readonly text: string,
+    private readonly onAccept: () => void,
+  ) {
+    super();
+  }
+
+  eq(other: GhostTextWidget): boolean {
+    return this.text === other.text;
+  }
+
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "cm-ghost-text";
+    span.setAttribute("data-testid", "cm-ghost-text");
+    span.textContent = this.text;
+
+    const hint = document.createElement("span");
+    hint.className = "cm-ghost-hint";
+    hint.textContent = "Tab 采纳 · Esc 取消";
+    hint.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onAccept();
+    });
+    span.appendChild(hint);
+    return span;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
 
 class ParagraphNumberMarker extends GutterMarker {
   constructor(private readonly label: string) {
@@ -358,7 +394,80 @@ export const NovelCodeMirrorEditor = forwardRef<
   const [cmdKBusy, setCmdKBusy] = useState(false);
   const [cmdKError, setCmdKError] = useState<string | null>(null);
   const [cmdKPreview, setCmdKPreview] = useState<CmdKPreviewState | null>(null);
+  const [ghostBusy, setGhostBusy] = useState(false);
+  const [ghostError, setGhostError] = useState<string | null>(null);
+  const ghostSeqRef = useRef(0);
+  const ghostStateRef = useRef<{ pos: number; text: string } | null>(null);
   const cmdKInputRef = useRef<HTMLInputElement | null>(null);
+
+  const acceptGhostText = useCallback((): boolean => {
+    const view = viewRef.current;
+    const ghost = ghostStateRef.current;
+    if (!view || !ghost) return false;
+    const pos = Math.max(0, Math.min(ghost.pos, view.state.doc.length));
+    const insertText = ghost.text;
+    ghostStateRef.current = null;
+    view.dispatch({
+      changes: { from: pos, to: pos, insert: insertText },
+      selection: { anchor: pos + insertText.length },
+      effects: setGhostTextEffect.of(null),
+    });
+    view.focus();
+    return true;
+  }, []);
+
+  const acceptGhostRef = useRef(acceptGhostText);
+  acceptGhostRef.current = acceptGhostText;
+
+  const triggerGhostCompletion = useCallback(async () => {
+    if (!chapterNumber) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const docText = view.state.doc.toString();
+    const cursorPos = view.state.selection.main.head;
+    const prefix = docText.slice(0, cursorPos);
+    if (!prefix.trim()) return;
+
+    const seq = ++ghostSeqRef.current;
+    setGhostBusy(true);
+    setGhostError(null);
+    ghostStateRef.current = null;
+    view.dispatch({ effects: setGhostTextEffect.of(null) });
+
+    try {
+      const res = await api.continueChapter(slug, chapterNumber, {
+        title: chapterTitle || `第${chapterNumber}章`,
+        currentBody: prefix,
+        mode: "paragraph",
+        writerIntent: "紧接光标处自然续写 1–2 句，保持当前语气与节奏，用于编辑器行内联想补全。",
+      });
+      // Ignore stale result if user kept typing or triggered another completion
+      const curView = viewRef.current;
+      if (seq !== ghostSeqRef.current || !curView) return;
+      if (curView.state.doc.toString() !== docText) return;
+
+      const rawSuggestion = res.continuation.trim();
+      if (!rawSuggestion) return;
+      const needsSeparator =
+        prefix.length > 0 && !/[\n\s]$/.test(prefix) && rawSuggestion.includes("\n");
+      const suggestionText = needsSeparator ? `\n\n${rawSuggestion}` : rawSuggestion;
+      const payload = { pos: cursorPos, text: suggestionText };
+      ghostStateRef.current = payload;
+      curView.dispatch({ effects: setGhostTextEffect.of(payload) });
+      curView.focus();
+    } catch (err) {
+      if (seq === ghostSeqRef.current) {
+        setGhostError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (seq === ghostSeqRef.current) {
+        setGhostBusy(false);
+      }
+    }
+  }, [slug, chapterNumber, chapterTitle]);
+
+  const triggerGhostRef = useRef(triggerGhostCompletion);
+  triggerGhostRef.current = triggerGhostCompletion;
 
   const openCmdKFromEditor = useCallback(() => {
     if (!enableCmdK || !chapterNumber) return;
@@ -565,6 +674,34 @@ export const NovelCodeMirrorEditor = forwardRef<
       provide: (f) => EditorView.decorations.from(f),
     });
 
+    const ghostTextField = StateField.define<DecorationSet>({
+      create() {
+        return Decoration.none;
+      },
+      update(decos, tr) {
+        for (const eff of tr.effects) {
+          if (eff.is(setGhostTextEffect)) {
+            if (!eff.value || !eff.value.text) return Decoration.none;
+            const pos = Math.max(0, Math.min(eff.value.pos, tr.state.doc.length));
+            return Decoration.set([
+              Decoration.widget({
+                widget: new GhostTextWidget(eff.value.text, () => {
+                  acceptGhostRef.current();
+                }),
+                side: 1,
+              }).range(pos),
+            ]);
+          }
+        }
+        if (tr.docChanged) {
+          ghostStateRef.current = null;
+          return Decoration.none;
+        }
+        return decos;
+      },
+      provide: (f) => EditorView.decorations.from(f),
+    });
+
     const state = EditorState.create({
       doc: value,
       extensions: [
@@ -574,9 +711,21 @@ export const NovelCodeMirrorEditor = forwardRef<
         lintGutter(),
         inlineDiffField,
         flashField,
+        ghostTextField,
         cmPlaceholder(placeholder),
         themeCompartmentRef.current.of(buildEditorTheme(theme, fontSize)),
         keymap.of([
+          {
+            key: "Tab",
+            run: () => acceptGhostRef.current(),
+          },
+          {
+            key: "Alt-\\",
+            run: () => {
+              void triggerGhostRef.current();
+              return true;
+            },
+          },
           {
             key: "Mod-s",
             run: () => {
@@ -593,7 +742,12 @@ export const NovelCodeMirrorEditor = forwardRef<
           },
           {
             key: "Escape",
-            run: () => {
+            run: (view) => {
+              if (ghostStateRef.current) {
+                ghostStateRef.current = null;
+                view.dispatch({ effects: setGhostTextEffect.of(null) });
+                return true;
+              }
               setCmdKOpen(false);
               setCmdKPreview(null);
               return false;
@@ -826,6 +980,22 @@ export const NovelCodeMirrorEditor = forwardRef<
         </div>
 
         <div className="flex items-center gap-1.5">
+          {chapterNumber && (
+            <button
+              type="button"
+              disabled={ghostBusy}
+              onClick={() => void triggerGhostCompletion()}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-medium transition hover:border-amber-400 hover:bg-amber-500/10 disabled:opacity-50 ${palette.border}`}
+              title="在光标处触发 AI 灰色续写（Alt+\，按 Tab 采纳）"
+            >
+              {ghostBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
+              ) : (
+                <Sparkles className="h-3 w-3 text-amber-600" />
+              )}
+              <span>{ghostBusy ? "联想中…" : "Tab 续写"}</span>
+            </button>
+          )}
           {enableCmdK && chapterNumber && (
             <button
               type="button"
@@ -853,6 +1023,12 @@ export const NovelCodeMirrorEditor = forwardRef<
           )}
         </div>
       </div>
+
+      {ghostError && (
+        <div className="border-b border-rose-300/70 bg-rose-500/10 px-3 py-1 text-[11px] text-rose-700">
+          行内续写失败：{ghostError}
+        </div>
+      )}
 
       {/* Cmd+K Floating Inline Rewrite Command Bar */}
       {cmdKOpen && cmdKSelection && (

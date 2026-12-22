@@ -410,6 +410,17 @@ async function main() {
           durationMs: 6,
         };
       }
+      if (req.label?.startsWith("cowriter:")) {
+        return {
+          content: "【Ghost续写联想】他顺手按灭手电，耳边只剩冷库压缩机低沉的嗡鸣。",
+          model: "e2e-mock-model",
+          promptTokens: 110,
+          completionTokens: 32,
+          cacheHitTokens: 0,
+          estimatedCostUsd: 0.0002,
+          durationMs: 6,
+        };
+      }
       if (req.label?.startsWith("inlineEditor:")) {
         return {
           content: "【⌘K行内改写结果】海风贴着水泥地掠过，陈砚翻开提单底页，目光落在冷库断电时间上。",

@@ -108,4 +108,60 @@ test.describe("Novel IDE 三栏写作器与 AI 协同对话闭环", () => {
     await expect(cmContent).toContainText("IDE协同改写版", { timeout: 10000 });
     await expect(chatPanel.getByText("已应用")).toBeVisible();
   });
+
+  test("Phase 3: 光标 Tab 灰色续写 (Ghost Text)、斜杠命令 (/check /eval /continue) 与窄屏悬浮对话抽屉", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.getByRole("heading", { name: "雾港测试卷" }).click();
+
+    // 1. CodeMirror Ghost Text completion + Tab accept
+    await page.getByRole("button", { name: "手改" }).click();
+    const cmWrapper = page.getByTestId("novel-codemirror-wrapper");
+    const cmContent = cmWrapper.locator(".cm-content");
+    await cmContent.click();
+    await page.keyboard.press("End");
+
+    await cmWrapper.getByRole("button", { name: /Tab 续写/ }).click();
+    const ghostWidget = cmWrapper.getByTestId("cm-ghost-text");
+    await expect(ghostWidget).toBeVisible({ timeout: 10000 });
+    await expect(ghostWidget).toContainText("【Ghost续写联想】");
+
+    await page.keyboard.press("Tab");
+    await expect(ghostWidget).toHaveCount(0);
+    await expect(cmContent).toContainText("【Ghost续写联想】");
+
+    // 2. Slash commands in AI Chat Panel: /check, /eval, /continue
+    const chatPanel = page.getByTestId("ide-chat-panel");
+    const composer = chatPanel.locator("textarea");
+    await composer.click();
+    await composer.fill("/");
+    const slashPopover = page.getByTestId("ide-slash-popover");
+    await expect(slashPopover).toBeVisible();
+    await slashPopover.getByRole("button", { name: /\/check/ }).click();
+    await chatPanel.getByRole("button", { name: "发送" }).click();
+    await expect(chatPanel.getByText(/第 1 章 0-Token 诊断结果/)).toBeVisible({ timeout: 10000 });
+
+    await composer.fill("/eval");
+    await chatPanel.getByRole("button", { name: "发送" }).click();
+    await expect(chatPanel.getByText(/\/eval · 全书质量回归评估/)).toBeVisible({ timeout: 10000 });
+
+    await composer.fill("/continue 写陈砚发现冷库暗格");
+    await chatPanel.getByRole("button", { name: "发送" }).click();
+    await expect(chatPanel.getByRole("button", { name: "追加到本章末尾" })).toBeVisible({
+      timeout: 10000,
+    });
+    await chatPanel.getByRole("button", { name: "追加到本章末尾" }).click();
+    await expect(chatPanel.getByText("已追加至本章末尾")).toBeVisible();
+
+    // 3. Narrow mobile viewport floating AI Copilot FAB -> opens drawer
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.getByRole("heading", { name: "雾港测试卷" }).click();
+    const fab = page.getByTestId("mobile-ide-chat-fab");
+    await expect(fab).toBeVisible();
+    await fab.click();
+    await expect(page.getByTestId("ide-chat-panel")).toBeVisible();
+  });
 });

@@ -3,10 +3,19 @@ import type {
   CanonicalFactItem,
   ChapterBeatsData,
   ChapterDetail,
+  ChapterDiagnosticsResponse,
   ChapterDiffRecord,
   ChapterIllustrationInfo,
   ChapterListItem,
   CharacterItem,
+  ChatCheckpoint,
+  ChatContextRef,
+  ChatMode,
+  ChatModelOption,
+  ChatProposal,
+  ChatSession,
+  ChatSessionSummary,
+  ChatStreamEvent,
   ConsistencyCheckReportData,
   ContextPinConfigData,
   ContextPreviewPayload,
@@ -947,4 +956,163 @@ export const api = {
     };
     return () => es.close();
   },
+
+  // ==========================================================================
+  // Novel IDE Chat & Diagnostics APIs
+  // ==========================================================================
+  getChatModels: (slug: string) =>
+    requestJson<{ defaultRoute: ModelRouteItem; options: ChatModelOption[] }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/models`,
+    ),
+
+  listChats: (slug: string) =>
+    requestJson<{ sessions: ChatSessionSummary[] }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats`,
+    ),
+
+  createChat: (
+    slug: string,
+    payload?: { title?: string; mode?: ChatMode; modelOverride?: ModelRouteItem },
+  ) =>
+    requestJson<{ session: ChatSession }>(`/api/novels/${encodeURIComponent(slug)}/chats`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getChat: (slug: string, sessionId: string) =>
+    requestJson<{ session: ChatSession; checkpoints: ChatCheckpoint[] }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}`,
+    ),
+
+  deleteChat: (slug: string, sessionId: string) =>
+    requestJson<{ ok: boolean }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE" },
+    ),
+
+  streamChatMessage: async (
+    slug: string,
+    sessionId: string,
+    payload: {
+      content: string;
+      mode: ChatMode;
+      contextRefs?: ChatContextRef[];
+      activeChapterNumber?: number;
+      modelOverride?: ModelRouteItem;
+    },
+    handlers: {
+      onEvent: (event: ChatStreamEvent) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<void> => {
+    const res = await fetch(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: handlers.signal,
+      },
+    );
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(msg, res.status);
+    }
+    if (!res.body) {
+      throw new ApiError("浏览器不支持流式响应读取", 500);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    const dispatchBlock = (block: string) => {
+      const lines = block.split(/\r?\n/);
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const rawData = dataLines.join("\n");
+      try {
+        const parsed = JSON.parse(rawData) as ChatStreamEvent;
+        handlers.onEvent(parsed);
+      } catch {
+        // ignore malformed SSE frame
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx: number;
+        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+          const block = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          if (block.trim()) dispatchBlock(block);
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) buffer += tail;
+      if (buffer.trim()) dispatchBlock(buffer);
+    } finally {
+      reader.releaseLock();
+    }
+  },
+
+  applyChatProposal: (
+    slug: string,
+    sessionId: string,
+    proposalId: string,
+    payload?: { acceptedHunkIds?: string[] },
+  ) =>
+    requestJson<{
+      ok: boolean;
+      proposal: ChatProposal;
+      checkpoint: ChatCheckpoint;
+      updatedChapter?: {
+        chapterNumber: number;
+        title: string;
+        body: string;
+        lintReport: LintReport;
+        consistencyReport: ConsistencyCheckReportData;
+      };
+    }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+
+  rejectChatProposal: (slug: string, sessionId: string, proposalId: string) =>
+    requestJson<{ ok: boolean; proposal: ChatProposal }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/reject`,
+      { method: "POST" },
+    ),
+
+  restoreChatCheckpoint: (slug: string, sessionId: string, checkpointId: string) =>
+    requestJson<{ ok: boolean; checkpoint: ChatCheckpoint }>(
+      `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+      { method: "POST" },
+    ),
+
+  runChapterDiagnostics: (slug: string, chapterNumber: number, body?: string) =>
+    requestJson<ChapterDiagnosticsResponse>(
+      `/api/novels/${encodeURIComponent(slug)}/chapters/${chapterNumber}/diagnostics`,
+      {
+        method: "POST",
+        body: JSON.stringify(body !== undefined ? { body } : {}),
+      },
+    ),
 };

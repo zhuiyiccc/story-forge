@@ -351,6 +351,65 @@ async function main() {
 
   const mockOfflineGateway: LLMGateway = {
     complete: async (req) => {
+      if (req.label?.startsWith("ide-chat-")) {
+        const hasToolMsg = req.messages.some((m) => m.role === "tool");
+        const lastUserMsg = [...req.messages]
+          .reverse()
+          .find((m) => m.role === "user");
+        const userText = lastUserMsg?.content ?? "";
+        const canProposeEdit = Boolean(
+          req.tools?.some((t) => t.function.name === "propose_chapter_edit"),
+        );
+
+        if (!hasToolMsg && canProposeEdit && /(?:改|润色|修|替换)/.test(userText)) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "e2e_tc_1",
+                type: "function",
+                function: {
+                  name: "propose_chapter_edit",
+                  arguments: JSON.stringify({
+                    chapterNumber: 1,
+                    summary: "IDE 协同润色第 1 章首段氛围",
+                    hunks: [
+                      {
+                        mode: "replace",
+                        paragraphStart: 0,
+                        paragraphEnd: 0,
+                        afterText:
+                          "第1章第1段【IDE协同改写版】：刺骨的海风卷着铁锈味掠过码头，走廊尽头的白炽灯在雾里微微发黄，陈砚按住笔记本页角，逐行核对冷库断电时间。",
+                        reason: "增强开篇现场压迫感",
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+            model: "e2e-mock-model",
+            promptTokens: 160,
+            completionTokens: 70,
+            cacheHitTokens: 0,
+            estimatedCostUsd: 0.0003,
+            durationMs: 8,
+          };
+        }
+
+        const reply = hasToolMsg
+          ? "已为你生成第 1 章首段的修改提案，请在下方红绿 Diff 卡片中审批并应用。"
+          : "已结合全书态势核实：陈砚当前位于三号泊位，随身携带公估委托函与裂屏手机。";
+        req.onDelta?.(reply, reply);
+        return {
+          content: reply,
+          model: "e2e-mock-model",
+          promptTokens: 120,
+          completionTokens: 45,
+          cacheHitTokens: 40,
+          estimatedCostUsd: 0.0002,
+          durationMs: 6,
+        };
+      }
       if (req.label?.startsWith("architect:reshape-style:")) {
         const modeTag = req.label.replace("architect:reshape-style:", "");
         return {
@@ -359,9 +418,8 @@ async function main() {
           promptTokens: 180,
           completionTokens: 95,
           cacheHitTokens: 0,
-          cacheMissTokens: 180,
-          costUsd: 0.0005,
-          latencyMs: 5,
+          estimatedCostUsd: 0.0005,
+          durationMs: 5,
         };
       }
       return {
@@ -370,9 +428,8 @@ async function main() {
         promptTokens: 50,
         completionTokens: 20,
         cacheHitTokens: 0,
-        cacheMissTokens: 50,
-        costUsd: 0.0001,
-        latencyMs: 5,
+        estimatedCostUsd: 0.0001,
+        durationMs: 5,
       };
     },
     getUsage: () => ({

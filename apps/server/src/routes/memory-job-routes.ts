@@ -15,6 +15,7 @@ import {
   buildItemCustodyLedger,
   buildWriterBriefingMarkdown,
   checkChapterConsistency,
+  lintChapter,
   resolveActiveDirectorNotes,
 } from "@story-forge/core";
 import type { BufferedEvent } from "../job-manager.js";
@@ -293,6 +294,97 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     });
 
     return c.json({ ok: true, report });
+  });
+
+  // 9a-4d. Unified 0-Token IDE Diagnostics (StyleLinter + Ledger Consistency combined)
+  app.post("/api/novels/:slug/chapters/:num/diagnostics", async (c) => {
+    const slug = c.req.param("slug");
+    const num = Number.parseInt(c.req.param("num"), 10);
+    if (!Number.isInteger(num) || num < 1) {
+      return c.json({ error: "无效章节号" }, 400);
+    }
+    const parsed = ConsistencyCheckBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "诊断参数校验失败", details: parsed.error.issues }, 400);
+    }
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [
+      config,
+      savedBody,
+      characters,
+      worldLedger,
+      canonicalFacts,
+      foreshadowing,
+      beats,
+    ] = await Promise.all([
+      repo.readConfig(),
+      repo.readChapterText(num),
+      repo.readCharacters(),
+      repo.readWorldLedger(),
+      repo.readCanonicalFacts(),
+      repo.readForeshadowing(),
+      repo.readChapterBeats(num),
+    ]);
+
+    const bodyToCheck =
+      parsed.data.body !== undefined ? parsed.data.body : (savedBody ?? "");
+    if (!bodyToCheck.trim()) {
+      return c.json({
+        ok: true,
+        chapterNumber: num,
+        lintReport: null,
+        consistencyReport: null,
+        items: [],
+      });
+    }
+
+    const lintReport = lintChapter({
+      body: bodyToCheck,
+      styleConfig: config.style,
+      beatCount: beats?.beats.length,
+      whitelistEntities: characters.map((ch) => ch.name),
+    });
+    const consistencyReport = checkChapterConsistency({
+      chapterNumber: num,
+      body: bodyToCheck,
+      characters,
+      worldLedger,
+      canonicalFacts,
+      foreshadowing,
+    });
+
+    const items = [
+      ...consistencyReport.issues.map((issue, idx) => ({
+        id: `cons_${idx}_${issue.code}`,
+        source: "consistency" as const,
+        code: issue.code,
+        severity: issue.severity === "error" ? ("error" as const) : ("warn" as const),
+        paragraphIndex: issue.paragraphIndex,
+        snippet: issue.snippet,
+        detail: issue.detail,
+        suggestion: issue.suggestion,
+      })),
+      ...lintReport.issues.map((issue, idx) => ({
+        id: `lint_${idx}_${issue.code}`,
+        source: "linter" as const,
+        code: issue.code,
+        severity: issue.severity === "hard" ? ("error" as const) : ("warn" as const),
+        paragraphIndex: issue.paragraphIndex,
+        snippet: issue.snippet,
+        detail: issue.detail,
+        suggestion: undefined as string | undefined,
+      })),
+    ];
+
+    return c.json({
+      ok: true,
+      chapterNumber: num,
+      lintReport,
+      consistencyReport,
+      items,
+    });
   });
 
   // 9a-5. Read & Save Writer Context Pin Config

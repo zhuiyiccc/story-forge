@@ -55,4 +55,18 @@ export {
   type ContinueWritingMode,
   type ContinueWritingResult,
 } from "./agents/co-writer.js";
+export {
+  applyChapterHunks,
+  applyChatProposal,
+  executeChatToolCall,
+  getChatToolDefinitions,
+  restoreChatCheckpoint,
+  type ApplyProposalResult,
+  type ExecuteChatToolResult,
+} from "./agents/chat-tools.js";
+export {
+  runNovelChatTurn,
+  type RunNovelChatTurnInput,
+  type RunNovelChatTurnResult,
+} from "./agents/novel-chat-agent.js";
 export * from "./export/epub.js";

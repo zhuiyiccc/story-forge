@@ -444,7 +444,7 @@ export interface ChapterDiffRecord {
   chapterNumber: number;
   beforeBody: string;
   afterBody: string;
-  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit";
+  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
   beforeScore?: number;
   afterScore?: number;
   note?: string;
@@ -932,3 +932,209 @@ export interface InlineRewriteResponse {
   wordCountAfter: number;
   previewFullBody: string;
 }
+
+// ============================================================================
+// Novel IDE: Chat, Proposals, Checkpoints, Diagnostics & Workspace Tabs
+// ============================================================================
+
+export type ChatMode = "ask" | "edit" | "agent";
+
+export type ChatContextRef =
+  | { kind: "chapter"; chapterNumber: number; label?: string }
+  | {
+      kind: "selection";
+      chapterNumber: number;
+      paragraphStart: number;
+      paragraphEnd: number;
+      text: string;
+      label?: string;
+    }
+  | { kind: "character"; characterId: string; name: string }
+  | { kind: "faction"; factionId: string; name: string }
+  | { kind: "fact"; factId: string; label?: string }
+  | { kind: "foreshadowing"; foreshadowingId: string; label?: string }
+  | {
+      kind: "outline";
+      scope: "book" | "volume" | "chapter";
+      volumeNumber?: number;
+      chapterNumber?: number;
+      label?: string;
+    }
+  | { kind: "file"; fileKey: "world_bible" | "style_guide"; label?: string };
+
+export interface ChapterEditHunk {
+  id: string;
+  mode: "replace" | "insert_after" | "delete";
+  paragraphStart: number;
+  paragraphEnd: number;
+  beforeText: string;
+  afterText: string;
+  reason?: string;
+}
+
+export type ChatProposalPayload =
+  | {
+      target: "chapter";
+      chapterNumber: number;
+      beforeTitle: string;
+      afterTitle: string;
+      beforeBody: string;
+      afterBody: string;
+      hunks: ChapterEditHunk[];
+    }
+  | {
+      target: "chapter_beats";
+      chapterNumber: number;
+      beforeJson: string;
+      afterJson: string;
+    }
+  | {
+      target: "world_bible";
+      beforeText: string;
+      afterText: string;
+    }
+  | {
+      target: "style_guide";
+      beforeText: string;
+      afterText: string;
+    }
+  | {
+      target: "memory";
+      entityType: "character" | "foreshadowing" | "canonical_fact" | "director_note";
+      operation: "upsert" | "delete";
+      entityLabel: string;
+      beforeJson: string;
+      afterJson: string;
+    };
+
+export interface ChatProposal {
+  id: string;
+  status: "pending" | "applied" | "rejected" | "superseded";
+  summary: string;
+  payload: ChatProposalPayload;
+  createdAt: string;
+  appliedAt?: string;
+  rejectedAt?: string;
+  checkpointId?: string;
+  acceptedHunkIds?: string[];
+}
+
+export interface ChatToolCallTrace {
+  id: string;
+  name: string;
+  argumentsSummary: string;
+  resultSummary: string;
+  ok: boolean;
+  durationMs: number;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  mode?: ChatMode;
+  contextRefs?: ChatContextRef[];
+  reasoning?: string;
+  toolTraces?: ChatToolCallTrace[];
+  proposalIds?: string[];
+  model?: string;
+  degradedReason?: string;
+  usage?: {
+    promptTokens: number;
+    cacheHitTokens: number;
+    completionTokens: number;
+    estimatedCostUsd: number;
+  };
+  createdAt: string;
+}
+
+export interface ChatCheckpoint {
+  id: string;
+  sessionId: string;
+  proposalId: string;
+  summary: string;
+  target: "chapter" | "chapter_beats" | "world_bible" | "style_guide" | "memory";
+  chapterNumber?: number;
+  entityType?: "character" | "foreshadowing" | "canonical_fact" | "director_note";
+  beforeTitle?: string;
+  beforeContent: string;
+  createdAt: string;
+  restoredAt?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  mode: ChatMode;
+  modelOverride?: ModelRouteItem;
+  messages: ChatMessageRecord[];
+  proposals: ChatProposal[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  mode: ChatMode;
+  messageCount: number;
+  pendingProposalCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatModelOption {
+  id: string;
+  label: string;
+  group: "novel" | "provider";
+  route: ModelRouteItem;
+  isDefault?: boolean;
+}
+
+export type ChatStreamEvent =
+  | { type: "chat_meta"; sessionId: string; userMessageId: string; mode: ChatMode; model: string }
+  | { type: "chat_thinking_delta"; delta: string }
+  | { type: "chat_text_delta"; delta: string }
+  | { type: "chat_tool_start"; id: string; name: string; argumentsSummary: string }
+  | {
+      type: "chat_tool_result";
+      id: string;
+      name: string;
+      ok: boolean;
+      resultSummary: string;
+      durationMs: number;
+    }
+  | { type: "chat_proposal"; proposal: ChatProposal }
+  | { type: "chat_degraded"; reason: string }
+  | {
+      type: "chat_done";
+      message: ChatMessageRecord;
+      proposals: ChatProposal[];
+      sessionTitle: string;
+    }
+  | { type: "chat_error"; message: string };
+
+export interface IdeDiagnosticItem {
+  id: string;
+  source: "linter" | "consistency";
+  code: string;
+  severity: "error" | "warn";
+  paragraphIndex?: number;
+  snippet: string;
+  detail: string;
+  suggestion?: string;
+}
+
+export interface ChapterDiagnosticsResponse {
+  ok: boolean;
+  chapterNumber: number;
+  lintReport: LintReport | null;
+  consistencyReport: ConsistencyCheckReportData | null;
+  items: IdeDiagnosticItem[];
+}
+
+export type IdeWorkspaceTab =
+  | { id: string; kind: "chapter"; chapterNumber: number; title: string }
+  | { id: "world_bible"; kind: "world_bible"; title: string }
+  | { id: "style_guide"; kind: "style_guide"; title: string }
+  | { id: string; kind: "chapter_beats"; chapterNumber: number; title: string };

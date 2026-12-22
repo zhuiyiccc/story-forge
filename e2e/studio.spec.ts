@@ -20,8 +20,9 @@ test.describe("书架与全局设置中心", () => {
     await page.getByTitle(/配置模型厂商/).click();
     await expect(page.getByRole("heading", { name: "模型与 API 密钥中心" })).toBeVisible();
 
-    // Switch through all 4 settings tabs
+    // Switch through all 4 settings tabs & verify independent Writer model tier
     await page.getByRole("button", { name: "新建小说默认模型" }).click();
+    await expect(page.getByText("正文执笔 / 共创续写档（Writer · AI 续写）")).toBeVisible();
     await page.getByRole("button", { name: "封面与插画生图" }).click();
     await page.getByRole("button", { name: "语音听书 TTS" }).click();
 
@@ -54,6 +55,7 @@ test.describe("书架与全局设置中心", () => {
     await expect(page.getByRole("button", { name: "生成 3 个不同类别的大纲方案" })).toBeVisible();
     await page.getByRole("button", { name: "跳过构思，直接填书名与设定" }).click();
     await expect(page.getByText(/强剧情高追读（推荐）/)).toBeVisible();
+    await expect(page.getByText("正文执笔档（Writer · AI 续写）")).toBeVisible();
     await expect(page.getByRole("button", { name: "创建并自动初始化蓝本" })).toBeVisible();
     await page.getByRole("button", { name: "关闭新建弹窗" }).click();
 
@@ -666,6 +668,8 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     await page.getByRole("heading", { name: "《星港回响》" }).click();
     await expect(page.getByText("《星港回响》尚未生成章节")).toBeVisible();
+    await expect(page.getByTestId("prewrite-review-card")).toBeVisible();
+    await expect(page.getByText("开写前 30 秒核对 · 把控全书语感与初始人设")).toBeVisible();
 
     // SSE chapter_committed arrives ~150ms later while ReaderView stays mounted -> transitions 0 -> 1 chapter without Hooks error!
     await expect(page.getByRole("heading", { name: "第1章 轨道信标" })).toBeVisible();

@@ -203,10 +203,51 @@ export const DefaultModelProfileSchema = z.object({
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).default("deepseek"),
   fastModel: z.string().min(1).default("deepseek-chat"),
   fastThinking: z.boolean().default(false),
+  writerProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
+  writerModel: z.string().min(1).optional(),
+  writerThinking: z.boolean().optional(),
   proProvider: z.string().regex(PROVIDER_ID_REGEX).default("deepseek"),
   proModel: z.string().min(1).default("deepseek-reasoner"),
   proThinking: z.boolean().default(true),
 });
+
+export interface ResolvedDefaultModelProfile {
+  fastProvider: string;
+  fastModel: string;
+  fastThinking: boolean;
+  writerProvider: string;
+  writerModel: string;
+  writerThinking: boolean;
+  proProvider: string;
+  proModel: string;
+  proThinking: boolean;
+}
+
+export function normalizeDefaultModelProfile(
+  raw?: Partial<DefaultModelProfile> | null,
+): ResolvedDefaultModelProfile {
+  const fastProvider = raw?.fastProvider || "deepseek";
+  const fastModel = raw?.fastModel || "deepseek-chat";
+  const fastThinking = raw?.fastThinking ?? false;
+  const writerProvider = raw?.writerProvider || fastProvider;
+  const writerModel = raw?.writerModel || fastModel;
+  const writerThinking =
+    raw?.writerThinking !== undefined ? raw.writerThinking : fastThinking;
+  const proProvider = raw?.proProvider || "deepseek";
+  const proModel = raw?.proModel || "deepseek-reasoner";
+  const proThinking = raw?.proThinking ?? true;
+  return {
+    fastProvider,
+    fastModel,
+    fastThinking,
+    writerProvider,
+    writerModel,
+    writerThinking,
+    proProvider,
+    proModel,
+    proThinking,
+  };
+}
 
 export const GlobalSettingsFileSchema = z.object({
   providers: z.record(z.string(), SavedProviderOverrideSchema).default({}),
@@ -214,6 +255,9 @@ export const GlobalSettingsFileSchema = z.object({
     fastProvider: "deepseek",
     fastModel: "deepseek-chat",
     fastThinking: false,
+    writerProvider: "deepseek",
+    writerModel: "deepseek-chat",
+    writerThinking: false,
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
@@ -461,7 +505,7 @@ export class GlobalSettingsStore {
 
   async listProviders(): Promise<{
     providers: ResolvedProviderInfo[];
-    defaults: DefaultModelProfile;
+    defaults: ResolvedDefaultModelProfile;
     envFilePath?: string;
   }> {
     const saved = await this.readRaw();
@@ -515,7 +559,7 @@ export class GlobalSettingsStore {
 
     return {
       providers: resolved,
-      defaults: saved.defaults,
+      defaults: normalizeDefaultModelProfile(saved.defaults),
       envFilePath: this.envFilePath,
     };
   }
@@ -604,8 +648,8 @@ export class GlobalSettingsStore {
     await this.writeRaw(saved);
   }
 
-  async saveDefaults(defaults: DefaultModelProfile): Promise<DefaultModelProfile> {
-    const validated = DefaultModelProfileSchema.parse(defaults);
+  async saveDefaults(defaults: DefaultModelProfile): Promise<ResolvedDefaultModelProfile> {
+    const validated = normalizeDefaultModelProfile(DefaultModelProfileSchema.parse(defaults));
     const saved = await this.readRaw();
     saved.defaults = validated;
     await this.writeRaw(saved);
@@ -867,12 +911,35 @@ export class GlobalSettingsStore {
     const fastProvider = selection.fastProvider ?? defaults.fastProvider;
     const fastModel = selection.fastModel ?? defaults.fastModel;
     const fastThinking = selection.fastThinking ?? defaults.fastThinking;
+    const hasExplicitWriter =
+      selection.writerProvider !== undefined ||
+      selection.writerModel !== undefined ||
+      selection.writerThinking !== undefined;
+    const hasExplicitFast =
+      selection.fastProvider !== undefined ||
+      selection.fastModel !== undefined ||
+      selection.fastThinking !== undefined;
+    const writerProvider = hasExplicitWriter
+      ? (selection.writerProvider ?? defaults.writerProvider)
+      : hasExplicitFast && defaults.writerProvider === defaults.fastProvider && defaults.writerModel === defaults.fastModel
+        ? fastProvider
+        : defaults.writerProvider;
+    const writerModel = hasExplicitWriter
+      ? (selection.writerModel ?? defaults.writerModel)
+      : hasExplicitFast && defaults.writerProvider === defaults.fastProvider && defaults.writerModel === defaults.fastModel
+        ? fastModel
+        : defaults.writerModel;
+    const writerThinking = hasExplicitWriter
+      ? (selection.writerThinking ?? defaults.writerThinking)
+      : hasExplicitFast && defaults.writerProvider === defaults.fastProvider && defaults.writerModel === defaults.fastModel
+        ? fastThinking
+        : defaults.writerThinking;
     const proProvider = selection.proProvider ?? defaults.proProvider;
     const proModel = selection.proModel ?? defaults.proModel;
     const proThinking = selection.proThinking ?? defaults.proThinking;
 
     const nextProviders: Record<string, ProviderConfig> = { ...config.providers };
-    for (const pid of new Set([fastProvider, proProvider])) {
+    for (const pid of new Set([fastProvider, writerProvider, proProvider])) {
       const info = providerMap.get(pid);
       if (info) {
         nextProviders[pid] = {
@@ -883,7 +950,7 @@ export class GlobalSettingsStore {
       }
     }
 
-    const fastRoles = ["outliner", "writer", "lineEditor", "archivist"] as const;
+    const fastRoles = ["outliner", "lineEditor", "archivist"] as const;
     const proRoles = ["architect", "critic", "auditor"] as const;
 
     const nextModels = { ...config.models };
@@ -894,9 +961,23 @@ export class GlobalSettingsStore {
         provider: fastProvider,
         model: fastModel,
         thinking: fastThinking,
+        temperature: fastThinking ? undefined : existing.temperature,
         maxTokens: fastThinking
           ? Math.max(existing.maxTokens, 16384)
           : Math.min(existing.maxTokens, 8192),
+      };
+    }
+    {
+      const existingWriter = nextModels.writer;
+      nextModels.writer = {
+        ...existingWriter,
+        provider: writerProvider,
+        model: writerModel,
+        thinking: writerThinking,
+        temperature: writerThinking ? undefined : (existingWriter.temperature ?? 0.85),
+        maxTokens: writerThinking
+          ? Math.max(existingWriter.maxTokens, 16384)
+          : Math.min(existingWriter.maxTokens, 8192),
       };
     }
     for (const role of proRoles) {
@@ -906,6 +987,7 @@ export class GlobalSettingsStore {
         provider: proProvider,
         model: proModel,
         thinking: proThinking,
+        temperature: proThinking ? undefined : existing.temperature,
         maxTokens: proThinking
           ? Math.max(existing.maxTokens, role === "auditor" ? 16384 : 24576)
           : Math.min(existing.maxTokens, 8192),

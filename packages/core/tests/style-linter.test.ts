@@ -404,4 +404,44 @@ describe("Bidirectional StyleLinter & Rolling Banlist", () => {
     // Conversely, literary_suspense strictly flags direct telling / mental accounting connectors
     expect(literaryReport.issues.some((i) => i.code === "telling_density_high")).toBe(true);
   });
+
+  it("relaxes engaging_plot pure narration run threshold for epic narration and drops urban-specific micro-tics", () => {
+    const epicNarration = Array.from({ length: 8 }, (_, idx) =>
+      `第${idx + 1}段远征队沿着霜雪覆盖的山脊缓步前行，寒风卷起旗帜边角，马蹄踏碎薄冰在空谷中回荡出清脆声响。`,
+    ).join("\n\n");
+
+    const engagingStyle = StyleConfigSchema.parse({
+      narrativeMode: "engaging_plot",
+      targetWords: { min: 800, ideal: 1000, max: 1600 },
+      antiDryness: { minWordsPerBeat: 180 },
+    });
+
+    const engagingReport = lintChapter({
+      body: epicNarration,
+      styleConfig: engagingStyle,
+      beatCount: 2,
+    });
+    // 8 consecutive dialogue-free epic paragraphs (< 10 paras / < 1200 chars) should NOT trigger sensory_wall
+    expect(engagingReport.metrics.sensoryWallCount).toBe(0);
+    expect(engagingReport.issues.some((i) => i.code === "sensory_wall")).toBe(false);
+
+    // Modern-urban everyday actions ("把手机", "掏出手机", "塞进内袋") should NOT add any micro-tics
+    const baselineReport = lintChapter({
+      body: makeCleanLivelyParagraphs(),
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "三号泊位", "仁济医院"],
+    });
+    const modernEveryday =
+      makeCleanLivelyParagraphs() +
+      "\n\n林川掏出手机回了一条工作消息，把手机放回桌面，又把会议纪要折好塞进内袋，转身推门进了电梯。";
+    const modernReport = lintChapter({
+      body: modernEveryday,
+      styleConfig: defaultStyle,
+      beatCount: 3,
+      whitelistEntities: ["陈砚", "三号泊位", "仁济医院"],
+    });
+    expect(modernReport.metrics.microTicCount).toBe(baselineReport.metrics.microTicCount);
+    expect(modernReport.issues.some((i) => i.code === "micro_tic_over_budget")).toBe(false);
+  });
 });

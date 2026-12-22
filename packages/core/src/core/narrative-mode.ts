@@ -83,8 +83,8 @@ export const NARRATIVE_MODE_PRESETS: Record<NarrativeMode, NarrativeModePreset> 
       expositionWallMultiplier: 1.0,
       minWordsPerBeatMultiplier: 1.0,
       allowDirectStakesAccounting: false,
-      maxPureNarrationRunParagraphs: 6,
-      maxPureNarrationRunWords: 800,
+      maxPureNarrationRunParagraphs: 10,
+      maxPureNarrationRunWords: 1200,
     },
   },
   literary_suspense: {

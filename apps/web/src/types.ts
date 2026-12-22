@@ -679,6 +679,9 @@ export interface DefaultModelProfile {
   fastProvider: string;
   fastModel: string;
   fastThinking: boolean;
+  writerProvider: string;
+  writerModel: string;
+  writerThinking: boolean;
   proProvider: string;
   proModel: string;
   proThinking: boolean;

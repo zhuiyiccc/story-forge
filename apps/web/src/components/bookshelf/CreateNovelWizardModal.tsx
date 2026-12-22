@@ -150,6 +150,9 @@ export function CreateNovelWizardModal({
     fastProvider: "deepseek",
     fastModel: "deepseek-chat",
     fastThinking: false,
+    writerProvider: "deepseek",
+    writerModel: "deepseek-chat",
+    writerThinking: false,
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
@@ -373,6 +376,9 @@ export function CreateNovelWizardModal({
         fastProvider: modelProfile.fastProvider,
         fastModel: modelProfile.fastModel,
         fastThinking: modelProfile.fastThinking,
+        writerProvider: modelProfile.writerProvider,
+        writerModel: modelProfile.writerModel,
+        writerThinking: modelProfile.writerThinking,
         proProvider: modelProfile.proProvider,
         proModel: modelProfile.proModel,
         proThinking: modelProfile.proThinking,
@@ -1147,7 +1153,7 @@ export function CreateNovelWizardModal({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-stone-600">
                       规划 / 审校档（Architect · Critic）
@@ -1169,7 +1175,7 @@ export function CreateNovelWizardModal({
                             proThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
                           }));
                         }}
-                        className="w-28 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+                        className="w-24 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
                       >
                         {(globalProviders.length > 0
                           ? globalProviders
@@ -1210,8 +1216,71 @@ export function CreateNovelWizardModal({
                   </div>
 
                   <div className="space-y-1">
+                    <label className="block text-[11px] font-medium text-amber-800">
+                      正文执笔档（Writer · AI 续写）
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={modelProfile.writerProvider}
+                        onChange={(e) => {
+                          const pid = e.target.value;
+                          const p = globalProviders.find((x) => x.id === pid);
+                          const suggested = p?.suggestedModels[0] ?? modelProfile.writerModel;
+                          setModelProfile((prev) => ({
+                            ...prev,
+                            writerProvider: pid,
+                            writerModel: suggested,
+                            writerThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                          }));
+                        }}
+                        className="w-24 shrink-0 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
+                      >
+                        {(globalProviders.length > 0
+                          ? globalProviders
+                          : [
+                              {
+                                id: "deepseek",
+                                label: "DeepSeek",
+                                envDetected: true,
+                                baseURL: "",
+                                apiKeyEnv: "",
+                                suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+                              },
+                            ]
+                        ).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        list="create-writer-models"
+                        value={modelProfile.writerModel}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setModelProfile((prev) => ({
+                            ...prev,
+                            writerModel: val,
+                            writerThinking: /reasoner|r1|o3|o1|thinking/i.test(val),
+                          }));
+                        }}
+                        className="min-w-0 flex-1 rounded-lg border border-amber-300 bg-white px-2 py-1.5 font-mono text-xs"
+                        placeholder="模型名"
+                      />
+                      <datalist id="create-writer-models">
+                        {(
+                          globalProviders.find((x) => x.id === modelProfile.writerProvider)
+                            ?.suggestedModels ?? []
+                        ).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-stone-600">
-                      主力写作档（Writer · Outliner）
+                      细纲 / 精修 / 归档档（Outliner · Archivist）
                     </label>
                     <div className="flex gap-1.5">
                       <select
@@ -1227,7 +1296,7 @@ export function CreateNovelWizardModal({
                             fastThinking: false,
                           }));
                         }}
-                        className="w-28 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+                        className="w-24 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
                       >
                         {(globalProviders.length > 0
                           ? globalProviders

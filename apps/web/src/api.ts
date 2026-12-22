@@ -337,6 +337,9 @@ export const api = {
     fastProvider?: string;
     fastModel?: string;
     fastThinking?: boolean;
+    writerProvider?: string;
+    writerModel?: string;
+    writerThinking?: boolean;
     proProvider?: string;
     proModel?: string;
     proThinking?: boolean;
@@ -486,6 +489,9 @@ export const api = {
     fastProvider?: string;
     fastModel?: string;
     fastThinking?: boolean;
+    writerProvider?: string;
+    writerModel?: string;
+    writerThinking?: boolean;
     proProvider?: string;
     proModel?: string;
     proThinking?: boolean;

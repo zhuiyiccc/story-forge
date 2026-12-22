@@ -628,6 +628,7 @@ export function App() {
             onFontSizeChange={handleFontSizeChange}
             onChapterEdited={() => void refreshOverview(selectedSlug)}
             onOpenBriefing={() => setActiveTab("memory")}
+            onOpenBible={() => setActiveTab("bible")}
           />
         </ErrorBoundary>
       ) : isOffline ? (
@@ -658,6 +659,7 @@ export function App() {
             events={streamEvents}
             onRefreshOverview={() => void refreshOverview(selectedSlug)}
             onOpenBible={() => setActiveTab("bible")}
+            onOpenMemory={() => setActiveTab("memory")}
             onJumpToChapter={(num) => {
               chapterInitSlugRef.current = selectedSlug;
               setSkipReaderRestore(true);

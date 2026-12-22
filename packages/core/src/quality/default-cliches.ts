@@ -64,11 +64,6 @@ export const DEFAULT_MICRO_ACTION_TICS: readonly string[] = [
   "没吭声",
   "没答",
   "没抬头",
-  "把手机",
-  "掏出手机",
-  "折好",
-  "塞进内袋",
-  "塞回内袋",
 ];
 
 export const TELLING_CONNECTORS: readonly string[] = [

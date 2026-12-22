@@ -70,6 +70,7 @@ import { InlineRewriteModal } from "./reader/InlineRewriteModal";
 import { VoiceCastModal } from "./reader/VoiceCastModal";
 import { WriterStateSidebar } from "./reader/WriterStateSidebar";
 import { CoWriteAssistDock } from "./reader/CoWriteAssistDock";
+import { PreWriteReviewCard } from "./PreWriteReviewCard";
 
 interface ReaderViewProps {
   slug: string;
@@ -88,6 +89,7 @@ interface ReaderViewProps {
   onFontSizeChange: (f: FontSize) => void;
   onChapterEdited: () => void;
   onOpenBriefing?: () => void;
+  onOpenBible?: () => void;
 }
 
 export function ReaderView({
@@ -107,6 +109,7 @@ export function ReaderView({
   onFontSizeChange,
   onChapterEdited,
   onOpenBriefing,
+  onOpenBible,
 }: ReaderViewProps) {
   const [detail, setDetail] = useState<ChapterDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -983,7 +986,16 @@ export function ReaderView({
 
   if (chapters.length === 0 && !creatingChapter) {
     return (
-      <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
+      <div className="mx-auto flex max-w-4xl flex-col items-center justify-center px-6 py-12 text-center">
+        {!isOffline && (
+          <div className="mb-8 w-full">
+            <PreWriteReviewCard
+              slug={slug}
+              onOpenBible={onOpenBible}
+              onOpenMemory={onOpenBriefing}
+            />
+          </div>
+        )}
         <FileCheck2 className="mb-3 h-10 w-10 text-stone-400" />
         <p className="text-base font-medium text-stone-700">《{title}》尚未生成章节</p>
         <p className="mt-1 text-sm text-stone-500">

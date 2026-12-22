@@ -150,7 +150,7 @@ export async function executeIngestExistingChapters(
             sceneLocation: "正文现场",
             characters: characters.slice(0, 4).map((c) => c.name),
             action: `提取第 ${chNum} 章《${title}》既有事实、势力格局、人物物品与剧情脉络`,
-            delta: "同步至状态账本",
+            delta: "同步至设定档案",
           },
         ],
         doNotRecap: [],

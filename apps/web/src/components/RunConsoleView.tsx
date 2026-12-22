@@ -58,7 +58,7 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
         init: "初始化蓝本",
         plan: "规划单章细纲（二段式共创）",
         revise: "导演批注返工修订",
-        resync: "记忆账本重同步",
+        resync: "记忆档案重同步",
         ingest: "汇总已有正文现状（势力/人物/物品/前情）",
       };
       return {
@@ -155,7 +155,7 @@ function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
       };
     case "chapter_resynced":
       return {
-        label: `↻ 第 ${ev.chapterNumber} 章记忆账本重同步：${ev.detail}`,
+        label: `↻ 第 ${ev.chapterNumber} 章记忆档案重同步：${ev.detail}`,
         tone: "info",
       };
     case "saga_extended":

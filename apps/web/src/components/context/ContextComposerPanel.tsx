@@ -351,7 +351,7 @@ export function ContextComposerPanel({
             {(
               [
                 { key: "includeWorldLedger", label: "势力格局与地域" },
-                { key: "includeNumericLedger", label: "数值资源账本" },
+                { key: "includeNumericLedger", label: "数值资源状态" },
                 { key: "includePreviousChapterTail", label: "上章结尾原文" },
                 { key: "includeWorldBible", label: "世界观全文" },
                 { key: "includeStyleGuide", label: "文风规范与样章" },

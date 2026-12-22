@@ -175,14 +175,14 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   app.put("/api/novels/:slug/foreshadowing", async (c) => {
     const slug = c.req.param("slug");
     if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改伏笔账本" }, 409);
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改伏笔追踪" }, 409);
     }
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const parsed = z
       .object({ foreshadowing: z.array(ForeshadowingItemSchema) })
       .safeParse(raw?.foreshadowing ? raw : { foreshadowing: raw });
     if (!parsed.success) {
-      return c.json({ error: "伏笔账本校验失败", details: parsed.error.issues }, 400);
+      return c.json({ error: "伏笔追踪校验失败", details: parsed.error.issues }, 400);
     }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
@@ -281,7 +281,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     const bodyToCheck =
       parsed.data.body !== undefined ? parsed.data.body : (savedBody ?? "");
     if (!bodyToCheck.trim()) {
-      return c.json({ error: "章节正文为空，无法执行账本一致性体检" }, 400);
+      return c.json({ error: "章节正文为空，无法执行一致性体检" }, 400);
     }
 
     const report = checkChapterConsistency({
@@ -516,12 +516,12 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   app.put("/api/novels/:slug/world-ledger", async (c) => {
     const slug = c.req.param("slug");
     if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改势力与世界账本" }, 409);
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改势力与世界态势" }, 409);
     }
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const parsed = WorldLedgerSchema.safeParse(raw?.worldLedger ?? raw);
     if (!parsed.success) {
-      return c.json({ error: "世界与势力账本校验失败", details: parsed.error.issues }, 400);
+      return c.json({ error: "世界与势力态势校验失败", details: parsed.error.issues }, 400);
     }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
@@ -541,12 +541,12 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   app.put("/api/novels/:slug/facts", async (c) => {
     const slug = c.req.param("slug");
     if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改硬事实账本" }, 409);
+      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改硬事实档案" }, 409);
     }
     const raw = await c.req.json();
     const parsed = z.object({ facts: z.array(CanonicalFactSchema) }).safeParse(raw);
     if (!parsed.success) {
-      return c.json({ error: "硬事实账本校验失败", details: parsed.error.issues }, 400);
+      return c.json({ error: "硬事实档案校验失败", details: parsed.error.issues }, 400);
     }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
@@ -804,7 +804,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const res = await orchestrator.resyncChapterState(num, emit);
         return {
-          message: `第 ${res.chapterNumber} 章记忆账本已重同步（${res.mode === "full_state" ? "完整重建" : "摘要与索引刷新"}）`,
+          message: `第 ${res.chapterNumber} 章记忆档案已重同步（${res.mode === "full_state" ? "完整重建" : "摘要与索引刷新"}）`,
         };
       },
       1,

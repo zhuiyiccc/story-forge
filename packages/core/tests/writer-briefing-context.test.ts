@@ -42,6 +42,12 @@ import {
   PROPOSAL_SYSTEM_PROMPT,
   WRITER_SYSTEM_PROMPT,
 } from "../src/prompts/role-prompts.js";
+import {
+  INITIAL_BUNDLE_HINT,
+  PROPOSAL_BATCH_HINT,
+  formatSelectedProposalDirective,
+} from "../src/agents/architect.js";
+import { getChatToolDefinitions } from "../src/agents/chat-tools.js";
 
 const tempDirs: string[] = [];
 
@@ -810,7 +816,7 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     ] as const;
 
     const biasRegex =
-      /(?:账本|暗账|算账|查账|对账|念账|报账|收获结算|到账|yise_essence|几缕源质|光点|细线|岔线|怪物|物证|办公室撕单|车内收短信|下水道|煤灰|发针|烛火|泥水|边陲裂地|乱世权谋西幻|幕后流|造神流|迪化|金手指|数字密码|暗码|具体利益|隐藏利益|利益纠葛|输赢赌注|赌注|直白利害|利害权衡|利害判断|实质筹码|收获落袋|进展落袋|超凡武力|异象威慑)/;
+      /(?:Ledger|ledger|账本|账目|暗账|算账|查账|对账|念账|报账|收获结算|到账|总清算|高潮清算|隐藏代价|信息\/代价|yise_essence|几缕源质|光点|细线|岔线|怪物|物证|办公室撕单|车内收短信|下水道|煤灰|发针|烛火|泥水|边陲裂地|乱世权谋西幻|幕后流|造神流|迪化|金手指|数字密码|暗码|具体利益|隐藏利益|利益纠葛|输赢赌注|赌注|直白利害|利害权衡|利害判断|实质筹码|收获落袋|进展落袋|超凡武力|异象威慑)/;
 
     for (const rolePrompt of [
       PROPOSAL_SYSTEM_PROMPT,
@@ -821,6 +827,23 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       LINE_EDITOR_SYSTEM_PROMPT,
       ARCHIVIST_SYSTEM_PROMPT,
       AUDITOR_SYSTEM_PROMPT,
+      PROPOSAL_BATCH_HINT,
+      INITIAL_BUNDLE_HINT,
+      formatSelectedProposalDirective({
+        id: "p1",
+        angleLabel: "洪荒探索",
+        suggestedTitle: "归途尽头",
+        suggestedGenre: "东方仙侠",
+        recommendedNarrativeMode: "engaging_plot",
+        hookPitch: "异界求归",
+        worldFlavor: "上古碎片大陆",
+        protagonistSetup: "普通猎户",
+        conflictAndRevealStrategy: "探索遗迹逐步揭开真相",
+        openingThreeChapters: ["第1章", "第2章", "第3章"],
+        volumeArcs: ["第一卷"],
+        toneKeywords: ["苍凉"],
+      }),
+      ...getChatToolDefinitions("agent").map((t) => t.function.description),
     ]) {
       expect(rolePrompt).not.toMatch(biasRegex);
     }

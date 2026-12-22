@@ -512,7 +512,7 @@ export function CreateNovelWizardModal({
                   rows={4}
                   value={premise}
                   onChange={(e) => setPremise(e.target.value)}
-                  placeholder="例如：西幻乱世大陆，神明不亲自下场，只把各种超凡能力随机赋予它认为合适的人；世界尽量乱一点，主角从底层切入，神明能力的深层代价在后期从侧面慢慢显现……"
+                  placeholder="例如：东方玄幻大世界，主角穿越到异界边陲，意外获得死后回溯的能力，在步步危机与古老遗迹中挣扎求生，一心寻找回家的路……"
                   className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm leading-relaxed focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-200"
                 />
                 <p className="mt-1.5 text-[11px] text-stone-500">

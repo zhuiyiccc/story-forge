@@ -435,7 +435,7 @@ export function WriterBriefingPanel({
                   从已有正文一键提取汇总（势力格局 / 人物与物品 / 硬事实 / 伏笔 / 前情脉络）
                 </div>
                 <p className="mt-0.5 text-[11px] text-amber-900/80">
-                  适用于导入存量稿件或手写多章后：逐章低成本沉淀结构化世界现状，让 AI 续写直接看精准账本、省去重读原文的巨量 Token。
+                  适用于导入存量稿件或手写多章后：逐章低成本沉淀结构化世界现状，让 AI 续写直接看精准设定档案、省去重读原文的巨量 Token。
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -704,7 +704,7 @@ export function WriterBriefingPanel({
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <div className="flex items-center gap-2">
               <Coins className="h-4 w-4 text-amber-600" />
-              <h3 className="text-sm font-bold text-stone-900">核心数值资源账本</h3>
+              <h3 className="text-sm font-bold text-stone-900">核心数值资源状态</h3>
             </div>
             <button
               type="button"
@@ -716,7 +716,7 @@ export function WriterBriefingPanel({
           </div>
           {resources.length === 0 ? (
             <div className="mt-3 rounded-xl bg-stone-50 p-4 text-center text-xs text-stone-400">
-              暂无量化资源槽（如灵石、源质、兵力、银两、配额上限等，可在「活世界与资源」登记）。
+              暂无量化资源槽（如灵石、兵力、银两、资金上限等，可在「活世界与篇章」登记）。
             </div>
           ) : (
             <div className="mt-3 space-y-2.5">

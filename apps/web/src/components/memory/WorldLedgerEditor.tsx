@@ -30,7 +30,7 @@ export function WorldLedgerEditor({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
           <div>
             <h3 className="text-sm font-bold text-stone-900">
-              活世界与势力版图账本（逐章与随卷演进 · 支持势力 / 地域 / 数值资源槽）
+              活世界与势力格局（逐章与随卷演进 · 支持势力 / 地域 / 数值资源槽）
             </h3>
             <p className="text-[11px] text-stone-500">
               每章提交与卷末总结时由 Archivist 自动增量提炼更新，作家也可随时在此手动增删改，即刻注入后续规划与写作上下文。
@@ -43,7 +43,7 @@ export function WorldLedgerEditor({
             className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
-            {savingLedger ? "保存中…" : "保存世界账本"}
+            {savingLedger ? "保存中…" : "保存世界态势"}
           </button>
         </div>
 
@@ -325,7 +325,7 @@ export function WorldLedgerEditor({
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800">
               <Coins className="h-3.5 w-3.5 text-amber-600" />
-              核心数值资源账本（{resources.length} 项 · 0-Token 算术守恒真值）
+              核心数值资源状态（{resources.length} 项 · 0-Token 算术守恒真值）
             </span>
             <button
               type="button"

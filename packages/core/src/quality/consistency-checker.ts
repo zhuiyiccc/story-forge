@@ -125,7 +125,7 @@ export function checkChapterConsistency(
             paragraphIndex: pIdx,
             entityName: name,
             snippet: buildSnippet(para, m.index, name.length),
-            detail: `角色「${name}」在当前人物账本中的状态为【已故 (dead)】，但在第 ${pIdx + 1} 段似乎正以活人身份对话或行动。`,
+            detail: `角色「${name}」在当前人物档案中的状态为【已故 (dead)】，但在第 ${pIdx + 1} 段似乎正以活人身份对话或行动。`,
             suggestion: `若为回忆/幻觉请补明时间语境；若该角色实际未死，请先在「人物与物品」中将其状态改回存活。`,
           });
         } else {
@@ -237,7 +237,7 @@ export function checkChapterConsistency(
           paragraphIndex: pIdx,
           entityName: `${otherName} / ${displayItem}`,
           snippet: buildSnippet(para, hit.index, hit[0].length),
-          detail: `物品「${displayItem}」目前账本登记在【${holderNames.join("、")}】名下，但第 ${pIdx + 1} 段写成了由「${otherName}」掏出/亮出。`,
+          detail: `物品「${displayItem}」目前登记在【${holderNames.join("、")}】名下，但第 ${pIdx + 1} 段写成了由「${otherName}」掏出/亮出。`,
           suggestion: `若前文或本章已发生道具转交，请在「态势总览 → 物品总表」执行一键转移；否则请修正持有人描写。`,
         });
       }
@@ -265,7 +265,7 @@ export function checkChapterConsistency(
           paragraphIndex: pIdx,
           entityName: fname,
           snippet: buildSnippet(para, m.index, fname.length),
-          detail: `势力「${fname}」在当前世界账本中已标记为【覆灭 (fallen)】，但在第 ${pIdx + 1} 段似乎仍在直接发号施令或调动人手。`,
+          detail: `势力「${fname}」在当前世界态势中已标记为【覆灭 (fallen)】，但在第 ${pIdx + 1} 段似乎仍在直接发号施令或调动人手。`,
           suggestion: `若指其残部/旧部活动，建议在文中写明「${fname}残部」；若该势力死灰复燃，请更新其势力立场。`,
         });
         break;
@@ -282,7 +282,7 @@ export function checkChapterConsistency(
         code: "numeric_ledger_mismatch",
         severity: "error",
         paragraphIndex: mm.paragraphIndex,
-        entityName: "数值资源账本",
+        entityName: "关键数值资源",
         snippet: mm.snippet,
         detail: mm.detail,
         suggestion: "请核对正文中的数值描写，或在「活世界与资源」同步更新该资源最新余量/上限。",

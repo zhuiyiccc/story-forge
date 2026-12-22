@@ -388,7 +388,7 @@ program
 
 program
   .command("rollback")
-  .description("安全回滚到指定已提交章节的完整快照（自动恢复状态账本并清理后续章节）")
+  .description("安全回滚到指定已提交章节的完整快照（自动恢复设定档案并清理后续章节）")
   .argument("<projectDir>", "小说项目目录路径")
   .requiredOption("--to <chapterNumber>", "目标回滚章节号（0 表示回滚到刚 init 完的初始状态）")
   .action(async (projectDirArg: string, opts) => {
@@ -643,7 +643,7 @@ program
   .requiredOption("--chapter <number>", "目标章节号")
   .requiredOption("--note <text>", "导演修改意见")
   .option("--mode <mode>", "修订模式（polish | rewrite）", "polish")
-  .option("--no-resync", "修订后不自动重同步状态账本")
+  .option("--no-resync", "修订后不自动重同步设定档案")
   .option("-v, --verbose", "打印每次 LLM 调用明细", false)
   .action(async (projectDirArg: string, opts, cmd: Command) => {
     const projectDir = path.resolve(projectDirArg);
@@ -679,7 +679,7 @@ program
 
 program
   .command("resync")
-  .description("人工手改章节正文后，重跑 Archivist 同步角色、伏笔、硬事实与摘要账本")
+  .description("人工手改章节正文后，重跑 Archivist 同步角色、伏笔、硬事实与摘要档案")
   .argument("<projectDir>", "小说项目目录路径")
   .option("--chapter <number>", "目标章节号（默认最新已提交章）")
   .option("-v, --verbose", "打印每次 LLM 调用明细", false)
@@ -706,7 +706,7 @@ program
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
     const res = await orchestrator.resyncChapterState(chNum, renderer);
-    console.log(pc.green(`✔ 第 ${res.chapterNumber} 章账本同步完成（模式：${res.mode}）`));
+    console.log(pc.green(`✔ 第 ${res.chapterNumber} 章档案同步完成（模式：${res.mode}）`));
     for (const w of res.warnings) {
       console.log(pc.yellow(`  ⚠ ${w}`));
     }
@@ -714,7 +714,7 @@ program
 
 program
   .command("facts")
-  .description("查看全书不可变硬事实账本（数字、时间戳、身份与道具归属）")
+  .description("查看全书不可变硬事实档案（数字、时间戳、身份与道具归属）")
   .argument("<projectDir>", "小说项目目录路径")
   .action(async (projectDirArg: string) => {
     const projectDir = path.resolve(projectDirArg);
@@ -729,7 +729,7 @@ program
       console.log(pc.dim("当前暂无硬事实记录。"));
       return;
     }
-    console.log(pc.bold(`\n全书硬事实账本（共 ${facts.length} 条）：`));
+    console.log(pc.bold(`\n全书硬事实档案（共 ${facts.length} 条）：`));
     for (const f of facts) {
       const badge = f.status === "active" ? pc.green("active") : pc.dim("superseded");
       console.log(

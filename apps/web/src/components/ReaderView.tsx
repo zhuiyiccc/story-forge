@@ -1176,7 +1176,7 @@ export function ReaderView({
     try {
       await api.resyncChapter(slug, detail.chapterNumber);
       setJustManualSaved(false);
-      setSaveMessage(`已启动第 ${detail.chapterNumber} 章记忆账本重同步（Archivist），完成后自动更新。`);
+      setSaveMessage(`已启动第 ${detail.chapterNumber} 章记忆档案重同步（Archivist），完成后自动更新。`);
       onChapterEdited();
     } catch (err) {
       setSaveMessage(err instanceof Error ? err.message : String(err));
@@ -1213,7 +1213,7 @@ export function ReaderView({
         ? editBody
         : detail?.body ?? "";
     if (!liveBody.trim()) {
-      setSaveMessage("当前章节正文为空，请先输入文字再执行账本一致性体检。");
+      setSaveMessage("当前章节正文为空，请先输入文字再执行一致性体检。");
       return;
     }
     setConsistencyChecking(true);
@@ -1244,7 +1244,7 @@ export function ReaderView({
       setEditLint(res.lintReport);
       setJustManualSaved(true);
       setSaveMessage(
-        `已创建第 ${res.chapterNumber} 章《${res.title}》（${res.wordCount} 字 · Linter ${res.lintReport.score}/100）。建议点击右侧按钮将本章人物/势力/物品变动同步至记忆账本。`,
+        `已创建第 ${res.chapterNumber} 章《${res.title}》（${res.wordCount} 字 · Linter ${res.lintReport.score}/100）。建议点击右侧按钮将本章人物/势力/物品变动同步至记忆档案。`,
       );
       setStateSidebarNonce((n) => n + 1);
       onChapterEdited();
@@ -1629,7 +1629,7 @@ export function ReaderView({
                       ? "border-amber-400 bg-amber-500/10 text-amber-800"
                       : ""
                 }`}
-                title="0-Token 核对当前正文与人物状态/物品归属/势力/数值账本是否存在冲突"
+                title="0-Token 核对当前正文与人物状态/物品归属/势力/数值状态是否存在冲突"
               >
                 {consistencyChecking ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1715,7 +1715,7 @@ export function ReaderView({
                   ) : (
                     <AlertTriangle className="h-4 w-4 text-rose-600" />
                   )}
-                  0-Token 账本一致性体检：{consistencyReport.verdict}（{consistencyReport.score}/100）
+                  0-Token 一致性体检：{consistencyReport.verdict}（{consistencyReport.score}/100）
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] opacity-75">
@@ -1769,7 +1769,7 @@ export function ReaderView({
                   className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${resyncing ? "animate-spin" : ""}`} />
-                  同步记忆账本 (Archivist)
+                  同步记忆档案 (Archivist)
                 </button>
               )}
             </div>

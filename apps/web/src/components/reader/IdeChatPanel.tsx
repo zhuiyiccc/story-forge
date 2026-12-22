@@ -195,7 +195,7 @@ function ProposalApprovalCard({
           ? "世界观 world.md"
           : proposal.payload.target === "style_guide"
             ? "文风手册"
-            : `账本 · ${proposal.payload.entityLabel}`;
+            : `设定档案 · ${proposal.payload.entityLabel}`;
 
   const statusBadge =
     proposal.status === "applied"
@@ -583,7 +583,7 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
           lines.push(`- ${pTag}${it.detail}${it.suggestion ? `（建议：${it.suggestion}）` : ""}`);
         }
         if (res.items.length === 0) {
-          lines.push("未发现文风或账本一致性冲突，本章状态干净。");
+          lines.push("未发现文风或设定一致性冲突，本章状态干净。");
         }
         setSlashCards((prev) => [
           ...prev,
@@ -653,10 +653,10 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
           {
             id: cardId,
             commandText: rawText,
-            title: `/${command.name} · 第 ${activeChapterNumber} 章账本重建已启动`,
+            title: `/${command.name} · 第 ${activeChapterNumber} 章记忆档案重建已启动`,
             badge: command.badge,
             status: "ok",
-            body: `后台任务 ${res.job.jobId} 正在基于上一章快照幂等重建人物、物品、硬事实与伏笔账本。`,
+            body: `后台任务 ${res.job.jobId} 正在基于上一章快照幂等重建人物、物品、硬事实与伏笔档案。`,
             createdAt: now,
           },
         ]);

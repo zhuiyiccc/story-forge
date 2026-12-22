@@ -81,7 +81,7 @@ export function IdeDiagnosticsBar({
           disabled={loading}
           onClick={onRefresh}
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] hover:bg-stone-500/10 disabled:opacity-50 ${palette.border}`}
-          title={`对第 ${chapterNumber} 章运行 0-Token 文风与账本一致性诊断`}
+          title={`对第 ${chapterNumber} 章运行 0-Token 文风与设定一致性诊断`}
         >
           {loading ? (
             <Loader2 className="h-3 w-3 animate-spin text-amber-600" />
@@ -96,7 +96,7 @@ export function IdeDiagnosticsBar({
         <div className={`max-h-52 overflow-y-auto border-t px-3 py-2 ${palette.border}`}>
           {items.length === 0 ? (
             <p className={`py-2 text-xs ${palette.muted}`}>
-              第 {chapterNumber} 章当前未检测到文风或账本一致性冲突。
+              第 {chapterNumber} 章当前未检测到文风或设定一致性冲突。
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -118,7 +118,7 @@ export function IdeDiagnosticsBar({
                             : "bg-amber-500/15 text-amber-800"
                         }`}
                       >
-                        {item.source === "consistency" ? "账本冲突" : "文风 Linter"}
+                        {item.source === "consistency" ? "设定冲突" : "文风 Linter"}
                       </span>
                       {item.paragraphIndex !== undefined && (
                         <button

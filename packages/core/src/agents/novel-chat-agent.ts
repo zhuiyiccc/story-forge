@@ -182,7 +182,7 @@ function buildModeSystemInstruction(mode: ChatMode): string {
   return `当前模式：【Agent · 全书协作】
 - 你可以综合调用只读查书工具与写提案工具（propose_chapter_edit / propose_beats_update / propose_memory_update / propose_bible_edit），一次协作完成查前文 + 改正文 + 同步细纲/角色/伏笔/硬事实/导演指令。
 - 所有写入类工具均会生成待审批 Diff 提案，绝不会静默覆盖作家手稿。
-- 动手改稿前务必先查证相关章节与账本，避免吃书、物品错位或违背人物认知边界。`;
+- 动手改稿前务必先查证相关章节与设定档案，避免吃书、物品错位或违背人物认知边界。`;
 }
 
 export interface RunNovelChatTurnInput {

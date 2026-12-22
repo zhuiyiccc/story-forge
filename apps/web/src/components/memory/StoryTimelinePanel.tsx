@@ -121,7 +121,7 @@ export function StoryTimelinePanel({
               分章前情脉络时间轴（Previously On · 共 {summaries.length} 章）
             </h3>
             <p className="mt-0.5 text-[11px] text-stone-500">
-              AI 续写时优先读取此处沉淀的客观摘要与章末现场锚点，无需耗费巨量 Token 重读全文；若发现某章总结有偏差，可直接点击「编辑前情」修正，或运行「0-Token 账本冲突体检」。
+              AI 续写时优先读取此处沉淀的客观摘要与章末现场锚点，无需耗费巨量 Token 重读全文；若发现某章总结有偏差，可直接点击「编辑前情」修正，或运行「0-Token 冲突体检」。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -315,7 +315,7 @@ export function StoryTimelinePanel({
                         ) : (
                           <AlertTriangle className="h-4 w-4 text-amber-600" />
                         )}
-                        0-Token 账本一致性体检：{report.verdict}（{report.score}/100）
+                        0-Token 一致性体检：{report.verdict}（{report.score}/100）
                       </span>
                       <span className="text-[11px] font-normal opacity-80">
                         核对 {report.checkedStats.charactersChecked} 人物 ·{" "}

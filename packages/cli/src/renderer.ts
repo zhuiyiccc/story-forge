@@ -119,7 +119,7 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
         );
         break;
       case "chapter_resynced":
-        console.log(pc.cyan(`↻ 第 ${event.chapterNumber} 章记忆账本重同步：${event.detail}`));
+        console.log(pc.cyan(`↻ 第 ${event.chapterNumber} 章记忆档案重同步：${event.detail}`));
         break;
       case "saga_extended":
         console.log(

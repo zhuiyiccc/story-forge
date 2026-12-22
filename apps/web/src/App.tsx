@@ -492,7 +492,7 @@ export function App() {
     { id: "reader", label: "阅读器", icon: BookOpen },
     { id: "run", label: "自动创作", icon: Activity },
     { id: "bible", label: "设定大纲", icon: BookMarked },
-    { id: "memory", label: "图谱与账本", icon: Database },
+    { id: "memory", label: "设定与档案", icon: Database },
   ];
 
   return (
@@ -637,7 +637,7 @@ export function App() {
             <WifiOff className="mx-auto mb-3 h-8 w-8 text-amber-600" />
             <h2 className="text-base font-bold text-stone-900">离线模式下仅支持阅读已缓存章节</h2>
             <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-              自动创作、设定大纲与图谱账本需要连接电脑宿主服务。你可以先在阅读器里离线追更，待连回局域网后自动同步进度。
+              自动创作、设定大纲与设定档案需要连接电脑宿主服务。你可以先在阅读器里离线追更，待连回局域网后自动同步进度。
             </p>
             <button
               type="button"
@@ -676,7 +676,7 @@ export function App() {
           />
         </ErrorBoundary>
       ) : (
-        <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="图谱与账本视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+        <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="设定与档案视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
           <MemoryLedgerView
             slug={selectedSlug}
             overview={overview}

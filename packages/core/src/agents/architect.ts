@@ -29,7 +29,7 @@ import {
   PROPOSAL_SYSTEM_PROMPT,
 } from "../prompts/role-prompts.js";
 
-const PROPOSAL_BATCH_HINT = `{
+export const PROPOSAL_BATCH_HINT = `{
   "proposals": [
     {
       "id": "proposal_1",
@@ -40,7 +40,7 @@ const PROPOSAL_BATCH_HINT = `{
       "hookPitch": "一句话核心卖点与追读钩子(30-70字)",
       "worldFlavor": "世界局势、核心势力冲突与氛围气质(80-160字)",
       "protagonistSetup": "主角开局处境、核心目标与主动破局风格(50-100字)",
-      "conflictAndRevealStrategy": "主线矛盾如何推进、深层规则/秘密/代价如何在中后期侧面展开(60-120字)",
+      "conflictAndRevealStrategy": "主线矛盾如何推进、深层规则或隐藏秘密如何在中后期侧面展开(60-120字)",
       "openingThreeChapters": [
         "第1章：开局危机与亮眼切口",
         "第2章：矛盾升级与主动应对",
@@ -49,14 +49,14 @@ const PROPOSAL_BATCH_HINT = `{
       "volumeArcs": [
         "第一卷：阶段目标与高潮",
         "第二卷：格局升级与转折",
-        "终卷：核心矛盾总清算"
+        "终卷：核心矛盾终局收束"
       ],
       "toneKeywords": ["关键词1", "关键词2", "关键词3"]
     }
   ]
 }`;
 
-const INITIAL_BUNDLE_HINT = `{
+export const INITIAL_BUNDLE_HINT = `{
   "worldMarkdown": "Markdown格式的世界观、主要势力与核心运行规则(不少于300字；若含特殊能力/隐秘限制，明确区分前期直观体验与中后期侧面显形的深层机制)",
   "styleGuideMarkdown": "Markdown格式的本书专属叙事人称、语感基调、场景质感与创作禁忌(不少于200字)",
   "bookOutline": {
@@ -97,7 +97,7 @@ const INITIAL_BUNDLE_HINT = `{
     }
   ],
   "initialTimeline": { "currentDay": 1, "timeOfDay": "贴合开篇场景的时段(如 上午/黄昏/深夜)", "seasonOrDate": "贴合本书设定的季节、年份或纪元" },
-  "initialWorldLedger": {
+  "initialWorldState": {
     "currentStage": "开局主舞台名称与当前局面(贴合本书世界观)",
     "protagonistTier": "主角开局身份、处境或能力层级",
     "powerLadderSummary": "世界实力、职级或地位阶梯概览(可选)",
@@ -227,7 +227,7 @@ export function formatSelectedProposalDirective(proposal: StoryProposal): string
     `- 核心卖点：${proposal.hookPitch}`,
     `- 世界局势与核心冲突：${proposal.worldFlavor}`,
     `- 主角设定：${proposal.protagonistSetup}`,
-    `- 矛盾推进与信息/代价揭示节奏：${proposal.conflictAndRevealStrategy}`,
+    `- 矛盾推进与深层信息揭示节奏：${proposal.conflictAndRevealStrategy}`,
     `- 前三章既定走向：`,
     ...proposal.openingThreeChapters.map((ch) => `  * ${ch}`),
     `- 分卷大方向：`,
@@ -282,7 +282,7 @@ export async function generateInitialProjectBundle(
     `要求：`,
     `1. 第一卷覆盖第 1 至第 ${vol1End} 章，生成全部 ${vol1End} 条 chapterSketches，相邻章因果紧咬、冲突模式多样，前 3 章内完成首次明确破局回报。`,
     `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples。`,
-    `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldLedger（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
+    `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldState（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
     "",
     "请严格输出符合以下结构的纯 JSON：",
     INITIAL_BUNDLE_HINT,
@@ -401,7 +401,7 @@ export async function extendBookOutlineSaga(input: {
     "",
     "要求：",
     "1. 新篇章必须实现**格局升级、换舞台或引入更高层级的势力/规则矛盾**，严禁重复前几卷打过的同类对手与套路。",
-    "2. 合理分配长线伏笔的推进与回收窗口，确保每卷都有独立鲜明的高潮清算。",
+    "2. 合理分配长线伏笔的推进与回收窗口，确保每卷都有独立鲜明的高潮收束。",
     "严格输出以下 JSON 结构：",
     SAGA_EXTENSION_HINT,
   ].join("\n");

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { ContextComposerPanel } from "./context/ContextComposerPanel";
+import { PreWriteReviewCard } from "./PreWriteReviewCard";
 import type {
   ChapterBeatsData,
   DirectorNoteItem,
@@ -41,6 +42,7 @@ interface RunConsoleViewProps {
   onRefreshOverview: () => void;
   onJumpToChapter: (num: number) => void;
   onOpenBible?: () => void;
+  onOpenMemory?: () => void;
 }
 
 const STAGES = ["AUDIT", "OUTLINE", "DRAFT", "LINT", "CRITIC", "POLISH", "EXTRACT", "COMMIT"] as const;
@@ -187,6 +189,7 @@ export function RunConsoleView({
   onRefreshOverview,
   onJumpToChapter,
   onOpenBible,
+  onOpenMemory,
 }: RunConsoleViewProps) {
   const [chaptersToRun, setChaptersToRun] = useState(3);
   const [resume, setResume] = useState(true);
@@ -462,6 +465,14 @@ export function RunConsoleView({
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+      {overview.runState.completedChapters === 0 && !isRunning && (
+        <PreWriteReviewCard
+          slug={slug}
+          onOpenBible={onOpenBible}
+          onOpenMemory={onOpenMemory}
+        />
+      )}
+
       {/* Control Card */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">

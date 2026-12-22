@@ -119,6 +119,8 @@ export interface CreateDefaultConfigOptions {
   narrativeMode?: NarrativeMode;
   baseURL?: string;
   fastModel?: string;
+  writerModel?: string;
+  writerThinking?: boolean;
   proModel?: string;
   maxBudgetUsd?: number;
 }
@@ -127,6 +129,8 @@ export function createDefaultNovelConfig(
   opts: CreateDefaultConfigOptions,
 ): NovelConfig {
   const fastModel = opts.fastModel ?? "deepseek-chat";
+  const writerModel = opts.writerModel ?? fastModel;
+  const isWriterThinking = opts.writerThinking ?? writerModel.includes("reasoner");
   const proModel = opts.proModel ?? "deepseek-reasoner";
   const isProThinking = proModel.includes("reasoner");
 
@@ -171,10 +175,10 @@ export function createDefaultNovelConfig(
       },
       writer: {
         provider: "deepseek",
-        model: fastModel,
-        thinking: false,
-        temperature: 0.85,
-        maxTokens: 8192,
+        model: writerModel,
+        thinking: isWriterThinking,
+        temperature: isWriterThinking ? undefined : 0.85,
+        maxTokens: isWriterThinking ? 16384 : 8192,
       },
       critic: {
         provider: "deepseek",

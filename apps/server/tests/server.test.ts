@@ -506,8 +506,41 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(capturedAuth).toBe(`Bearer ${secretKey}`);
     expect(capturedModel).toBe("claude-sonnet-4");
 
-    // 4. Save global defaults pointing to custom provider
+    // 4. Save 3-tier global defaults (Pro / independent Writer / Fast) pointing to custom provider
     const defRes = await app.request("/api/settings/defaults", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fastProvider: "oneapi",
+        fastModel: "gpt-4.1-mini",
+        fastThinking: false,
+        writerProvider: "oneapi",
+        writerModel: "claude-sonnet-4",
+        writerThinking: false,
+        proProvider: "oneapi",
+        proModel: "deepseek-reasoner",
+        proThinking: true,
+      }),
+    });
+    expect(defRes.status).toBe(200);
+    const defJson = (await defRes.json()) as {
+      ok: boolean;
+      defaults: {
+        fastModel: string;
+        writerProvider: string;
+        writerModel: string;
+        writerThinking: boolean;
+        proModel: string;
+      };
+    };
+    expect(defJson.defaults.fastModel).toBe("gpt-4.1-mini");
+    expect(defJson.defaults.writerProvider).toBe("oneapi");
+    expect(defJson.defaults.writerModel).toBe("claude-sonnet-4");
+    expect(defJson.defaults.writerThinking).toBe(false);
+    expect(defJson.defaults.proModel).toBe("deepseek-reasoner");
+
+    // Verify legacy 2-tier PUT without writer* backfills writer* from fast* cleanly
+    const legacyDefRes = await app.request("/api/settings/defaults", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -519,7 +552,12 @@ describe("Story Forge HTTP/SSE Server API", () => {
         proThinking: false,
       }),
     });
-    expect(defRes.status).toBe(200);
+    expect(legacyDefRes.status).toBe(200);
+    const legacyJson = (await legacyDefRes.json()) as {
+      defaults: { writerProvider: string; writerModel: string };
+    };
+    expect(legacyJson.defaults.writerProvider).toBe("oneapi");
+    expect(legacyJson.defaults.writerModel).toBe("gpt-4.1");
 
     // 5. Clear key & remove custom provider
     const clearRes = await app.request("/api/settings/providers/oneapi", {

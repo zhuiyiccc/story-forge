@@ -345,7 +345,7 @@ export function buildWriterBriefingMarkdown(input: WriterBriefingInput): string 
   // 1. Factions & Regions
   lines.push("## 一、当前势力格局与地域版图");
   if (ledger.factions.length === 0 && ledger.regions.length === 0) {
-    lines.push("- 暂未登记势力或地域（可在「态势与账本」手动补充或通过章节自动抽取）。");
+    lines.push("- 暂未登记势力或地域（可在「设定与档案」手动补充或通过章节自动抽取）。");
   } else {
     if (ledger.factions.length > 0) {
       lines.push("### 势力格局");
@@ -369,7 +369,7 @@ export function buildWriterBriefingMarkdown(input: WriterBriefingInput): string 
 
   // 2. Numeric Resources
   if (ledger.resources && ledger.resources.length > 0) {
-    lines.push("## 二、核心数值资源账本");
+    lines.push("## 二、关键资源与数值状态");
     for (const res of ledger.resources) {
       lines.push(`- ${formatResourceSnapshotLine(res)}`);
     }
@@ -662,7 +662,7 @@ export function assembleTransparentContextPreview(
     makeSection({
       id: "numeric_ledger",
       group: "existing",
-      title: "核心数值资源账本",
+      title: "关键资源与数值状态",
       summary: `${effectiveLedger?.resources?.length ?? 0} 项结构化数值槽`,
       content: numericLedgerText || "（当前暂无数值资源槽）",
       enabled: pin.includeNumericLedger && Boolean(numericLedgerText),

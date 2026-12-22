@@ -193,7 +193,7 @@ export function AnalyticsDashboard({
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
             <Activity className="h-3.5 w-3.5 text-sky-600" />
-            记忆账本密度
+            设定档案密度
           </div>
           <div className="mt-1 text-lg font-bold text-stone-900">
             {overview.stats.characterCount} 人

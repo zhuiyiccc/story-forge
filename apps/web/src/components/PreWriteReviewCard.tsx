@@ -166,7 +166,7 @@ export function PreWriteReviewCard({
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-stone-500">暂无初始人物档案，可前往图谱与账本添加。</p>
+                <p className="text-xs text-stone-500">暂无初始人物档案，可前往设定与档案添加。</p>
               )}
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2">

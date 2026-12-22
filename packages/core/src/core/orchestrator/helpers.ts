@@ -162,7 +162,7 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
   if (afterLedgerErrs > beforeLedgerErrs) {
     return {
       allow: false,
-      reason: `精修改错核心数值账本 (${beforeLedgerErrs} → ${afterLedgerErrs})`,
+      reason: `精修改错核心数值状态 (${beforeLedgerErrs} → ${afterLedgerErrs})`,
     };
   }
   if (candidateLint.verdict === "HARD_FAIL" && beforeLint.verdict !== "HARD_FAIL") {

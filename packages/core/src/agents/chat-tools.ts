@@ -80,7 +80,7 @@ const READ_ONLY_TOOLS: LLMToolDefinition[] = [
     function: {
       name: "read_writer_briefing",
       description:
-        "读取当前全书态势总览（时间线、势力格局、数值资源账本、全书物品归属、活跃人物、未回收伏笔与近期前情脉络）。",
+        "读取当前全书态势总览（时间线、势力格局、关键资源状态、全书物品归属、活跃人物、未回收伏笔与近期前情脉络）。",
       parameters: {
         type: "object",
         properties: {},
@@ -134,7 +134,7 @@ const READ_ONLY_TOOLS: LLMToolDefinition[] = [
     function: {
       name: "run_chapter_diagnostics",
       description:
-        "对指定章节运行 0-Token 双向文风 Linter 与全书账本一致性体检（检测 AI 腔、复读、已故角色出场、物品错位、数值守恒冲突等），返回带段落号的问题清单。",
+        "对指定章节运行 0-Token 双向文风 Linter 与全书设定一致性体检（检测 AI 腔、复读、已故角色出场、物品错位、数值守恒冲突等），返回带段落号的问题清单。",
       parameters: {
         type: "object",
         properties: {
@@ -237,7 +237,7 @@ const PROPOSE_MEMORY_UPDATE_TOOL: LLMToolDefinition = {
   function: {
     name: "propose_memory_update",
     description:
-      "提议新增或更新账本记录（角色档案、伏笔、硬事实或导演指令），生成审批提案供作家确认落盘。",
+      "提议新增或更新设定档案（角色档案、伏笔、硬事实或导演指令），生成审批提案供作家确认落盘。",
     parameters: {
       type: "object",
       properties: {
@@ -760,7 +760,7 @@ export async function executeChatToolCall(params: {
       const data = (args.data && typeof args.data === "object"
         ? args.data
         : {}) as Record<string, unknown>;
-      const summaryText = String(args.summary ?? "").trim() || `更新账本 (${entityType})`;
+      const summaryText = String(args.summary ?? "").trim() || `更新设定档案 (${entityType})`;
 
       if (entityType === "character") {
         const list = await repo.readCharacters();

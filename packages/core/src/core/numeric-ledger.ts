@@ -123,13 +123,13 @@ export function validatePlannedLedgerDeltas(
         const { current, occupied, max } = delta.initializeAt;
         if (max !== undefined && occupied !== undefined && current + occupied !== max) {
           errors.push(
-            `新建数值账本项『${delta.label}』(${delta.key}) 违反守恒律：initializeAt.current(${current}) + occupied(${occupied}) !== max(${max})`,
+            `新建数值资源项『${delta.label}』(${delta.key}) 违反守恒律：initializeAt.current(${current}) + occupied(${occupied}) !== max(${max})`,
           );
           continue;
         }
         if (current < 0 || (occupied !== undefined && occupied < 0)) {
           errors.push(
-            `新建数值账本项『${delta.label}』(${delta.key}) 初始可用或占用不能为负数`,
+            `新建数值资源项『${delta.label}』(${delta.key}) 初始可用或占用不能为负数`,
           );
           continue;
         }
@@ -162,7 +162,7 @@ export function validatePlannedLedgerDeltas(
       const nextOccupied = (prev.occupied ?? 0) + (delta.occupiedDelta ?? 0);
       if (nextOccupied < 0) {
         errors.push(
-          `数值账本项『${prev.label}』(${prev.key}) 释放占用超额：当前占用 ${prev.occupied ?? 0}${prev.unit}，计划变动 ${delta.occupiedDelta ?? 0}${prev.unit} 后为负数`,
+          `数值资源项『${prev.label}』(${prev.key}) 释放占用超额：当前占用 ${prev.occupied ?? 0}${prev.unit}，计划变动 ${delta.occupiedDelta ?? 0}${prev.unit} 后为负数`,
         );
         continue;
       }
@@ -170,7 +170,7 @@ export function validatePlannedLedgerDeltas(
         nextMax !== undefined ? nextMax - nextOccupied : prev.current + delta.currentDelta;
       if (nextCurrent < 0) {
         errors.push(
-          `数值账本透支拦截：『${prev.label}』(${prev.key}) 上限 ${nextMax ?? "无"}${prev.unit}、计划占用后达 ${nextOccupied}${prev.unit}，可用变为 ${nextCurrent}${prev.unit} (< 0)！请下调消耗或先完成清偿/晋升`,
+          `数值资源透支拦截：『${prev.label}』(${prev.key}) 上限 ${nextMax ?? "无"}${prev.unit}、计划占用后达 ${nextOccupied}${prev.unit}，可用变为 ${nextCurrent}${prev.unit} (< 0)！请下调消耗或先恢复/晋升`,
         );
         continue;
       }
@@ -184,13 +184,13 @@ export function validatePlannedLedgerDeltas(
       const nextCurrent = prev.current + delta.currentDelta;
       if (nextCurrent < 0) {
         errors.push(
-          `数值账本透支拦截：『${prev.label}』(${prev.key}) 当前余量 ${prev.current}${prev.unit}，计划变动 ${delta.currentDelta}${prev.unit} 后变为 ${nextCurrent}${prev.unit} (< 0)`,
+          `数值资源透支拦截：『${prev.label}』(${prev.key}) 当前余量 ${prev.current}${prev.unit}，计划变动 ${delta.currentDelta}${prev.unit} 后变为 ${nextCurrent}${prev.unit} (< 0)`,
         );
         continue;
       }
       if (nextMax !== undefined && nextCurrent > nextMax) {
         errors.push(
-          `数值账本越界拦截：『${prev.label}』(${prev.key}) 变动后余量 ${nextCurrent}${prev.unit} 超过上限 ${nextMax}${prev.unit}（若上限提升请同步填写 maxDelta）`,
+          `数值资源越界拦截：『${prev.label}』(${prev.key}) 变动后余量 ${nextCurrent}${prev.unit} 超过上限 ${nextMax}${prev.unit}（若上限提升请同步填写 maxDelta）`,
         );
         continue;
       }
@@ -492,7 +492,7 @@ export function verifyProseAgainstLedger(
           mismatches.push({
             paragraphIndex: pIdx,
             snippet: para.slice(0, 90),
-            detail: `正文数值违背守恒律：写为「上限${capVal}${after.unit} / 占用${occVal}${after.unit} / 可用${availVal}${after.unit}」（${occVal} + ${availVal} ≠ ${capVal}）！代码账本真值应为【${truthDesc}】`,
+            detail: `正文数值违背守恒律：写为「上限${capVal}${after.unit} / 占用${occVal}${after.unit} / 可用${availVal}${after.unit}」（${occVal} + ${availVal} ≠ ${capVal}）！后台数值真值应为【${truthDesc}】`,
           });
           continue;
         }
@@ -507,7 +507,7 @@ export function verifyProseAgainstLedger(
           mismatches.push({
             paragraphIndex: pIdx,
             snippet: usedRemMatch[0],
-            detail: `配额算术与代码账本冲突：「${usedRemMatch[0]}」合计 ${usedVal + remVal}，与『${after.label}』账本真值【${truthDesc}】不符`,
+            detail: `配额算术与后台数值冲突：「${usedRemMatch[0]}」合计 ${usedVal + remVal}，与『${after.label}』真值【${truthDesc}】不符`,
           });
           continue;
         }
@@ -518,7 +518,7 @@ export function verifyProseAgainstLedger(
         mismatches.push({
           paragraphIndex: pIdx,
           snippet: capMatch![0],
-          detail: `『${after.label}』上限数字写错：正文写「${capMatch![0]}」，与代码账本真值【${truthDesc}】不符`,
+          detail: `『${after.label}』上限数字写错：正文写「${capMatch![0]}」，与后台数值真值【${truthDesc}】不符`,
         });
         continue;
       }
@@ -527,7 +527,7 @@ export function verifyProseAgainstLedger(
         mismatches.push({
           paragraphIndex: pIdx,
           snippet: availMatch![0],
-          detail: `『${after.label}』可用/剩余数字写错：正文写「${availMatch![0]}」，与代码账本真值【${truthDesc}】不符（严禁私自编造未定义的扣减名目凑数）`,
+          detail: `『${after.label}』可用/剩余数字写错：正文写「${availMatch![0]}」，与后台数值真值【${truthDesc}】不符（严禁私自编造未定义的扣减名目凑数）`,
         });
         continue;
       }
@@ -542,7 +542,7 @@ export function verifyProseAgainstLedger(
         mismatches.push({
           paragraphIndex: pIdx,
           snippet: occMatch![0],
-          detail: `『${after.label}』占用总额写错：正文写「${occMatch![0]}」，与代码账本真值【${truthDesc}】不符`,
+          detail: `『${after.label}』占用总额写错：正文写「${occMatch![0]}」，与后台数值真值【${truthDesc}】不符`,
         });
       }
     }

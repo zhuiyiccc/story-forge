@@ -203,7 +203,7 @@ export function MemoryLedgerView({
       ledgerDirtyRef.current = false;
       setMemory({ ...memory, worldLedger: res.worldLedger });
       setLedgerDraft(res.worldLedger);
-      setLedgerMsg("已保存活世界与势力版图账本，下一卷规划与写作即刻生效。");
+      setLedgerMsg("已保存活世界与势力格局，下一卷规划与写作即刻生效。");
     } catch (err) {
       setLedgerMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -231,7 +231,7 @@ export function MemoryLedgerView({
       return (
         <div className="mx-auto max-w-lg px-4 py-16 text-center">
           <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-xs text-rose-800">
-            <p className="font-semibold">加载记忆账本失败</p>
+            <p className="font-semibold">加载设定档案失败</p>
             <p className="mt-1 text-rose-700">{loadError}</p>
             <button
               type="button"
@@ -245,7 +245,7 @@ export function MemoryLedgerView({
         </div>
       );
     }
-    return <div className="py-16 text-center text-sm text-stone-500">正在加载记忆账本...</div>;
+    return <div className="py-16 text-center text-sm text-stone-500">正在加载设定档案...</div>;
   }
 
   return (
@@ -267,10 +267,10 @@ export function MemoryLedgerView({
           { id: "characters" as const, label: `人物与物品 (${memory.characters.length})`, icon: Users },
           {
             id: "facts" as const,
-            label: `硬事实账本 (${(memory.canonicalFacts ?? []).filter((f) => f.status === "active").length})`,
+            label: `硬事实档案 (${(memory.canonicalFacts ?? []).filter((f) => f.status === "active").length})`,
             icon: ShieldAlert,
           },
-          { id: "foreshadowing" as const, label: `伏笔账本 (${memory.foreshadowing.length})`, icon: GitBranch },
+          { id: "foreshadowing" as const, label: `伏笔追踪 (${memory.foreshadowing.length})`, icon: GitBranch },
           { id: "graph" as const, label: "关系图谱", icon: Network },
           { id: "dashboard" as const, label: "质量仪表盘", icon: BarChart3 },
           { id: "audits" as const, label: `时间线与审计 (${memory.audits.length})`, icon: Clock },
@@ -364,7 +364,7 @@ export function MemoryLedgerView({
       {tab === "facts" && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs text-stone-600">
-            全书不可变硬事实账本（数字、时间戳、人物年龄学段、重要道具当前归属）会自动注入每章 Outliner / Writer / Critic，防止长篇连载后期遗忘早期关键锚点。
+            全书不可变硬事实档案（数字、时间戳、人物年龄学段、重要道具当前归属）会自动注入每章 Outliner / Writer / Critic，防止长篇连载后期遗忘早期关键锚点。
           </div>
 
           <form onSubmit={handleAddFact} className="flex flex-wrap gap-2">

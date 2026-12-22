@@ -50,7 +50,7 @@ export async function executeResyncChapterState(
 
   const body = await repo.readChapterText(chapterNumber);
   if (!body) {
-    throw new Error(`第 ${chapterNumber} 章不存在，无法重同步状态账本。`);
+    throw new Error(`第 ${chapterNumber} 章不存在，无法重同步设定档案。`);
   }
 
   const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
@@ -145,7 +145,7 @@ export async function executeResyncChapterState(
         body,
       );
 
-      const detail = `已基于第 ${chapterNumber - 1} 章快照完整重建状态账本（${merged.characters.length} 角色 / ${merged.foreshadowing.length} 伏笔 / ${merged.canonicalFacts.length} 硬事实）`;
+      const detail = `已基于第 ${chapterNumber - 1} 章快照完整重建设定档案（${merged.characters.length} 角色 / ${merged.foreshadowing.length} 伏笔 / ${merged.canonicalFacts.length} 硬事实）`;
       emit({ type: "chapter_resynced", chapterNumber, detail });
       return { chapterNumber, mode: "full_state", warnings: merged.warnings };
     }
@@ -198,7 +198,7 @@ export async function executeResyncChapterState(
 
     const warn = isLatestChapter
       ? `第 ${chapterNumber - 1} 章前置快照已按长篇分层保留策略归档清理，已安全刷新第 ${chapterNumber} 章摘要、当前卷点快照与全文索引。`
-      : `第 ${chapterNumber} 章非最新已提交章（当前已写至第 ${runState.completedChapters} 章），已安全刷新本章摘要与全文索引；若修改影响了后续章节设定，请手动微调记忆账本或回滚重跑。`;
+      : `第 ${chapterNumber} 章非最新已提交章（当前已写至第 ${runState.completedChapters} 章），已安全刷新本章摘要与全文索引；若修改影响了后续章节设定，请手动微调记忆档案或回滚重跑。`;
     emit({ type: "chapter_resynced", chapterNumber, detail: warn });
     return { chapterNumber, mode: "summary_only", warnings: [warn] };
   } finally {

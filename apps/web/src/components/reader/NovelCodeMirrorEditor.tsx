@@ -801,7 +801,7 @@ export const NovelCodeMirrorEditor = forwardRef<
     const docText = view.state.doc.toString();
     const cmDiagnostics: Diagnostic[] = diagnostics.map((item) => {
       const { from, to } = locateDiagnosticRange(docText, item);
-      const sourceTag = item.source === "consistency" ? "账本冲突" : "文风 Linter";
+      const sourceTag = item.source === "consistency" ? "设定冲突" : "文风 Linter";
       const message = item.suggestion
         ? `[${sourceTag}] ${item.detail}\n建议：${item.suggestion}`
         : `[${sourceTag}] ${item.detail}`;

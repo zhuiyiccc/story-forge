@@ -755,7 +755,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
           prefixCandidates.some((p) => existing.fact.includes(p))
         ) {
           existing.status = "superseded";
-          existing.supersededNote = `已归入结构化数值账本 (${delta.key}) 统一追踪`;
+          existing.supersededNote = `已归入结构化资源状态 (${delta.key}) 统一追踪`;
         }
       }
     }

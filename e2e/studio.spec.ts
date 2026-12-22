@@ -182,7 +182,7 @@ test.describe("书架与全局设置中心", () => {
     expect(errors).toEqual([]);
   });
 
-  test("超长篇扩展：控制台动态扩容至 1000 章 & 图谱账本编辑活世界与永驻硬事实", async ({ page }) => {
+  test("超长篇扩展：控制台动态扩容至 1000 章 & 设定档案编辑活世界与永驻硬事实", async ({ page }) => {
     const errors = trackPageErrors(page);
     await page.goto("/");
 
@@ -200,20 +200,20 @@ test.describe("书架与全局设置中心", () => {
     expect((await extendPromise).status()).toBe(200);
     await expect(page.getByText(/篇幅已更新/)).toBeVisible();
 
-    // Open Memory Ledger -> Living World & Saga tab, edit stage & save
-    await page.getByRole("button", { name: "图谱与账本" }).click();
+    // Open Memory -> Living World & Saga tab, edit stage & save
+    await page.getByRole("button", { name: "设定与档案" }).click();
     await page.getByRole("button", { name: /活世界与篇章/ }).click();
-    await expect(page.getByText(/活世界与势力版图账本/)).toBeVisible();
+    await expect(page.getByText(/活世界与势力格局/)).toBeVisible();
     await page.getByPlaceholder("例如：北境裂谷 → 帝都议会").fill("雾港三号码头 → 省港总署");
     const saveLedgerPromise = page.waitForResponse(
       (res) => res.url().includes("/api/novels/e2e-harbor/world-ledger") && res.request().method() === "PUT",
     );
-    await page.getByRole("button", { name: "保存世界账本" }).click();
+    await page.getByRole("button", { name: "保存世界态势" }).click();
     expect((await saveLedgerPromise).status()).toBe(200);
-    await expect(page.getByText("已保存活世界与势力版图账本")).toBeVisible();
+    await expect(page.getByText("已保存活世界与势力格局")).toBeVisible();
 
     // Verify Pinned Canonical Fact creation
-    await page.getByRole("button", { name: /硬事实账本/ }).click();
+    await page.getByRole("button", { name: /硬事实档案/ }).click();
     await page.getByPlaceholder(/手动补充一条硬事实/).fill("三号码头冷库密钥每逢朔夜重置");
     await page.getByLabel("永驻铁律").check();
     await page.getByRole("button", { name: "记录硬事实" }).click();
@@ -481,7 +481,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByRole("button", { name: "文风规范" }).click();
     await expect(page.locator("textarea").first()).toHaveValue(/high_payoff重塑版/);
 
-    await page.getByRole("button", { name: "图谱与账本" }).click();
+    await page.getByRole("button", { name: "设定与档案" }).click();
     await expect(page.getByRole("heading", { name: /作家态势总览/ })).toBeVisible();
     await expect(page.locator("span, p, h3").filter({ hasText: "陈砚" }).first()).toBeVisible();
 
@@ -944,7 +944,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect(errors).toEqual([]);
   });
 
-  test("作家态势总览（势力/物品流转/全账本编辑）与透明 AI 上下文编排工作台", async ({ page }) => {
+  test("作家态势总览（势力/物品流转/全档案编辑）与透明 AI 上下文编排工作台", async ({ page }) => {
     const errors = trackPageErrors(page);
     await page.goto("/");
 
@@ -973,11 +973,11 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     const saveLedgerPromise = page.waitForResponse(
       (res) => res.url().includes("/api/novels/e2e-harbor/world-ledger") && res.request().method() === "PUT",
     );
-    await page.getByRole("button", { name: "保存世界账本" }).click();
+    await page.getByRole("button", { name: "保存世界态势" }).click();
     expect((await saveLedgerPromise).status()).toBe(200);
 
-    // Switch to Foreshadowing Ledger & add a new foreshadowing item
-    await page.getByRole("button", { name: /伏笔账本/ }).click();
+    // Switch to Foreshadowing tab & add a new foreshadowing item
+    await page.getByRole("button", { name: /伏笔追踪/ }).click();
     await page.getByPlaceholder(/伏笔核心内容/).fill("第四箱轴承的真正收货方身份");
     const saveFsPromise = page.waitForResponse(
       (res) => res.url().includes("/api/novels/e2e-harbor/foreshadowing") && res.request().method() === "PUT",
@@ -1093,7 +1093,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect(errors).toEqual([]);
   });
 
-  test("前情脉络时间轴编辑与 0-Token 账本一致性冲突体检", async ({ page }) => {
+  test("前情脉络时间轴编辑与 0-Token 一致性冲突体检", async ({ page }) => {
     const errors = trackPageErrors(page);
     await page.goto("/");
 
@@ -1127,7 +1127,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     );
     await page.getByRole("button", { name: "0-Token 冲突体检" }).first().click();
     expect((await timelineCheckPromise).status()).toBe(200);
-    await expect(page.getByText(/0-Token 账本一致性体检：/)).toBeVisible();
+    await expect(page.getByText(/0-Token 一致性体检：/)).toBeVisible();
 
     // Also trigger 0-Token Consistency Check from the Reader/Writer toolbar
     await page.getByRole("button", { name: "阅读器" }).click();

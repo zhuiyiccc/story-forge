@@ -166,7 +166,7 @@ export class StoryOrchestrator {
     await this.repo.writeSagaSummaries([]);
     await this.repo.writeChapterSummaries([]);
     await this.repo.writeWorldLedger(
-      bundle.initialWorldLedger ?? createEmptyWorldLedger(),
+      bundle.initialWorldState ?? bundle.initialWorldLedger ?? createEmptyWorldLedger(),
     );
 
     await this.repo.writeRunState({

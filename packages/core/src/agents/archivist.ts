@@ -48,7 +48,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "faction": "所属势力或阵营(仅变化或首次明确时填写，否则省略)",
       "location": "新地点(无变化可省略)",
       "currentGoal": "新目标(无变化可省略)",
-      "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，仅限可携带实物，禁止塞入账目/情报/想法或已丢弃物)"],
+      "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，仅限可携带实物，禁止塞入情报/想法/承诺或已丢弃物)"],
       "inventoryRemove": ["失去/交出/消耗/烧毁的物品名称(优先与已有物品列表同名)"],
       "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的近期动态(精炼短句)"],
       "coreFactsAdd": ["仅填全书恒定不变的身世/底层铁律！勿填入临时变化的数量或短期计划"],

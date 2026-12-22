@@ -444,7 +444,7 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
                       <div className="flex items-center gap-2 text-xs font-bold text-stone-900">
                         <BookCopy className="h-4 w-4 text-amber-700" />
                         <span>
-                          已识别 {scanResult.projects.length} 本完整墨工坊小说（保留全部设定、记忆账本、质检日志与封面）
+                          已识别 {scanResult.projects.length} 本完整墨工坊小说（保留全部设定、记忆档案、质检日志与封面）
                         </span>
                       </div>
                       {scanResult.kind === "multi_project" && !scanResult.isSameAsLibrary && (
@@ -692,7 +692,7 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 onBlur={() => void runPreview(rawText)}
-                placeholder={"第1章 雾起码头\n\n夜雾漫过三号泊位...\n\n第2章 暗账\n\n..."}
+                placeholder={"第1章 雾起码头\n\n夜雾漫过三号泊位...\n\n第2章 雨夜破庙\n\n..."}
                 className="w-full rounded-xl border border-stone-300 bg-stone-50/60 p-3 font-mono text-xs leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
               />
             </div>

@@ -293,6 +293,7 @@ export const InitialProjectBundleSchema = z.object({
   firstVolumeOutline: VolumeOutlineSchema,
   initialCharacters: z.array(CharacterStateSchema).min(2),
   initialTimeline: TimelineStateSchema.omit({ recentEvents: true }),
+  initialWorldState: WorldLedgerSchema.optional(),
   initialWorldLedger: WorldLedgerSchema.optional(),
   whitelistEntities: z.array(z.string()).default([]),
 });

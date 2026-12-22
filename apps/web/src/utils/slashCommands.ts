@@ -14,7 +14,7 @@ export const IDE_SLASH_COMMANDS: SlashCommandDef[] = [
     name: "check",
     usage: "/check",
     label: "0-Token 诊断当前章",
-    description: "立即运行双向文风 Linter 与账本一致性冲突体检（0 费用秒出）",
+    description: "立即运行双向文风 Linter 与设定一致性冲突体检（0 费用秒出）",
     badge: "0-Token",
   },
   {
@@ -41,8 +41,8 @@ export const IDE_SLASH_COMMANDS: SlashCommandDef[] = [
   {
     name: "resync",
     usage: "/resync",
-    label: "幂等重建本章账本",
-    description: "手改或 AI 改稿后，基于上一章快照幂等重建人物/物品/伏笔账本",
+    label: "幂等重建本章记忆档案",
+    description: "手改或 AI 改稿后，基于上一章快照幂等重建人物/物品/伏笔档案",
     badge: "Pipeline",
   },
   {

@@ -367,7 +367,7 @@ describe("Hard Fact & State-Machine Gates", () => {
       maxScoreDrop: 12,
     });
     expect(guardRejectCorrupt.allow).toBe(false);
-    expect(guardRejectCorrupt.reason).toContain("数值账本");
+    expect(guardRejectCorrupt.reason).toContain("核心数值状态");
 
     const guardAllowFix = evaluateLineEditorGuard({
       beforeLint: badLint,

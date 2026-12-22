@@ -233,7 +233,7 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["retiredAntagonistIds"],
-          message: `阶段性对手超限清算门禁：对手「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已受挫 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中安排其彻底落幕出局（贴合本书题材，如溃败、逐出、撤换、破产、收押、身死等，严禁再写退半步暂缓）；若本章不准备解决他，请将其移出本章出场名单，推进至新阶段或更高层级的矛盾！`,
+          message: `阶段性对手超限退场门禁：对手「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已受挫 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中安排其彻底落幕出局（贴合本书题材，如溃败、逐出、撤换、破产、收押、身死等，严禁再写退半步暂缓）；若本章不准备解决他，请将其移出本章出场名单，推进至新阶段或更高层级的矛盾！`,
         });
       }
     }
@@ -356,7 +356,7 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
   // 2. Golden 3 Chapters front-loaded hook & early payoff guarantee
   if (input.chapterNumber === 1) {
     directives.push(
-      "【第 1 章开局原则】开篇迅速切入眼前冲突与本书核心看点，让主角主动行动，中段即有实质碰撞；深层规则或隐藏代价留待后文侧面显形，不作开局说明书灌输。",
+      "【第 1 章开局原则】开篇迅速切入眼前冲突与本书核心看点，让主角主动行动，中段即有实质碰撞；深层规则或隐藏秘密留待后文侧面显形，不作开局说明书灌输。",
     );
   } else if (input.chapterNumber === 2) {
     directives.push(

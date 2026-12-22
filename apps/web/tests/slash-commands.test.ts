@@ -32,8 +32,11 @@ describe("IDE slashCommands parser & matcher", () => {
     expect(filterSlashCommands("细纲").map((c) => c.name)).toContain("outline");
     expect(filterSlashCommands("0-token").map((c) => c.name)).toContain("check");
     expect(filterSlashCommands("不存在的命令xyz")).toHaveLength(0);
-    expect(filterSlashCommands("账本").map((c) => c.name)).toEqual(
-      expect.arrayContaining(["check", "resync"]),
+    expect(filterSlashCommands("一致性").map((c) => c.name)).toEqual(
+      expect.arrayContaining(["check"]),
+    );
+    expect(filterSlashCommands("档案").map((c) => c.name)).toEqual(
+      expect.arrayContaining(["resync"]),
     );
   });
 });

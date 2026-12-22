@@ -155,7 +155,7 @@ export function WriterStateSidebar({
           <button
             type="button"
             onClick={load}
-            title="刷新当前账本"
+            title="刷新当前档案"
             className="rounded-md p-1 opacity-70 hover:bg-stone-500/10 hover:opacity-100"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -214,7 +214,7 @@ export function WriterStateSidebar({
         {loading && !memory ? (
           <div className={`py-10 text-center ${palette.muted}`}>正在读取当前态势…</div>
         ) : !memory ? (
-          <div className={`py-10 text-center ${palette.muted}`}>暂时无法加载记忆账本</div>
+          <div className={`py-10 text-center ${palette.muted}`}>暂时无法加载设定档案</div>
         ) : (
           <>
             {/* Timeline strip */}

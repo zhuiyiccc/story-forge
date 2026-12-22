@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertTriangle,
   AtSign,
@@ -44,12 +52,19 @@ export interface IncomingChatInjection {
   mode?: ChatMode;
 }
 
+export interface IdeChatPanelHandle {
+  applyProposal: (proposalId: string, acceptedHunkIds?: string[]) => Promise<void>;
+  rejectProposal: (proposalId: string) => Promise<void>;
+}
+
 interface IdeChatPanelProps {
   slug: string;
   chapters: ChapterListItem[];
   activeChapterNumber: number;
   palette: ReaderPalette;
   incoming?: IncomingChatInjection | null;
+  onPendingProposalsChange?: (proposals: ChatProposal[], busyId: string | null) => void;
+  onInspectProposalInEditor?: (chapterNumber: number, firstParagraphIdx: number) => void;
   onProposalApplied?: (payload: {
     target: ChatProposal["payload"]["target"];
     chapterNumber?: number;
@@ -127,6 +142,7 @@ function ProposalApprovalCard({
   onApply,
   onReject,
   onRestore,
+  onInspectInEditor,
 }: {
   proposal: ChatProposal;
   checkpoint?: ChatCheckpoint;
@@ -135,6 +151,7 @@ function ProposalApprovalCard({
   onApply: (proposalId: string, acceptedHunkIds?: string[]) => void;
   onReject: (proposalId: string) => void;
   onRestore: (checkpointId: string) => void;
+  onInspectInEditor?: (chapterNumber: number, firstParagraphIdx: number) => void;
 }) {
   const [selectedHunkIds, setSelectedHunkIds] = useState<string[]>(() =>
     proposal.payload.target === "chapter" ? proposal.payload.hunks.map((h) => h.id) : [],
@@ -292,6 +309,22 @@ function ProposalApprovalCard({
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+            {proposal.status === "pending" &&
+              proposal.payload.target === "chapter" &&
+              onInspectInEditor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (proposal.payload.target !== "chapter") return;
+                    const firstP = proposal.payload.hunks[0]?.paragraphStart ?? 0;
+                    onInspectInEditor(proposal.payload.chapterNumber, firstP);
+                  }}
+                  className={`mr-auto inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium hover:border-amber-400 hover:bg-amber-500/10 ${palette.border}`}
+                >
+                  <FileDiff className="h-3 w-3 text-amber-600" />
+                  正文内 Diff
+                </button>
+              )}
             {proposal.status === "pending" && (
               <>
                 <button
@@ -345,15 +378,21 @@ function ProposalApprovalCard({
   );
 }
 
-export function IdeChatPanel({
-  slug,
-  chapters,
-  activeChapterNumber,
-  palette,
-  incoming,
-  onProposalApplied,
-  onCheckpointRestored,
-}: IdeChatPanelProps) {
+export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
+  function IdeChatPanel(
+    {
+      slug,
+      chapters,
+      activeChapterNumber,
+      palette,
+      incoming,
+      onPendingProposalsChange,
+      onInspectProposalInEditor,
+      onProposalApplied,
+      onCheckpointRestored,
+    },
+    ref,
+  ) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
   const [checkpoints, setCheckpoints] = useState<ChatCheckpoint[]>([]);
@@ -757,60 +796,80 @@ export function IdeChatPanel({
     }
   };
 
-  const handleApplyProposal = async (proposalId: string, acceptedHunkIds?: string[]) => {
-    if (!activeSession) return;
-    setProposalBusyId(proposalId);
-    setErrorMsg(null);
-    try {
-      const res = await api.applyChatProposal(slug, activeSession.id, proposalId, {
-        acceptedHunkIds,
-      });
-      setActiveSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              proposals: prev.proposals.map((p) => (p.id === proposalId ? res.proposal : p)),
-            }
-          : prev,
-      );
-      setCheckpoints((prev) => [res.checkpoint, ...prev]);
-      onProposalApplied?.({
-        target: res.proposal.payload.target,
-        chapterNumber:
-          res.proposal.payload.target === "chapter" ||
-          res.proposal.payload.target === "chapter_beats"
-            ? res.proposal.payload.chapterNumber
-            : undefined,
-        updatedBody: res.updatedChapter?.body,
-        updatedTitle: res.updatedChapter?.title,
-      });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setProposalBusyId(null);
-    }
-  };
+  const handleApplyProposal = useCallback(
+    async (proposalId: string, acceptedHunkIds?: string[]) => {
+      if (!activeSession) return;
+      setProposalBusyId(proposalId);
+      setErrorMsg(null);
+      try {
+        const res = await api.applyChatProposal(slug, activeSession.id, proposalId, {
+          acceptedHunkIds,
+        });
+        setActiveSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) => (p.id === proposalId ? res.proposal : p)),
+              }
+            : prev,
+        );
+        setCheckpoints((prev) => [res.checkpoint, ...prev]);
+        onProposalApplied?.({
+          target: res.proposal.payload.target,
+          chapterNumber:
+            res.proposal.payload.target === "chapter" ||
+            res.proposal.payload.target === "chapter_beats"
+              ? res.proposal.payload.chapterNumber
+              : undefined,
+          updatedBody: res.updatedChapter?.body,
+          updatedTitle: res.updatedChapter?.title,
+        });
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setProposalBusyId(null);
+      }
+    },
+    [activeSession, slug, onProposalApplied],
+  );
 
-  const handleRejectProposal = async (proposalId: string) => {
-    if (!activeSession) return;
-    setProposalBusyId(proposalId);
-    setErrorMsg(null);
-    try {
-      const res = await api.rejectChatProposal(slug, activeSession.id, proposalId);
-      setActiveSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              proposals: prev.proposals.map((p) => (p.id === proposalId ? res.proposal : p)),
-            }
-          : prev,
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setProposalBusyId(null);
-    }
-  };
+  const handleRejectProposal = useCallback(
+    async (proposalId: string) => {
+      if (!activeSession) return;
+      setProposalBusyId(proposalId);
+      setErrorMsg(null);
+      try {
+        const res = await api.rejectChatProposal(slug, activeSession.id, proposalId);
+        setActiveSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) => (p.id === proposalId ? res.proposal : p)),
+              }
+            : prev,
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setProposalBusyId(null);
+      }
+    },
+    [activeSession, slug],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      applyProposal: handleApplyProposal,
+      rejectProposal: handleRejectProposal,
+    }),
+    [handleApplyProposal, handleRejectProposal],
+  );
+
+  useEffect(() => {
+    const pending = (activeSession?.proposals ?? []).filter((p) => p.status === "pending");
+    onPendingProposalsChange?.(pending, proposalBusyId);
+  }, [activeSession?.proposals, proposalBusyId, onPendingProposalsChange]);
 
   const handleRestoreCheckpoint = async (checkpointId: string) => {
     if (!activeSession) return;
@@ -1077,6 +1136,7 @@ export function IdeChatPanel({
                         onApply={(id, hunks) => void handleApplyProposal(id, hunks)}
                         onReject={(id) => void handleRejectProposal(id)}
                         onRestore={(cid) => void handleRestoreCheckpoint(cid)}
+                        onInspectInEditor={onInspectProposalInEditor}
                       />
                     );
                   })}
@@ -1306,4 +1366,4 @@ export function IdeChatPanel({
       </div>
     </div>
   );
-}
+});

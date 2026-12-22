@@ -50,6 +50,7 @@ import type {
   ChapterDetail,
   ChapterListItem,
   ChatContextRef,
+  ChatProposal,
   ConsistencyCheckReportData,
   FontSize,
   IdeDiagnosticItem,
@@ -83,7 +84,15 @@ import { CoWriteAssistDock } from "./reader/CoWriteAssistDock";
 import { IdeWorkspaceTabs } from "./reader/IdeWorkspaceTabs";
 import { IdeDocumentPane } from "./reader/IdeDocumentPane";
 import { IdeDiagnosticsBar } from "./reader/IdeDiagnosticsBar";
-import { IdeChatPanel, type IncomingChatInjection } from "./reader/IdeChatPanel";
+import {
+  IdeChatPanel,
+  type IdeChatPanelHandle,
+  type IncomingChatInjection,
+} from "./reader/IdeChatPanel";
+import {
+  NovelCodeMirrorEditor,
+  type NovelCodeMirrorEditorHandle,
+} from "./reader/NovelCodeMirrorEditor";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
 
 interface ReaderViewProps {
@@ -186,6 +195,10 @@ export function ReaderView({
   const [diagLintScore, setDiagLintScore] = useState<number | null>(null);
   const [diagConsistencyScore, setDiagConsistencyScore] = useState<number | null>(null);
   const [flashParagraphIdx, setFlashParagraphIdx] = useState<number | null>(null);
+  const [pendingChatProposals, setPendingChatProposals] = useState<ChatProposal[]>([]);
+  const [chatProposalBusyId, setChatProposalBusyId] = useState<string | null>(null);
+  const cmEditorRef = useRef<NovelCodeMirrorEditorHandle | null>(null);
+  const chatPanelRef = useRef<IdeChatPanelHandle | null>(null);
   const [consistencyChecking, setConsistencyChecking] = useState(false);
   const [consistencyReport, setConsistencyReport] = useState<ConsistencyCheckReportData | null>(
     null,
@@ -507,9 +520,41 @@ export function ReaderView({
   );
 
   useEffect(() => {
-    if (!detail || isOffline) return;
+    if (!detail || isOffline || editing) return;
     void refreshDiagnostics(detail.chapterNumber);
-  }, [detail?.chapterNumber, detail?.body, isOffline, refreshDiagnostics]);
+  }, [detail?.chapterNumber, detail?.body, isOffline, editing, refreshDiagnostics]);
+
+  // Debounced live 0-Token diagnostics while typing in CodeMirror 6 editor
+  useEffect(() => {
+    if (!detail || isOffline || !editing) return;
+    const timer = window.setTimeout(() => {
+      void refreshDiagnostics(detail.chapterNumber, editBody);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [detail?.chapterNumber, editBody, editing, isOffline, refreshDiagnostics]);
+
+  const handlePendingProposalsChange = useCallback(
+    (proposals: ChatProposal[], busyId: string | null) => {
+      setPendingChatProposals(proposals);
+      setChatProposalBusyId(busyId);
+    },
+    [],
+  );
+
+  const handleInspectProposalInEditor = useCallback(
+    (chapterNumber: number, firstParagraphIdx: number) => {
+      setCreatingChapter(false);
+      setActiveTabId(`chapter:${chapterNumber}`);
+      if (chapterNumber !== selectedChapter) {
+        onSelectChapter(chapterNumber);
+      }
+      setEditing(true);
+      window.setTimeout(() => {
+        cmEditorRef.current?.jumpToParagraph(firstParagraphIdx);
+      }, 120);
+    },
+    [selectedChapter, onSelectChapter],
+  );
 
   // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel
   useEffect(() => {
@@ -1632,9 +1677,9 @@ export function ReaderView({
           </div>
         ) : (
         <article
-          className={`mx-auto w-full max-w-[72ch] flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
-            showAudioBar ? "pb-36" : ""
-          }`}
+          className={`mx-auto w-full flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
+            editing ? "max-w-4xl" : "max-w-[72ch]"
+          } ${showAudioBar ? "pb-36" : ""}`}
         >
           {highlightQuery.trim() && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900">
@@ -1851,11 +1896,64 @@ export function ReaderView({
                   onChange={(e) => setEditTitle(e.target.value)}
                   className={`w-full rounded-xl border px-4 py-2.5 text-lg font-bold ${palette.border} ${palette.card}`}
                 />
-                <textarea
-                  rows={20}
+                <NovelCodeMirrorEditor
+                  ref={cmEditorRef}
+                  slug={slug}
+                  chapterNumber={detail.chapterNumber}
+                  chapterTitle={editTitle || detail.title}
                   value={editBody}
-                  onChange={(e) => setEditBody(e.target.value)}
-                  className={`reader-serif w-full rounded-xl border p-4 text-base leading-8 ${palette.border} ${palette.card}`}
+                  onChange={setEditBody}
+                  theme={theme}
+                  fontSize={fontSize}
+                  palette={palette}
+                  diagnostics={diagItems}
+                  pendingProposals={pendingChatProposals}
+                  proposalBusyId={chatProposalBusyId}
+                  onSave={() => void handleSaveEdit()}
+                  onAskAiFix={(item) => {
+                    const currentParas = editBody
+                      .split(/\n+/)
+                      .map((p) => p.trim())
+                      .filter(Boolean);
+                    const paraText =
+                      item.paragraphIndex !== undefined ? currentParas[item.paragraphIndex] : undefined;
+                    injectToChat({
+                      mode: "edit",
+                      ref:
+                        paraText && item.paragraphIndex !== undefined
+                          ? {
+                              kind: "selection",
+                              chapterNumber: detail.chapterNumber,
+                              paragraphStart: item.paragraphIndex,
+                              paragraphEnd: item.paragraphIndex,
+                              text: paraText,
+                            }
+                          : {
+                              kind: "chapter",
+                              chapterNumber: detail.chapterNumber,
+                              label: editTitle || detail.title,
+                            },
+                      prompt: `请修复第 ${detail.chapterNumber} 章的这条诊断问题：${item.detail}${item.suggestion ? `（参考建议：${item.suggestion}）` : ""}，并给出局部修改提案。`,
+                    });
+                  }}
+                  onMentionSelection={(sel) =>
+                    injectToChat({
+                      mode: "edit",
+                      ref: {
+                        kind: "selection",
+                        chapterNumber: detail.chapterNumber,
+                        paragraphStart: sel.paragraphStart,
+                        paragraphEnd: sel.paragraphEnd,
+                        text: sel.text,
+                      },
+                    })
+                  }
+                  onAcceptProposalHunk={(proposalId, hunkId) => {
+                    void chatPanelRef.current?.applyProposal(proposalId, [hunkId]);
+                  }}
+                  onRejectProposal={(proposalId) => {
+                    void chatPanelRef.current?.rejectProposal(proposalId);
+                  }}
                 />
                 <CoWriteAssistDock
                   slug={slug}
@@ -2161,7 +2259,10 @@ export function ReaderView({
                 void refreshDiagnostics(detail.chapterNumber, editing ? editBody : undefined)
               }
               onJumpToParagraph={(pIdx) => {
-                setEditing(false);
+                if (editing) {
+                  cmEditorRef.current?.jumpToParagraph(pIdx);
+                  return;
+                }
                 const el = paragraphRefs.current[pIdx];
                 if (el) {
                   el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2247,11 +2348,14 @@ export function ReaderView({
             <div className="min-h-0 flex-1 overflow-hidden">
               {rightPaneTab === "chat" ? (
                 <IdeChatPanel
+                  ref={chatPanelRef}
                   slug={slug}
                   chapters={chapters}
                   activeChapterNumber={selectedChapter}
                   palette={palette}
                   incoming={chatInjection}
+                  onPendingProposalsChange={handlePendingProposalsChange}
+                  onInspectProposalInEditor={handleInspectProposalInEditor}
                   onProposalApplied={(applied) => {
                     if (applied.target === "chapter") {
                       if (

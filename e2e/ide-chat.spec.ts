@@ -60,4 +60,52 @@ test.describe("Novel IDE 三栏写作器与 AI 协同对话闭环", () => {
     await expect(page.getByText(/已从检查点撤销上次 AI 修改/)).toBeVisible({ timeout: 10000 });
     await expect(page.locator("article").getByText(/IDE协同改写版/)).toHaveCount(0);
   });
+
+  test("Phase 2: CodeMirror 6 编辑器、实时 0-Token 波浪线、⌘K 行内改写与正文内 Inline Diff 接受", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.getByRole("heading", { name: "雾港测试卷" }).click();
+
+    // 1. Switch to editing mode -> CodeMirror 6 mounts with paragraph gutter
+    await page.getByRole("button", { name: "手改" }).click();
+    const cmWrapper = page.getByTestId("novel-codemirror-wrapper");
+    await expect(cmWrapper).toBeVisible();
+    await expect(cmWrapper.locator(".cm-editor")).toBeVisible();
+    await expect(cmWrapper.locator(".cm-para-marker", { hasText: /^P1$/ })).toBeVisible();
+
+    // 2. Type a Tier-1 cliché into editor -> debounced 0-token diagnostics render squiggly underline
+    const cmContent = cmWrapper.locator(".cm-content");
+    await cmContent.click();
+    await page.keyboard.type("空气仿佛凝固了，众人不由得倒吸一口凉气。");
+    await expect(cmWrapper.locator(".cm-lintRange").first()).toBeVisible({ timeout: 10000 });
+
+    // 3. Trigger Cmd+K inline rewrite bar -> preview Inline Diff inside editor -> accept replacement
+    await cmWrapper.getByRole("button", { name: /⌘K 行内改写/ }).click();
+    const cmdKBar = page.getByTestId("cm-cmdk-bar");
+    await expect(cmdKBar).toBeVisible();
+    await cmdKBar.getByRole("button", { name: "压精去水" }).click();
+
+    const cmdKWidget = cmWrapper.getByTestId("cm-inline-diff-cmdk_preview");
+    await expect(cmdKWidget).toBeVisible({ timeout: 10000 });
+    await expect(cmdKWidget).toContainText("【⌘K行内改写结果】");
+    await cmdKWidget.getByRole("button", { name: "接受修改" }).click();
+    await expect(cmContent).toContainText("【⌘K行内改写结果】");
+
+    // 4. Ask AI Chat to propose an edit -> verify Inline Diff widget renders directly inside CodeMirror & accept in-editor
+    const chatPanel = page.getByTestId("ide-chat-panel");
+    const composer = chatPanel.locator("textarea");
+    await composer.fill("润色第1章第一段，增加雾港压迫感");
+    await chatPanel.getByRole("button", { name: "发送" }).click();
+
+    const editorProposalWidget = cmWrapper.locator('[data-testid^="cm-inline-diff-prop_"]').first();
+    await expect(editorProposalWidget).toBeVisible({ timeout: 15000 });
+    await expect(editorProposalWidget).toContainText("IDE协同改写版");
+
+    // Accept hunk directly inside CodeMirror editor!
+    await editorProposalWidget.getByRole("button", { name: "接受此块" }).click();
+    await expect(cmContent).toContainText("IDE协同改写版", { timeout: 10000 });
+    await expect(chatPanel.getByText("已应用")).toBeVisible();
+  });
 });

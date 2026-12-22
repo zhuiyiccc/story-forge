@@ -211,6 +211,7 @@ const InlineRewriteBodySchema = z
     endOffset: z.number().int().min(1).optional(),
     action: InlineRewriteActionSchema.default("expand"),
     instruction: z.string().max(1000).optional(),
+    body: z.string().max(120_000).optional(),
   })
   .refine(
     (data) => data.action !== "custom" || Boolean(data.instruction?.trim()),
@@ -1192,7 +1193,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const [body, config, worldBible, styleGuide, styleReference, chars, beats, summaries, runState] =
+    const [savedBody, config, worldBible, styleGuide, styleReference, chars, beats, summaries, runState] =
       await Promise.all([
         repo.readChapterText(num),
         repo.readConfig(),
@@ -1205,6 +1206,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         repo.readRunState(),
       ]);
 
+    const body = parsed.data.body !== undefined ? parsed.data.body : savedBody;
     if (body === null) {
       return c.json({ error: `第 ${num} 章不存在` }, 404);
     }

@@ -627,6 +627,7 @@ export const api = {
       endOffset?: number;
       action: InlineRewriteAction;
       instruction?: string;
+      body?: string;
     },
   ) =>
     requestJson<InlineRewriteResponse>(`/api/novels/${slug}/chapters/${num}/inline-rewrite`, {

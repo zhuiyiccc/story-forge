@@ -410,6 +410,17 @@ async function main() {
           durationMs: 6,
         };
       }
+      if (req.label?.startsWith("inlineEditor:")) {
+        return {
+          content: "【⌘K行内改写结果】海风贴着水泥地掠过，陈砚翻开提单底页，目光落在冷库断电时间上。",
+          model: "e2e-mock-model",
+          promptTokens: 120,
+          completionTokens: 40,
+          cacheHitTokens: 0,
+          estimatedCostUsd: 0.0002,
+          durationMs: 6,
+        };
+      }
       if (req.label?.startsWith("architect:reshape-style:")) {
         const modeTag = req.label.replace("architect:reshape-style:", "");
         return {

@@ -23,3 +23,138 @@
 .safe-pb {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
+
+/* ============================================================================
+ * CodeMirror 6 Novel IDE Styling (Squiggly Diagnostics & Cursor Inline Diff)
+ * ============================================================================ */
+.cm-editor.cm-focused {
+  outline: none !important;
+}
+
+.cm-para-marker {
+  font-size: 10px;
+  line-height: 1.95;
+  opacity: 0.72;
+}
+
+.cm-para-flash {
+  background-color: rgba(245, 158, 11, 0.28);
+  border-radius: 4px;
+}
+
+.cm-inline-diff-del {
+  background-color: rgba(244, 63, 94, 0.16);
+  text-decoration: line-through;
+  text-decoration-color: rgba(225, 29, 72, 0.7);
+  border-radius: 3px;
+}
+
+.cm-inline-diff-widget {
+  margin: 6px 0 10px 0;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  border-left: 3px solid #10b981;
+  border-radius: 10px;
+  background-color: rgba(16, 185, 129, 0.08);
+  overflow: hidden;
+  font-family: "PingFang SC", system-ui, sans-serif;
+}
+
+.cm-inline-diff-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background-color: rgba(16, 185, 129, 0.14);
+  border-bottom: 1px solid rgba(16, 185, 129, 0.25);
+  font-size: 11px;
+}
+
+.cm-inline-diff-title {
+  font-weight: 600;
+  color: #065f46;
+}
+
+.cm-inline-diff-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-inline-diff-btn {
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.cm-inline-diff-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cm-inline-diff-btn-accept {
+  background-color: #059669;
+  color: #ffffff;
+}
+
+.cm-inline-diff-btn-accept:hover:not(:disabled) {
+  background-color: #047857;
+}
+
+.cm-inline-diff-btn-reject {
+  background-color: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #be123c;
+}
+
+.cm-inline-diff-btn-reject:hover:not(:disabled) {
+  background-color: rgba(244, 63, 94, 0.22);
+}
+
+.cm-inline-diff-btn-neutral {
+  background-color: rgba(120, 113, 108, 0.12);
+  border-color: rgba(120, 113, 108, 0.3);
+  color: inherit;
+}
+
+.cm-inline-diff-body {
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  line-height: 1.9;
+  font-size: 15px;
+}
+
+.cm-inline-diff-delete-note {
+  font-family: "PingFang SC", system-ui, sans-serif;
+  font-size: 12px;
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.cm-ghost-text {
+  opacity: 0.48;
+  font-style: italic;
+  pointer-events: auto;
+}
+
+.cm-ghost-hint {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-family: "PingFang SC", system-ui, sans-serif;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.6;
+  vertical-align: middle;
+  cursor: pointer;
+}

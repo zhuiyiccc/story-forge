@@ -1,5 +1,15 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Download, PanelLeftClose, Plus, X } from "lucide-react";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileCode2,
+  ListTree,
+  PanelLeftClose,
+  Plus,
+  X,
+} from "lucide-react";
 import { api } from "../../api";
 import type { ChapterListItem } from "../../types";
 import type { ReaderPalette } from "./readerTheme";
@@ -164,6 +174,8 @@ function ReaderTocList({
   );
 }
 
+export type ProjectDocKind = "world_bible" | "style_guide" | "chapter_beats";
+
 export interface ReaderTocDesktopSidebarProps {
   slug: string;
   chapters: ChapterListItem[];
@@ -173,6 +185,8 @@ export interface ReaderTocDesktopSidebarProps {
   isOffline?: boolean;
   cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
+  activeDocKind?: ProjectDocKind | null;
+  onOpenProjectDoc?: (kind: ProjectDocKind) => void;
   onToggleTocDesktop: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onCreateChapter?: () => void;
@@ -187,6 +201,8 @@ export function ReaderTocDesktopSidebar({
   isOffline = false,
   cachedChapterSet,
   palette,
+  activeDocKind,
+  onOpenProjectDoc,
   onToggleTocDesktop,
   onSelectChapter,
   onCreateChapter,
@@ -197,11 +213,11 @@ export function ReaderTocDesktopSidebar({
       aria-hidden={!showTocDesktop}
       className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
         showTocDesktop
-          ? `visible w-72 border-r opacity-100 ${palette.border}`
+          ? `visible w-64 border-r opacity-100 ${palette.border}`
           : "invisible pointer-events-none w-0 border-r-0 opacity-0"
       } ${palette.card}`}
     >
-      <div className="flex h-full w-72 flex-col overflow-y-auto">
+      <div className="flex h-full w-64 flex-col overflow-y-auto">
         <div
           className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
         >
@@ -244,6 +260,43 @@ export function ReaderTocDesktopSidebar({
             </button>
           </div>
         </div>
+        {!isOffline && onOpenProjectDoc && (
+          <div className={`border-b px-2.5 py-2 ${palette.border}`} data-testid="ide-project-docs">
+            <div className={`mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider ${palette.muted}`}>
+              项目文档
+            </div>
+            <div className="space-y-0.5 text-xs">
+              {(
+                [
+                  { kind: "world_bible", label: "world.md · 世界观", Icon: BookOpen },
+                  { kind: "style_guide", label: "style-guide.md · 文风", Icon: FileCode2 },
+                  {
+                    kind: "chapter_beats",
+                    label: `第${selectedChapter}章细纲 (Beats)`,
+                    Icon: ListTree,
+                  },
+                ] as const
+              ).map(({ kind, label, Icon }) => {
+                const isActive = activeDocKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => onOpenProjectDoc(kind)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                      isActive
+                        ? "bg-amber-500/15 font-semibold text-amber-700"
+                        : `${palette.text} hover:bg-stone-500/10`
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {!isOffline && onCreateChapter && (
           <div className={`border-b px-2.5 py-2 ${palette.border}`}>
             <button
@@ -279,6 +332,8 @@ export interface ReaderTocMobileDrawerProps {
   isOffline?: boolean;
   cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
+  activeDocKind?: ProjectDocKind | null;
+  onOpenProjectDoc?: (kind: ProjectDocKind) => void;
   onClose: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onCreateChapter?: () => void;
@@ -293,6 +348,8 @@ export function ReaderTocMobileDrawer({
   isOffline = false,
   cachedChapterSet,
   palette,
+  activeDocKind,
+  onOpenProjectDoc,
   onClose,
   onSelectChapter,
   onCreateChapter,
@@ -309,7 +366,44 @@ export function ReaderTocMobileDrawer({
           </button>
         </div>
         <div className="flex-1 overflow-y-auto">
-          {!isOffline && onCreateChapter && (
+          {!isOffline && onOpenProjectDoc && (
+          <div className={`border-b px-2.5 py-2 ${palette.border}`} data-testid="ide-project-docs">
+            <div className={`mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider ${palette.muted}`}>
+              项目文档
+            </div>
+            <div className="space-y-0.5 text-xs">
+              {(
+                [
+                  { kind: "world_bible", label: "world.md · 世界观", Icon: BookOpen },
+                  { kind: "style_guide", label: "style-guide.md · 文风", Icon: FileCode2 },
+                  {
+                    kind: "chapter_beats",
+                    label: `第${selectedChapter}章细纲 (Beats)`,
+                    Icon: ListTree,
+                  },
+                ] as const
+              ).map(({ kind, label, Icon }) => {
+                const isActive = activeDocKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => onOpenProjectDoc(kind)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                      isActive
+                        ? "bg-amber-500/15 font-semibold text-amber-700"
+                        : `${palette.text} hover:bg-stone-500/10`
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {!isOffline && onCreateChapter && (
             <div className={`border-b p-2.5 ${palette.border}`}>
               <button
                 type="button"

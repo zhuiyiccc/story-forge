@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  AtSign,
   Bookmark,
+  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +19,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
   PanelRightOpen,
   Plus,
   RefreshCw,
@@ -46,8 +49,12 @@ import {
 import type {
   ChapterDetail,
   ChapterListItem,
+  ChatContextRef,
+  ChatProposal,
   ConsistencyCheckReportData,
   FontSize,
+  IdeDiagnosticItem,
+  IdeWorkspaceTab,
   LintReport,
   ReadingProgress,
   ReadingTheme,
@@ -63,13 +70,29 @@ import {
   THEME_CLASSES,
   renderParagraphWithHighlight,
 } from "./reader/readerTheme";
-import { ReaderTocDesktopSidebar, ReaderTocMobileDrawer } from "./reader/ReaderTocPanel";
+import {
+  ReaderTocDesktopSidebar,
+  ReaderTocMobileDrawer,
+  type ProjectDocKind,
+} from "./reader/ReaderTocPanel";
 import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { ReaderAudioBar } from "./reader/ReaderAudioBar";
 import { InlineRewriteModal } from "./reader/InlineRewriteModal";
 import { VoiceCastModal } from "./reader/VoiceCastModal";
 import { WriterStateSidebar } from "./reader/WriterStateSidebar";
 import { CoWriteAssistDock } from "./reader/CoWriteAssistDock";
+import { IdeWorkspaceTabs } from "./reader/IdeWorkspaceTabs";
+import { IdeDocumentPane } from "./reader/IdeDocumentPane";
+import { IdeDiagnosticsBar } from "./reader/IdeDiagnosticsBar";
+import {
+  IdeChatPanel,
+  type IdeChatPanelHandle,
+  type IncomingChatInjection,
+} from "./reader/IdeChatPanel";
+import {
+  NovelCodeMirrorEditor,
+  type NovelCodeMirrorEditorHandle,
+} from "./reader/NovelCodeMirrorEditor";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
 
 interface ReaderViewProps {
@@ -139,8 +162,43 @@ export function ReaderView({
   const [newChapterBody, setNewChapterBody] = useState("");
   const [creatingBusy, setCreatingBusy] = useState(false);
   const [writerIntent, setWriterIntent] = useState("");
-  const [showStateSidebar, setShowStateSidebar] = useState(false);
+  const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(() => {
+    try {
+      if (typeof window !== "undefined" && window.innerWidth < 1024) return false;
+      return localStorage.getItem("sf_ide_right_open") !== "0";
+    } catch {
+      return false;
+    }
+  });
+  const [rightPaneTab, setRightPaneTab] = useState<"chat" | "state">("chat");
   const [stateSidebarNonce, setStateSidebarNonce] = useState(0);
+  const [docRefreshNonce, setDocRefreshNonce] = useState(0);
+  const [chatInjection, setChatInjection] = useState<IncomingChatInjection | null>(null);
+  const [openTabs, setOpenTabs] = useState<IdeWorkspaceTab[]>(() => {
+    const ch = chapters.find((c) => c.chapterNumber === selectedChapter);
+    return ch
+      ? [
+          {
+            id: `chapter:${ch.chapterNumber}`,
+            kind: "chapter",
+            chapterNumber: ch.chapterNumber,
+            title: `第${ch.chapterNumber}章 ${ch.title}`,
+          },
+        ]
+      : [];
+  });
+  const [activeTabId, setActiveTabId] = useState<string>(`chapter:${selectedChapter}`);
+  const [dirtyTabIds, setDirtyTabIds] = useState<Set<string>>(() => new Set());
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagItems, setDiagItems] = useState<IdeDiagnosticItem[]>([]);
+  const [diagLintScore, setDiagLintScore] = useState<number | null>(null);
+  const [diagConsistencyScore, setDiagConsistencyScore] = useState<number | null>(null);
+  const [flashParagraphIdx, setFlashParagraphIdx] = useState<number | null>(null);
+  const [pendingChatProposals, setPendingChatProposals] = useState<ChatProposal[]>([]);
+  const [chatProposalBusyId, setChatProposalBusyId] = useState<string | null>(null);
+  const cmEditorRef = useRef<NovelCodeMirrorEditorHandle | null>(null);
+  const chatPanelRef = useRef<IdeChatPanelHandle | null>(null);
   const [consistencyChecking, setConsistencyChecking] = useState(false);
   const [consistencyReport, setConsistencyReport] = useState<ConsistencyCheckReportData | null>(
     null,
@@ -292,12 +350,226 @@ export function ReaderView({
     };
   }, [slug, selectedChapter, hasChapters, reloadNonce, isOffline]);
 
-  // Global shortcuts: Cmd+K / Ctrl+K for cross-chapter search, Cmd+\ / Ctrl+\ for TOC sidebar
+  const toggleRightPane = useCallback((preferredTab?: "chat" | "state") => {
+    setRightPaneOpen((prev) => {
+      if (preferredTab && prev && rightPaneTab !== preferredTab) {
+        setRightPaneTab(preferredTab);
+        return true;
+      }
+      const next = !prev;
+      if (next && preferredTab) {
+        setRightPaneTab(preferredTab);
+      }
+      try {
+        localStorage.setItem("sf_ide_right_open", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, [rightPaneTab]);
+
+  // Keep workspace tabs synced with selected chapter & novel switch
+  useEffect(() => {
+    const ch = chapters.find((c) => c.chapterNumber === selectedChapter);
+    if (!ch) return;
+    const chTabId = `chapter:${ch.chapterNumber}`;
+    const nextTab: IdeWorkspaceTab = {
+      id: chTabId,
+      kind: "chapter",
+      chapterNumber: ch.chapterNumber,
+      title: `第${ch.chapterNumber}章 ${ch.title}`,
+    };
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === chTabId);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = nextTab;
+        return copy;
+      }
+      return [...prev.slice(-7), nextTab];
+    });
+    setActiveTabId((prev) => (prev.startsWith("chapter:") || !prev ? chTabId : prev));
+  }, [slug, selectedChapter, chapters]);
+
+  useEffect(() => {
+    // Reset non-chapter doc tabs when switching books
+    const ch = chapters.find((c) => c.chapterNumber === selectedChapter);
+    if (ch) {
+      const chTabId = `chapter:${ch.chapterNumber}`;
+      setOpenTabs([
+        {
+          id: chTabId,
+          kind: "chapter",
+          chapterNumber: ch.chapterNumber,
+          title: `第${ch.chapterNumber}章 ${ch.title}`,
+        },
+      ]);
+      setActiveTabId(chTabId);
+    } else {
+      setOpenTabs([]);
+    }
+    setDirtyTabIds(new Set());
+  }, [slug]);
+
+  const handleOpenProjectDoc = useCallback(
+    (kind: ProjectDocKind) => {
+      setCreatingChapter(false);
+      if (kind === "world_bible") {
+        const tab: IdeWorkspaceTab = {
+          id: "world_bible",
+          kind: "world_bible",
+          title: "world.md · 世界观",
+        };
+        setOpenTabs((prev) =>
+          prev.some((t) => t.id === tab.id) ? prev : [...prev.slice(-7), tab],
+        );
+        setActiveTabId(tab.id);
+      } else if (kind === "style_guide") {
+        const tab: IdeWorkspaceTab = {
+          id: "style_guide",
+          kind: "style_guide",
+          title: "style-guide.md · 文风",
+        };
+        setOpenTabs((prev) =>
+          prev.some((t) => t.id === tab.id) ? prev : [...prev.slice(-7), tab],
+        );
+        setActiveTabId(tab.id);
+      } else {
+        const tab: IdeWorkspaceTab = {
+          id: `beats:${selectedChapter}`,
+          kind: "chapter_beats",
+          chapterNumber: selectedChapter,
+          title: `第${selectedChapter}章细纲`,
+        };
+        setOpenTabs((prev) =>
+          prev.some((t) => t.id === tab.id) ? prev : [...prev.slice(-7), tab],
+        );
+        setActiveTabId(tab.id);
+      }
+    },
+    [selectedChapter],
+  );
+
+  const handleSelectWorkspaceTab = useCallback(
+    (tab: IdeWorkspaceTab) => {
+      setActiveTabId(tab.id);
+      if (tab.kind === "chapter" && tab.chapterNumber !== selectedChapter) {
+        setCreatingChapter(false);
+        onSelectChapter(tab.chapterNumber);
+      }
+    },
+    [selectedChapter, onSelectChapter],
+  );
+
+  const handleCloseWorkspaceTab = useCallback(
+    (tabId: string) => {
+      setOpenTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const idx = prev.findIndex((t) => t.id === tabId);
+        const next = prev.filter((t) => t.id !== tabId);
+        if (activeTabId === tabId) {
+          const fallback = next[Math.max(0, idx - 1)] ?? next[0]!;
+          setActiveTabId(fallback.id);
+          if (fallback.kind === "chapter" && fallback.chapterNumber !== selectedChapter) {
+            onSelectChapter(fallback.chapterNumber);
+          }
+        }
+        return next;
+      });
+    },
+    [activeTabId, selectedChapter, onSelectChapter],
+  );
+
+  const handleTabDirtyChange = useCallback((tabId: string, dirty: boolean) => {
+    setDirtyTabIds((prev) => {
+      const has = prev.has(tabId);
+      if (has === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(tabId);
+      else next.delete(tabId);
+      return next;
+    });
+  }, []);
+
+  const injectToChat = useCallback(
+    (payload: { ref?: ChatContextRef; prompt?: string; mode?: "ask" | "edit" | "agent" }) => {
+      setRightPaneOpen(true);
+      setRightPaneTab("chat");
+      setChatInjection({ nonce: Date.now(), ...payload });
+    },
+    [],
+  );
+
+  const refreshDiagnostics = useCallback(
+    async (chNum: number, draftBody?: string) => {
+      if (isOffline || chNum < 1) return;
+      setDiagLoading(true);
+      try {
+        const res = await api.runChapterDiagnostics(slug, chNum, draftBody);
+        setDiagItems(res.items);
+        setDiagLintScore(res.lintReport?.score ?? null);
+        setDiagConsistencyScore(res.consistencyReport?.score ?? null);
+      } catch {
+        // non-fatal
+      } finally {
+        setDiagLoading(false);
+      }
+    },
+    [slug, isOffline],
+  );
+
+  useEffect(() => {
+    if (!detail || isOffline || editing) return;
+    void refreshDiagnostics(detail.chapterNumber);
+  }, [detail?.chapterNumber, detail?.body, isOffline, editing, refreshDiagnostics]);
+
+  // Debounced live 0-Token diagnostics while typing in CodeMirror 6 editor
+  useEffect(() => {
+    if (!detail || isOffline || !editing) return;
+    const timer = window.setTimeout(() => {
+      void refreshDiagnostics(detail.chapterNumber, editBody);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [detail?.chapterNumber, editBody, editing, isOffline, refreshDiagnostics]);
+
+  const handlePendingProposalsChange = useCallback(
+    (proposals: ChatProposal[], busyId: string | null) => {
+      setPendingChatProposals(proposals);
+      setChatProposalBusyId(busyId);
+    },
+    [],
+  );
+
+  const handleInspectProposalInEditor = useCallback(
+    (chapterNumber: number, firstParagraphIdx: number) => {
+      setCreatingChapter(false);
+      setActiveTabId(`chapter:${chapterNumber}`);
+      if (chapterNumber !== selectedChapter) {
+        onSelectChapter(chapterNumber);
+      }
+      setEditing(true);
+      window.setTimeout(() => {
+        cmEditorRef.current?.jumpToParagraph(firstParagraphIdx);
+      }, 120);
+    },
+    [selectedChapter, onSelectChapter],
+  );
+
+  // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowSearchModal(true);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "j"
+      ) {
+        e.preventDefault();
+        if (!isOffline) toggleRightPane("chat");
       } else if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -314,7 +586,7 @@ export function ReaderView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleTocDesktop]);
+  }, [toggleTocDesktop, toggleRightPane, isOffline]);
 
   const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
   const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] : null;
@@ -928,7 +1200,8 @@ export function ReaderView({
     setSaveMessage(null);
     setConsistencyReport(null);
     if (typeof window !== "undefined" && window.innerWidth >= 1024) {
-      setShowStateSidebar(true);
+      setRightPaneOpen(true);
+      setRightPaneTab("state");
     }
   };
 
@@ -1016,6 +1289,14 @@ export function ReaderView({
   }
 
   const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
+  const activeWorkspaceTab =
+    openTabs.find((t) => t.id === activeTabId) ??
+    openTabs[0] ??
+    null;
+  const activeDocKind: ProjectDocKind | null =
+    activeWorkspaceTab && activeWorkspaceTab.kind !== "chapter"
+      ? activeWorkspaceTab.kind
+      : null;
 
   return (
     <div className={`flex min-h-[calc(100vh-3.5rem)] items-start ${palette.bg} ${palette.text} transition-colors`}>
@@ -1028,9 +1309,12 @@ export function ReaderView({
         isOffline={isOffline}
         cachedChapterSet={cachedChapterSet}
         palette={palette}
+        activeDocKind={activeDocKind}
+        onOpenProjectDoc={handleOpenProjectDoc}
         onToggleTocDesktop={toggleTocDesktop}
         onSelectChapter={(num, chTitle) => {
           setCreatingChapter(false);
+          setActiveTabId(`chapter:${num}`);
           navigateToChapter(num, chTitle);
         }}
         onCreateChapter={openNewChapterComposer}
@@ -1267,9 +1551,25 @@ export function ReaderView({
 
                 <button
                   type="button"
-                  onClick={() => setShowStateSidebar((v) => !v)}
+                  onClick={() => toggleRightPane("chat")}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
-                    showStateSidebar ? "bg-amber-600 text-white border-amber-600" : ""
+                    rightPaneOpen && rightPaneTab === "chat"
+                      ? "border-stone-900 bg-stone-900 text-white"
+                      : ""
+                  }`}
+                  title="打开/收起右侧 AI 写作对话面板 (⌘J / Ctrl+J)"
+                >
+                  <Bot className="h-3.5 w-3.5 text-amber-500" />
+                  <span className="hidden sm:inline">AI 对话</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => toggleRightPane("state")}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                    rightPaneOpen && rightPaneTab === "state"
+                      ? "bg-amber-600 text-white border-amber-600"
+                      : ""
                   }`}
                   title="在编辑器右侧展开/收起实时态势速查栏（势力/人物物品/伏笔/前情）"
                 >
@@ -1293,13 +1593,8 @@ export function ReaderView({
                   type="button"
                   onClick={() => {
                     setCreatingChapter(false);
-                    setEditing((v) => {
-                      const next = !v;
-                      if (next && typeof window !== "undefined" && window.innerWidth >= 1024) {
-                        setShowStateSidebar(true);
-                      }
-                      return next;
-                    });
+                    setActiveTabId(`chapter:${selectedChapter}`);
+                    setEditing((v) => !v);
                   }}
                   className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
                     editing ? "bg-amber-500 text-white border-amber-500" : ""
@@ -1347,11 +1642,44 @@ export function ReaderView({
           </div>
         </div>
 
-        {/* Chapter Content */}
+        {/* IDE Multi-Tab Bar */}
+        {!isOffline && !creatingChapter && openTabs.length > 0 && (
+          <IdeWorkspaceTabs
+            tabs={openTabs}
+            activeTabId={activeTabId}
+            dirtyTabIds={dirtyTabIds}
+            palette={palette}
+            onSelectTab={handleSelectWorkspaceTab}
+            onCloseTab={handleCloseWorkspaceTab}
+          />
+        )}
+
+        {/* Active Document Tab (World Bible / Style Guide / Chapter Beats) OR Chapter Content */}
+        {!isOffline && !creatingChapter && activeWorkspaceTab && activeWorkspaceTab.kind !== "chapter" ? (
+          <div className="min-w-0 flex-1">
+            <IdeDocumentPane
+              slug={slug}
+              kind={activeWorkspaceTab.kind}
+              chapterNumber={
+                activeWorkspaceTab.kind === "chapter_beats"
+                  ? activeWorkspaceTab.chapterNumber
+                  : undefined
+              }
+              refreshNonce={docRefreshNonce}
+              palette={palette}
+              onDirtyChange={handleTabDirtyChange}
+              onSaved={() => {
+                onChapterEdited();
+                setStateSidebarNonce((n) => n + 1);
+              }}
+              onMentionToChat={(ref) => injectToChat({ ref, mode: "edit" })}
+            />
+          </div>
+        ) : (
         <article
-          className={`mx-auto w-full max-w-[72ch] flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
-            showAudioBar ? "pb-36" : ""
-          }`}
+          className={`mx-auto w-full flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
+            editing ? "max-w-4xl" : "max-w-[72ch]"
+          } ${showAudioBar ? "pb-36" : ""}`}
         >
           {highlightQuery.trim() && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900">
@@ -1568,11 +1896,64 @@ export function ReaderView({
                   onChange={(e) => setEditTitle(e.target.value)}
                   className={`w-full rounded-xl border px-4 py-2.5 text-lg font-bold ${palette.border} ${palette.card}`}
                 />
-                <textarea
-                  rows={20}
+                <NovelCodeMirrorEditor
+                  ref={cmEditorRef}
+                  slug={slug}
+                  chapterNumber={detail.chapterNumber}
+                  chapterTitle={editTitle || detail.title}
                   value={editBody}
-                  onChange={(e) => setEditBody(e.target.value)}
-                  className={`reader-serif w-full rounded-xl border p-4 text-base leading-8 ${palette.border} ${palette.card}`}
+                  onChange={setEditBody}
+                  theme={theme}
+                  fontSize={fontSize}
+                  palette={palette}
+                  diagnostics={diagItems}
+                  pendingProposals={pendingChatProposals}
+                  proposalBusyId={chatProposalBusyId}
+                  onSave={() => void handleSaveEdit()}
+                  onAskAiFix={(item) => {
+                    const currentParas = editBody
+                      .split(/\n+/)
+                      .map((p) => p.trim())
+                      .filter(Boolean);
+                    const paraText =
+                      item.paragraphIndex !== undefined ? currentParas[item.paragraphIndex] : undefined;
+                    injectToChat({
+                      mode: "edit",
+                      ref:
+                        paraText && item.paragraphIndex !== undefined
+                          ? {
+                              kind: "selection",
+                              chapterNumber: detail.chapterNumber,
+                              paragraphStart: item.paragraphIndex,
+                              paragraphEnd: item.paragraphIndex,
+                              text: paraText,
+                            }
+                          : {
+                              kind: "chapter",
+                              chapterNumber: detail.chapterNumber,
+                              label: editTitle || detail.title,
+                            },
+                      prompt: `请修复第 ${detail.chapterNumber} 章的这条诊断问题：${item.detail}${item.suggestion ? `（参考建议：${item.suggestion}）` : ""}，并给出局部修改提案。`,
+                    });
+                  }}
+                  onMentionSelection={(sel) =>
+                    injectToChat({
+                      mode: "edit",
+                      ref: {
+                        kind: "selection",
+                        chapterNumber: detail.chapterNumber,
+                        paragraphStart: sel.paragraphStart,
+                        paragraphEnd: sel.paragraphEnd,
+                        text: sel.text,
+                      },
+                    })
+                  }
+                  onAcceptProposalHunk={(proposalId, hunkId) => {
+                    void chatPanelRef.current?.applyProposal(proposalId, [hunkId]);
+                  }}
+                  onRejectProposal={(proposalId) => {
+                    void chatPanelRef.current?.rejectProposal(proposalId);
+                  }}
                 />
                 <CoWriteAssistDock
                   slug={slug}
@@ -1692,33 +2073,58 @@ export function ReaderView({
                           className={`${
                             showAudioBar ? "cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors" : ""
                           } ${
-                            isSpoken
-                              ? "border-l-4 border-emerald-500 bg-emerald-500/15 pl-3 font-medium"
-                              : showAudioBar
-                                ? "hover:bg-stone-500/10"
-                                : ""
+                            flashParagraphIdx === idx
+                              ? "rounded-lg bg-amber-500/20 px-2 py-1 -mx-2 ring-2 ring-amber-400 transition-all"
+                              : isSpoken
+                                ? "border-l-4 border-emerald-500 bg-emerald-500/15 pl-3 font-medium"
+                                : showAudioBar
+                                  ? "hover:bg-stone-500/10"
+                                  : ""
                           }`}
                         >
                           {renderParagraphWithHighlight(p, highlightQuery)}
                         </p>
                         {!isOffline && !showAudioBar && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectionFloating(null);
-                              setInlineTarget({
-                                selectedText: p,
-                                startOffset: offset && offset.start >= 0 ? offset.start : undefined,
-                                endOffset: offset && offset.end > 0 ? offset.end : undefined,
-                              });
-                            }}
-                            aria-label={`局部精修第${idx + 1}段`}
-                            title="AI 局部精修此段（也可直接鼠标划词选中任意句子）"
-                            className="font-sans absolute top-0.5 right-0 inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/95 px-2 py-0.5 text-[11px] font-medium text-amber-900 opacity-0 shadow-xs transition group-hover/para:opacity-100 focus:opacity-100 hover:bg-amber-100"
-                          >
-                            <Sparkles className="h-3 w-3 text-amber-600" />
-                            <span>局部精修</span>
-                          </button>
+                          <div className="font-sans absolute top-0.5 right-0 flex items-center gap-1 opacity-0 transition group-hover/para:opacity-100 focus-within:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                injectToChat({
+                                  ref: {
+                                    kind: "selection",
+                                    chapterNumber: detail.chapterNumber,
+                                    paragraphStart: idx,
+                                    paragraphEnd: idx,
+                                    text: p,
+                                  },
+                                  mode: "edit",
+                                })
+                              }
+                              aria-label={`引用第${idx + 1}段到AI对话`}
+                              title="将此段 @引用到右侧 AI 对话"
+                              className="inline-flex items-center gap-0.5 rounded-full border border-stone-300 bg-white/95 px-2 py-0.5 text-[11px] font-medium text-stone-700 shadow-xs hover:bg-stone-100"
+                            >
+                              <AtSign className="h-3 w-3 text-amber-600" />
+                              <span>对话</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectionFloating(null);
+                                setInlineTarget({
+                                  selectedText: p,
+                                  startOffset: offset && offset.start >= 0 ? offset.start : undefined,
+                                  endOffset: offset && offset.end > 0 ? offset.end : undefined,
+                                });
+                              }}
+                              aria-label={`局部精修第${idx + 1}段`}
+                              title="AI 局部精修此段（也可直接鼠标划词选中任意句子）"
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/95 px-2 py-0.5 text-[11px] font-medium text-amber-900 shadow-xs hover:bg-amber-100"
+                            >
+                              <Sparkles className="h-3 w-3 text-amber-600" />
+                              <span>局部精修</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -1728,7 +2134,7 @@ export function ReaderView({
                 {/* Floating Selection Quick Action Pill */}
                 {selectionFloating && !isOffline && !editing && !showAudioBar && (
                   <div
-                    className="fixed z-40 -translate-x-1/2"
+                    className="fixed z-40 flex -translate-x-1/2 items-center gap-1 rounded-full bg-stone-900 p-1 shadow-lg ring-1 ring-amber-400/50"
                     style={{ top: `${selectionFloating.top}px`, left: `${selectionFloating.left}px` }}
                   >
                     <button
@@ -1740,10 +2146,33 @@ export function ReaderView({
                         window.getSelection()?.removeAllRanges();
                         setInlineTarget({ selectedText: targetText });
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-amber-300 shadow-lg ring-1 ring-amber-400/50 transition hover:bg-stone-800"
+                      className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-amber-300 transition hover:bg-stone-800"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       AI 局部精修
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const targetText = selectionFloating.text;
+                        setSelectionFloating(null);
+                        window.getSelection()?.removeAllRanges();
+                        injectToChat({
+                          ref: {
+                            kind: "selection",
+                            chapterNumber: detail.chapterNumber,
+                            paragraphStart: 0,
+                            paragraphEnd: 0,
+                            text: targetText,
+                          },
+                          mode: "edit",
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border-l border-stone-700 px-3 py-1 text-xs font-medium text-stone-200 transition hover:bg-stone-800"
+                    >
+                      <AtSign className="h-3.5 w-3.5 text-amber-400" />
+                      引用到 AI
                     </button>
                   </div>
                 )}
@@ -1812,25 +2241,234 @@ export function ReaderView({
             </div>
           )}
         </article>
+        )}
+
+        {/* Collapsible Bottom 0-Token IDE Diagnostics Bar */}
+        {!isOffline && detail && (!activeWorkspaceTab || activeWorkspaceTab.kind === "chapter") && (
+          <div className="sticky bottom-0 z-10">
+            <IdeDiagnosticsBar
+              chapterNumber={detail.chapterNumber}
+              open={diagOpen}
+              loading={diagLoading}
+              lintScore={diagLintScore}
+              consistencyScore={diagConsistencyScore}
+              items={diagItems}
+              palette={palette}
+              onToggleOpen={() => setDiagOpen((v) => !v)}
+              onRefresh={() =>
+                void refreshDiagnostics(detail.chapterNumber, editing ? editBody : undefined)
+              }
+              onJumpToParagraph={(pIdx) => {
+                if (editing) {
+                  cmEditorRef.current?.jumpToParagraph(pIdx);
+                  return;
+                }
+                const el = paragraphRefs.current[pIdx];
+                if (el) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  setFlashParagraphIdx(pIdx);
+                  window.setTimeout(() => setFlashParagraphIdx((cur) => (cur === pIdx ? null : cur)), 2400);
+                }
+              }}
+              onAskAiFix={(item) => {
+                const paraText =
+                  item.paragraphIndex !== undefined ? paragraphs[item.paragraphIndex] : undefined;
+                injectToChat({
+                  mode: "edit",
+                  ref:
+                    paraText && item.paragraphIndex !== undefined
+                      ? {
+                          kind: "selection",
+                          chapterNumber: detail.chapterNumber,
+                          paragraphStart: item.paragraphIndex,
+                          paragraphEnd: item.paragraphIndex,
+                          text: paraText,
+                        }
+                      : {
+                          kind: "chapter",
+                          chapterNumber: detail.chapterNumber,
+                          label: detail.title,
+                        },
+                  prompt: `请修复第 ${detail.chapterNumber} 章的这条诊断问题：${item.detail}${item.suggestion ? `（参考建议：${item.suggestion}）` : ""}，并给出局部修改提案。`,
+                });
+              }}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Live Writer State Reference Sidebar (Desktop sticky right pane / Mobile overlay) */}
-      {showStateSidebar && !isOffline && (
-        <div className="fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:bg-transparent">
-          <WriterStateSidebar
-            slug={slug}
-            palette={palette}
-            refreshNonce={stateSidebarNonce}
-            onClose={() => setShowStateSidebar(false)}
-            onOpenFullBriefing={onOpenBriefing}
-            onInsertReference={
-              editing || creatingChapter
-                ? (snippet) =>
-                    setWriterIntent((prev) => (prev.trim() ? `${prev.trim()}；${snippet}` : snippet))
-                : undefined
-            }
-          />
-        </div>
+      {/* Right IDE Copilot Dock: AI Chat + Live Writer State Reference */}
+      {rightPaneOpen && !isOffline && (
+        <aside
+          data-testid="ide-right-dock"
+          className={`fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-[370px] xl:w-[410px] lg:shrink-0 lg:bg-transparent`}
+        >
+          <div
+            className={`flex h-full w-full max-w-[92vw] flex-col border-l shadow-xl lg:max-w-none lg:shadow-none ${palette.border} ${palette.card}`}
+          >
+            {/* Right Dock Header Tabs */}
+            <div className={`flex items-center justify-between border-b px-2.5 py-2 ${palette.border}`}>
+              <div className={`inline-flex rounded-lg border p-0.5 text-xs ${palette.border}`}>
+                <button
+                  type="button"
+                  onClick={() => setRightPaneTab("chat")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                    rightPaneTab === "chat"
+                      ? "bg-stone-900 text-white"
+                      : `${palette.muted} hover:bg-stone-500/10`
+                  }`}
+                >
+                  <Bot className="h-3.5 w-3.5 text-amber-400" />
+                  AI 对话
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPaneTab("state")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                    rightPaneTab === "state"
+                      ? "bg-amber-600 text-white"
+                      : `${palette.muted} hover:bg-stone-500/10`
+                  }`}
+                >
+                  <Compass className="h-3.5 w-3.5" />
+                  实时态势
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleRightPane()}
+                aria-label="收起右侧副驾驶面板"
+                title="收起面板 (⌘J / Ctrl+J)"
+                className={`rounded-lg p-1 hover:bg-stone-500/10 ${palette.muted}`}
+              >
+                <PanelRightClose className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {rightPaneTab === "chat" ? (
+                <IdeChatPanel
+                  ref={chatPanelRef}
+                  slug={slug}
+                  chapters={chapters}
+                  activeChapterNumber={selectedChapter}
+                  activeChapterTitle={editing ? editTitle : detail?.title}
+                  activeChapterBody={editing ? editBody : detail?.body}
+                  palette={palette}
+                  incoming={chatInjection}
+                  onPendingProposalsChange={handlePendingProposalsChange}
+                  onInspectProposalInEditor={handleInspectProposalInEditor}
+                  onAppendContinuation={(text) => {
+                    if (!detail) return;
+                    const base = editing ? editBody : detail.body;
+                    const next = base.trim() ? `${base.trim()}\n\n${text.trim()}` : text.trim();
+                    setEditTitle(editing ? editTitle : detail.title);
+                    setEditBody(next);
+                    setEditing(true);
+                    setActiveTabId(`chapter:${detail.chapterNumber}`);
+                    setSaveMessage("已将 /continue 续写内容追加到编辑器末尾，记得按 ⌘S 或点击保存。");
+                  }}
+                  onProposalApplied={(applied) => {
+                    if (applied.target === "chapter") {
+                      if (
+                        applied.chapterNumber === selectedChapter &&
+                        detail &&
+                        applied.updatedBody !== undefined
+                      ) {
+                        setDetail({
+                          ...detail,
+                          title: applied.updatedTitle ?? detail.title,
+                          body: applied.updatedBody,
+                          hasDiff: true,
+                        });
+                        setEditTitle(applied.updatedTitle ?? detail.title);
+                        setEditBody(applied.updatedBody);
+                        setJustManualSaved(true);
+                        setSaveMessage("已应用 AI 对话修改提案，可随时在对话卡片中一键撤销。");
+                      } else {
+                        reloadChapter();
+                      }
+                      onChapterEdited();
+                    } else if (
+                      applied.target === "world_bible" ||
+                      applied.target === "style_guide" ||
+                      applied.target === "chapter_beats"
+                    ) {
+                      setDocRefreshNonce((n) => n + 1);
+                      onChapterEdited();
+                    } else {
+                      setStateSidebarNonce((n) => n + 1);
+                      onChapterEdited();
+                    }
+                  }}
+                  onCheckpointRestored={(ckpt) => {
+                    if (ckpt.target === "chapter") {
+                      if (ckpt.chapterNumber === selectedChapter && detail) {
+                        setDetail({
+                          ...detail,
+                          title: ckpt.beforeTitle ?? detail.title,
+                          body: ckpt.beforeContent,
+                        });
+                        setEditTitle(ckpt.beforeTitle ?? detail.title);
+                        setEditBody(ckpt.beforeContent);
+                      } else {
+                        reloadChapter();
+                      }
+                      setSaveMessage("已从检查点撤销上次 AI 修改，正文与全文索引已恢复。");
+                      onChapterEdited();
+                    } else if (
+                      ckpt.target === "world_bible" ||
+                      ckpt.target === "style_guide" ||
+                      ckpt.target === "chapter_beats"
+                    ) {
+                      setDocRefreshNonce((n) => n + 1);
+                      onChapterEdited();
+                    } else {
+                      setStateSidebarNonce((n) => n + 1);
+                      onChapterEdited();
+                    }
+                  }}
+                />
+              ) : (
+                <div className="h-full overflow-y-auto">
+                  <WriterStateSidebar
+                    slug={slug}
+                    palette={palette}
+                    refreshNonce={stateSidebarNonce}
+                    onClose={() => toggleRightPane()}
+                    onOpenFullBriefing={onOpenBriefing}
+                    onInsertReference={
+                      editing || creatingChapter
+                        ? (snippet) =>
+                            setWriterIntent((prev) =>
+                              prev.trim() ? `${prev.trim()}；${snippet}` : snippet,
+                            )
+                        : (snippet) =>
+                            injectToChat({
+                              mode: "ask",
+                              prompt: `结合这条态势信息分析一下：${snippet}`,
+                            })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* Mobile / Narrow-Screen Floating AI Copilot Drawer Trigger */}
+      {!isOffline && !rightPaneOpen && !showAudioBar && (
+        <button
+          type="button"
+          data-testid="mobile-ide-chat-fab"
+          onClick={() => toggleRightPane("chat")}
+          className="fixed right-4 bottom-20 z-30 inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg ring-1 ring-amber-400/50 transition hover:bg-stone-800 sm:bottom-6 lg:hidden"
+          title="打开 AI 写作对话抽屉"
+        >
+          <Bot className="h-4 w-4 text-amber-400" />
+          <span>AI 副驾驶</span>
+        </button>
       )}
 
       {/* Review & Beats Inspector Drawer (also pinned independently on wide screens) */}

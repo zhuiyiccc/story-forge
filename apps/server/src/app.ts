@@ -91,6 +91,7 @@ import { registerSystemRoutes } from "./routes/system-routes.js";
 import { registerNovelRoutes } from "./routes/novel-routes.js";
 import { registerMemoryAndJobRoutes } from "./routes/memory-job-routes.js";
 import { registerMediaRoutes } from "./routes/media-routes.js";
+import { registerChatRoutes } from "./routes/chat-routes.js";
 
 const LAN_SESSION_COOKIE = "sf_lan_session";
 const LAN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -510,6 +511,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
   registerNovelRoutes(app, routeCtx);
   registerMemoryAndJobRoutes(app, routeCtx);
   registerMediaRoutes(app, routeCtx);
+  registerChatRoutes(app, routeCtx);
 
   // 17. Serve built SPA + PWA static files in production / unified single-port mode
   if (options.webDistDir) {

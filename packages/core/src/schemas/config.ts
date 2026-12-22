@@ -86,6 +86,7 @@ export const NovelConfigSchema = z.object({
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
     auditor: ModelRouteSchema,
+    assistant: ModelRouteSchema.optional(),
   }),
   limits: z
     .object({

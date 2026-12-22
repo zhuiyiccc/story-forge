@@ -31,6 +31,7 @@ const SOURCE_LABELS: Record<ChapterDiffRecord["source"], { label: string; color:
   director_polish: { label: "导演批注精修", color: "bg-indigo-500/15 text-indigo-800 border-indigo-300" },
   director_rewrite: { label: "导演定向重写", color: "bg-purple-500/15 text-purple-800 border-purple-300" },
   manual_edit: { label: "人工手改记录", color: "bg-emerald-500/15 text-emerald-800 border-emerald-300" },
+  ai_chat: { label: "AI 对话协同改稿", color: "bg-sky-500/15 text-sky-800 border-sky-300" },
 };
 
 function splitParagraphs(text: string): string[] {

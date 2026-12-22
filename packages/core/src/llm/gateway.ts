@@ -4,13 +4,44 @@ import type {
   EngineEventListener,
   ModelRoute,
   NovelConfig,
+  ProviderConfig,
   UsageStats,
 } from "../schemas/index.js";
 
-export interface ChatMessage {
-  role: "system" | "user" | "assistant";
-  content: string;
+export interface LLMToolDefinition {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
 }
+
+export interface LLMToolCall {
+  id: string;
+  type: "function";
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export type ChatMessage =
+  | {
+      role: "system" | "user";
+      content: string;
+    }
+  | {
+      role: "assistant";
+      content: string | null;
+      tool_calls?: LLMToolCall[];
+    }
+  | {
+      role: "tool";
+      tool_call_id: string;
+      name?: string;
+      content: string;
+    };
 
 export interface LLMCallRequest {
   role: AgentRole;
@@ -18,15 +49,21 @@ export interface LLMCallRequest {
   jsonMode?: boolean;
   maxTokensOverride?: number;
   temperatureOverride?: number;
+  routeOverride?: ModelRoute;
+  providerOverride?: ProviderConfig;
+  tools?: LLMToolDefinition[];
+  toolChoice?: "auto" | "none" | { type: "function"; function: { name: string } };
   label?: string;
   signal?: AbortSignal;
   stream?: boolean;
   onDelta?: (delta: string, accumulatedVisibleText: string) => void;
+  onReasoningDelta?: (delta: string) => void;
 }
 
 export interface LLMCallResult {
   content: string;
   reasoningContent?: string;
+  toolCalls?: LLMToolCall[];
   model: string;
   promptTokens: number;
   cacheHitTokens: number;
@@ -34,6 +71,13 @@ export interface LLMCallResult {
   estimatedCostUsd: number;
   durationMs: number;
   finishReason?: string;
+}
+
+export class UnsupportedToolsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedToolsError";
+  }
 }
 
 export interface LLMGateway {
@@ -65,9 +109,20 @@ interface ExtendedUsage {
   };
 }
 
+interface ExtendedToolCallDelta {
+  index?: number;
+  id?: string;
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string;
+  };
+}
+
 interface ExtendedMessage {
   content?: string | null;
   reasoning_content?: string | null;
+  tool_calls?: ExtendedToolCallDelta[];
 }
 
 const DEFAULT_REMOTE_PRICING_PER_1M = {
@@ -246,6 +301,17 @@ function isUnsupportedJsonResponseFormatError(err: unknown): boolean {
   return /response_format|json_object|json mode/i.test(String(anyErr.message ?? ""));
 }
 
+export function isUnsupportedToolsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { status?: number; message?: string };
+  if (anyErr.status !== 400 && anyErr.status !== 422) return false;
+  const msg = String(anyErr.message ?? "");
+  return /(?:tool_calls|tool_choice|tools|function.?call)/i.test(msg) &&
+    /(?:not support|unsupported|invalid|not allowed|does not support|unrecognized|cannot|disabled|reasoning)/i.test(
+      msg,
+    );
+}
+
 function isRetryableError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const anyErr = err as { status?: number; code?: string; name?: string; message?: string };
@@ -334,11 +400,14 @@ export class OpenAICompatibleGateway implements LLMGateway {
     this.usage = { ...usage };
   }
 
-  private getClient(providerName: string): OpenAI {
-    const existing = this.clients.get(providerName);
+  private getClient(providerName: string, providerOverride?: ProviderConfig): OpenAI {
+    const cacheKey = providerOverride
+      ? `__override__:${providerName}:${providerOverride.baseURL}:${providerOverride.apiKeyEnv}`
+      : providerName;
+    const existing = this.clients.get(cacheKey);
     if (existing) return existing;
 
-    const providerCfg = this.config.providers[providerName];
+    const providerCfg = providerOverride ?? this.config.providers[providerName];
     if (!providerCfg) {
       throw new Error(`Unknown LLM provider in config: "${providerName}"`);
     }
@@ -356,7 +425,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
       timeout: this.config.limits.requestTimeoutMs,
       maxRetries: 0, // handled explicitly below for visibility and custom backoff
     });
-    this.clients.set(providerName, client);
+    this.clients.set(cacheKey, client);
     return client;
   }
 
@@ -365,8 +434,9 @@ export class OpenAICompatibleGateway implements LLMGateway {
     promptTokens: number,
     cacheHitTokens: number,
     completionTokens: number,
+    providerOverride?: ProviderConfig,
   ): number {
-    const providerCfg = this.config.providers[route.provider];
+    const providerCfg = providerOverride ?? this.config.providers[route.provider];
     const pricing =
       providerCfg?.pricingPer1M ??
       (providerCfg && isLocalProviderBaseUrl(providerCfg.baseURL)
@@ -400,9 +470,10 @@ export class OpenAICompatibleGateway implements LLMGateway {
       throw new BudgetExceededError(this.usage.estimatedCostUsd, maxBudget);
     }
 
-    const route = this.config.models[request.role];
-    const providerCfg = this.config.providers[route.provider];
-    const client = this.getClient(route.provider);
+    const route =
+      request.routeOverride ?? this.config.models[request.role] ?? this.config.models.writer;
+    const providerCfg = request.providerOverride ?? this.config.providers[route.provider];
+    const client = this.getClient(route.provider, request.providerOverride);
     const maxRetries = this.config.limits.maxApiRetries;
     const tokenLimit = request.maxTokensOverride ?? route.maxTokens;
     const useMaxCompletionTokens = Boolean(
@@ -413,7 +484,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
       max_completion_tokens?: number;
     } = {
       model: route.model,
-      messages: request.messages,
+      messages: request.messages as OpenAI.Chat.Completions.ChatCompletionMessageParam[],
       ...(useMaxCompletionTokens
         ? { max_completion_tokens: tokenLimit }
         : { max_tokens: tokenLimit }),
@@ -428,6 +499,14 @@ export class OpenAICompatibleGateway implements LLMGateway {
 
     if (request.jsonMode) {
       body.response_format = { type: "json_object" };
+    }
+
+    if (request.tools && request.tools.length > 0) {
+      body.tools = request.tools as OpenAI.Chat.Completions.ChatCompletionTool[];
+      if (request.toolChoice) {
+        body.tool_choice =
+          request.toolChoice as OpenAI.Chat.Completions.ChatCompletionToolChoiceOption;
+      }
     }
 
     const effectiveTimeoutMs = route.thinking || useMaxCompletionTokens
@@ -451,6 +530,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
         let rawReasoning = "";
         let rawUsage: ExtendedUsage | undefined;
         let finishReason: string | undefined;
+        const assembledToolCalls: LLMToolCall[] = [];
 
         if (wantsStream && !streamDisabled) {
           const streamBody: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming & {
@@ -468,6 +548,10 @@ export class OpenAICompatibleGateway implements LLMGateway {
           let visibleAccumulated = "";
           let pendingDelta = "";
           let lastEmitAt = Date.now();
+          const toolCallMap = new Map<
+            number,
+            { id: string; name: string; arguments: string }
+          >();
 
           const flushDelta = (force = false) => {
             if (!pendingDelta) return;
@@ -496,6 +580,21 @@ export class OpenAICompatibleGateway implements LLMGateway {
             const deltaObj = chunkChoice?.delta as ExtendedMessage | undefined;
             if (deltaObj?.reasoning_content) {
               rawReasoning += deltaObj.reasoning_content;
+              request.onReasoningDelta?.(deltaObj.reasoning_content);
+            }
+            if (deltaObj?.tool_calls && Array.isArray(deltaObj.tool_calls)) {
+              for (const tcDelta of deltaObj.tool_calls) {
+                const idx = typeof tcDelta.index === "number" ? tcDelta.index : toolCallMap.size;
+                const entry = toolCallMap.get(idx) ?? {
+                  id: tcDelta.id ?? `call_${idx}`,
+                  name: "",
+                  arguments: "",
+                };
+                if (tcDelta.id) entry.id = tcDelta.id;
+                if (tcDelta.function?.name) entry.name += tcDelta.function.name;
+                if (tcDelta.function?.arguments) entry.arguments += tcDelta.function.arguments;
+                toolCallMap.set(idx, entry);
+              }
             }
             if (deltaObj?.content) {
               rawContent += deltaObj.content;
@@ -514,6 +613,21 @@ export class OpenAICompatibleGateway implements LLMGateway {
             pendingDelta += tailVisible;
           }
           flushDelta(true);
+
+          const sortedKeys = Array.from(toolCallMap.keys()).sort((a, b) => a - b);
+          for (const k of sortedKeys) {
+            const entry = toolCallMap.get(k);
+            if (entry && entry.name.trim()) {
+              assembledToolCalls.push({
+                id: entry.id || `call_${k}`,
+                type: "function",
+                function: {
+                  name: entry.name.trim(),
+                  arguments: entry.arguments || "{}",
+                },
+              });
+            }
+          }
         } else {
           const response = await client.chat.completions.create(body, {
             timeout: effectiveTimeoutMs,
@@ -525,6 +639,21 @@ export class OpenAICompatibleGateway implements LLMGateway {
           rawReasoning = msg?.reasoning_content ?? "";
           rawUsage = response.usage as ExtendedUsage | undefined;
           finishReason = choice?.finish_reason ?? undefined;
+          if (msg?.tool_calls && Array.isArray(msg.tool_calls)) {
+            for (let i = 0; i < msg.tool_calls.length; i++) {
+              const tc = msg.tool_calls[i];
+              if (tc?.function?.name) {
+                assembledToolCalls.push({
+                  id: tc.id || `call_${i}`,
+                  type: "function",
+                  function: {
+                    name: tc.function.name,
+                    arguments: tc.function.arguments ?? "{}",
+                  },
+                });
+              }
+            }
+          }
         }
 
         const durationMs = Date.now() - startedAt;
@@ -549,6 +678,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
           promptTokens,
           cacheHitTokens,
           completionTokens,
+          request.providerOverride,
         );
 
         this.usage = {
@@ -580,6 +710,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
         return {
           content,
           reasoningContent,
+          ...(assembledToolCalls.length > 0 ? { toolCalls: assembledToolCalls } : {}),
           model: route.model,
           promptTokens,
           cacheHitTokens,
@@ -592,6 +723,11 @@ export class OpenAICompatibleGateway implements LLMGateway {
         lastError = err;
         if (effectiveSignal?.aborted) {
           throw err;
+        }
+        if (request.tools && request.tools.length > 0 && isUnsupportedToolsError(err)) {
+          throw new UnsupportedToolsError(
+            err instanceof Error ? err.message : String(err),
+          );
         }
         if (
           wantsStream &&

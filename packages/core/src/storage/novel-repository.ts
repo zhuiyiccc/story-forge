@@ -9,6 +9,8 @@ import {
   ChapterReviewLogSchema,
   ChapterSummarySchema,
   CharacterStateSchema,
+  ChatCheckpointSchema,
+  ChatSessionSchema,
   ContextPinConfigSchema,
   DirectorNoteSchema,
   ForeshadowingItemSchema,
@@ -28,6 +30,9 @@ import {
   type ChapterReviewLog,
   type ChapterSummary,
   type CharacterState,
+  type ChatCheckpoint,
+  type ChatSession,
+  type ChatSessionSummary,
   type ContextPinConfig,
   type DirectorNote,
   type ForeshadowingItem,
@@ -65,7 +70,7 @@ export interface ChapterDiffRecord {
   chapterNumber: number;
   beforeBody: string;
   afterBody: string;
-  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit";
+  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
   beforeScore?: number;
   afterScore?: number;
   note?: string;
@@ -209,6 +214,15 @@ export interface NovelRepository {
   ): Promise<void>;
   searchHistory(keywords: string[], excludeAfterChapter: number, limit?: number): Promise<HistorySearchHit[]>;
 
+  // IDE Chat sessions & checkpoints
+  listChatSessions(): Promise<ChatSessionSummary[]>;
+  readChatSession(sessionId: string): Promise<ChatSession | null>;
+  writeChatSession(session: ChatSession): Promise<void>;
+  deleteChatSession(sessionId: string): Promise<boolean>;
+  saveChatCheckpoint(checkpoint: ChatCheckpoint): Promise<void>;
+  readChatCheckpoint(checkpointId: string): Promise<ChatCheckpoint | null>;
+  listChatCheckpoints(sessionId: string): Promise<ChatCheckpoint[]>;
+
   // Export manuscript
   exportManuscript(format: "txt" | "md"): Promise<string>;
   exportEpub(): Promise<Buffer>;
@@ -290,6 +304,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       this.p("bible"),
       this.p("outlines", "chapters"),
       this.p("state", "snapshots"),
+      this.p("state", "chats", "checkpoints"),
       this.p("summaries"),
       this.p("chapters"),
       this.p("logs", "reviews"),
@@ -1433,6 +1448,103 @@ export class FileSystemNovelRepository implements NovelRepository {
     }
 
     return parts.join("\n").trim() + "\n";
+  }
+
+  private assertSafeChatId(id: string): string {
+    const trimmed = id.trim();
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(trimmed)) {
+      throw new Error(`Invalid chat identifier: "${id}"`);
+    }
+    return trimmed;
+  }
+
+  async listChatSessions(): Promise<ChatSessionSummary[]> {
+    const dir = this.p("state", "chats");
+    if (!(await fileExists(dir))) return [];
+    const entries = await fs.readdir(dir);
+    const summaries: ChatSessionSummary[] = [];
+    for (const file of entries) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const raw = await fs.readFile(path.join(dir, file), "utf8");
+        const parsed = ChatSessionSchema.parse(JSON.parse(raw));
+        summaries.push({
+          id: parsed.id,
+          title: parsed.title,
+          mode: parsed.mode,
+          messageCount: parsed.messages.length,
+          pendingProposalCount: parsed.proposals.filter((p) => p.status === "pending").length,
+          createdAt: parsed.createdAt,
+          updatedAt: parsed.updatedAt,
+        });
+      } catch {
+        // skip corrupted or non-session files
+      }
+    }
+    return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async readChatSession(sessionId: string): Promise<ChatSession | null> {
+    const safeId = this.assertSafeChatId(sessionId);
+    const filePath = this.p("state", "chats", `${safeId}.json`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    return ChatSessionSchema.parse(JSON.parse(raw));
+  }
+
+  async writeChatSession(session: ChatSession): Promise<void> {
+    const validated = ChatSessionSchema.parse(session);
+    const safeId = this.assertSafeChatId(validated.id);
+    await atomicWrite(
+      this.p("state", "chats", `${safeId}.json`),
+      `${JSON.stringify(validated, null, 2)}\n`,
+    );
+  }
+
+  async deleteChatSession(sessionId: string): Promise<boolean> {
+    const safeId = this.assertSafeChatId(sessionId);
+    const filePath = this.p("state", "chats", `${safeId}.json`);
+    if (!(await fileExists(filePath))) return false;
+    await fs.unlink(filePath);
+    return true;
+  }
+
+  async saveChatCheckpoint(checkpoint: ChatCheckpoint): Promise<void> {
+    const validated = ChatCheckpointSchema.parse(checkpoint);
+    const safeId = this.assertSafeChatId(validated.id);
+    await atomicWrite(
+      this.p("state", "chats", "checkpoints", `${safeId}.json`),
+      `${JSON.stringify(validated, null, 2)}\n`,
+    );
+  }
+
+  async readChatCheckpoint(checkpointId: string): Promise<ChatCheckpoint | null> {
+    const safeId = this.assertSafeChatId(checkpointId);
+    const filePath = this.p("state", "chats", "checkpoints", `${safeId}.json`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    return ChatCheckpointSchema.parse(JSON.parse(raw));
+  }
+
+  async listChatCheckpoints(sessionId: string): Promise<ChatCheckpoint[]> {
+    const safeSessionId = this.assertSafeChatId(sessionId);
+    const dir = this.p("state", "chats", "checkpoints");
+    if (!(await fileExists(dir))) return [];
+    const entries = await fs.readdir(dir);
+    const results: ChatCheckpoint[] = [];
+    for (const file of entries) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const raw = await fs.readFile(path.join(dir, file), "utf8");
+        const parsed = ChatCheckpointSchema.parse(JSON.parse(raw));
+        if (parsed.sessionId === safeSessionId) {
+          results.push(parsed);
+        }
+      } catch {
+        // skip invalid
+      }
+    }
+    return results.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   async exportEpub(): Promise<Buffer> {

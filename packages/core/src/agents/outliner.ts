@@ -174,31 +174,41 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
 
     // 3. Block permanently retired / dead / captured antagonists from returning as active street blockers
     const featuredSet = new Set(beats.featuredCharacters.map((s) => s.trim()));
+    const beatCharacterSet = new Set(
+      beats.beats.flatMap((b) => b.characters.map((s) => s.trim())),
+    );
     for (const char of options.characters) {
       if (char.role !== "antagonist") continue;
-      const isFeatured =
+      const inFeatured =
         featuredSet.has(char.id) ||
         featuredSet.has(char.name) ||
         char.aliases.some((a) => featuredSet.has(a));
+      const inBeatChars =
+        beatCharacterSet.has(char.id) ||
+        beatCharacterSet.has(char.name) ||
+        char.aliases.some((a) => beatCharacterSet.has(a));
       if (
-        isFeatured &&
+        (inFeatured || inBeatChars) &&
         (char.antagonistLifecycle === "retired" ||
           char.status === "dead" ||
           char.status === "captured")
       ) {
+        const where = [
+          inFeatured ? "featuredCharacters" : "",
+          inBeatChars ? "beats[].characters" : "",
+        ]
+          .filter(Boolean)
+          .join(" 和 ");
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ["featuredCharacters"],
-          message: `反派状态机硬拦截：反派「${char.name}」(${char.id}) 已退场下线（状态=${char.status}/${char.antagonistLifecycle}），严禁再次排入 featuredCharacters 反复跳脸！请启用新对手。`,
+          path: [inFeatured ? "featuredCharacters" : "beats"],
+          message: `反派状态机硬拦截：反派「${char.name}」(${char.id}) 已退场下线（状态=${char.status}/${char.antagonistLifecycle}），当前仍出现在 ${where} 中，严禁再次安排出场反复跳脸！请将其从 featuredCharacters 与 beats[].characters 中移除并启用新对手。`,
         });
       }
     }
 
     // 4. Enforce forced retirement/liquidation on over-limit `must_retire` antagonists
     const retiredSet = new Set((beats.retiredAntagonistIds ?? []).map((s) => s.trim()));
-    const beatCharacterSet = new Set(
-      beats.beats.flatMap((b) => b.characters.map((s) => s.trim())),
-    );
     const outcomeText = [
       beats.payoffPoint ?? "",
       beats.midChapterTurn ?? "",

@@ -3,8 +3,11 @@ import { z } from "zod";
 import {
   BookOutlineSagaExtensionSchema,
   BudgetExceededError,
+  ChapterBeatsSchema,
   CriticReviewSchema,
   OpenAICompatibleGateway,
+  StateExtractionDiffSchema,
+  StyleReferenceFingerprintSchema,
   buildEpubBuffer,
   buildPacingAndContinuityDirectives,
   buildStaticSystemPrefix,
@@ -19,6 +22,7 @@ import {
   resolveActiveDirectorNotes,
   resolveVolumeClosingContext,
   stripInlineThinkBlocks,
+  stripNullObjectProperties,
   type BookOutline,
   type ChapterBeats,
   type ChapterSummary,
@@ -88,6 +92,116 @@ describe("generateStructured Zod auto-repair", () => {
 
     expect(res.data).toEqual({ title: "测试", count: 3 });
     expect(res.repairAttempts).toBe(1);
+  });
+
+  it("strips null optional fields on first pass and hardens Archivist/Outliner/Critic/StyleReference schemas", async () => {
+    // 1. Null-stripping in generateStructured avoids wasting repair loops on `"optionalField": null`
+    const OptionalSchema = z.object({
+      title: z.string().min(1),
+      note: z.string().optional(),
+      flag: z.boolean(),
+      zero: z.number(),
+    });
+    const gwNull = createStubGateway([
+      '{"title": "雾港", "note": null, "flag": false, "zero": 0}',
+    ]);
+    const nullRes = await generateStructured({
+      gateway: gwNull,
+      role: "archivist",
+      messages: [{ role: "user", content: "hi" }],
+      schema: OptionalSchema,
+      schemaHint: "{}",
+    });
+    expect(nullRes.repairAttempts).toBe(0);
+    expect(nullRes.data).toEqual({ title: "雾港", flag: false, zero: 0 });
+    expect(stripNullObjectProperties({ a: null, b: [{ c: null, d: 1 }] })).toEqual({
+      b: [{ d: 1 }],
+    });
+
+    // 2. Archivist StateExtractionDiffSchema normalizes sparse minor NPCs & clips excess items gracefully
+    const diffParsed = StateExtractionDiffSchema.parse({
+      chapterSummary: {
+        summary: "长".repeat(720),
+        keyEvents: Array.from({ length: 10 }, (_, i) => `事件${i + 1}`),
+      },
+      newCharacters: [
+        {
+          id: "char_guard",
+          name: "门卫老李",
+          role: "minor",
+          location: "",
+          personalityCore: "",
+          speechStyle: "",
+          voiceSamples: [],
+          currentGoal: "",
+        },
+      ],
+      newForeshadowing: [
+        { summary: "伏笔1", clues: [] },
+        { summary: "伏笔2", clues: ["线索2"] },
+        { summary: "伏笔3", clues: ["线索3"] },
+      ],
+      canonicalFactsAdd: Array.from({ length: 6 }, (_, i) => ({
+        category: "rule",
+        fact: `硬事实${i + 1}`,
+      })),
+      timelineAdvance: { daysElapsed: 0, newTimeOfDay: "傍晚" },
+    });
+    expect(diffParsed.chapterSummary.summary.length).toBe(600);
+    expect(diffParsed.chapterSummary.keyEvents).toHaveLength(8);
+    expect(diffParsed.newCharacters[0]?.voiceSamples).toHaveLength(1);
+    expect(diffParsed.newCharacters[0]?.location).toBe("未知");
+    expect(diffParsed.newForeshadowing).toHaveLength(2);
+    expect(diffParsed.newForeshadowing[0]?.clues).toEqual(["伏笔1"]);
+    expect(diffParsed.canonicalFactsAdd).toHaveLength(4);
+
+    // 3. Outliner ChapterBeatsSchema accepts concise 4-char delta, empty doNotRecap (Ch.1), and 2 or 6 beats
+    const ch1Beats = ChapterBeatsSchema.parse({
+      chapterNumber: 1,
+      volumeNumber: 1,
+      title: "开篇",
+      povCharacter: "林渊",
+      openingType: "action",
+      endingType: "reveal",
+      conflictPattern: "破阵",
+      featuredCharacters: ["char_lin"],
+      beats: [
+        { order: 1, sceneLocation: "山门", characters: ["林渊"], action: "正面闯入外门大殿", delta: "夺回玉牌" },
+        { order: 2, sceneLocation: "后山", characters: ["林渊"], action: "闭关引动灵气冲关", delta: "突破二阶" },
+      ],
+      doNotRecap: [],
+      targetWordRange: [2000, 3200],
+    });
+    expect(ch1Beats.beats).toHaveLength(2);
+    expect(ch1Beats.doNotRecap).toEqual([]);
+
+    // 4. CriticReviewSchema coerces "P3" / "[P12]" string indices and defaults missing paragraphIndex
+    const criticParsed = CriticReviewSchema.parse({
+      pass: true,
+      overallScore: 88,
+      naturalnessScore: 86,
+      continuityErrors: [{ severity: "minor", paragraphIndex: "[P12]", description: "小瑕疵", fixSuggestion: "微调" }],
+      bloatIssues: [{ type: "recap", quote: "前情复述", trimAdvice: "删去" }],
+      naturalnessIssues: [{ paragraphIndex: "P3", type: "robotic_dialogue", quote: "台词", polishAdvice: "改口语" }],
+      beatCoverage: { coveredCount: 3, missingBeats: [] },
+    });
+    expect(criticParsed.continuityErrors[0]?.paragraphIndex).toBe(12);
+    expect(criticParsed.bloatIssues[0]?.paragraphIndex).toBe(0);
+    expect(criticParsed.naturalnessIssues[0]?.paragraphIndex).toBe(3);
+
+    // 5. StyleReferenceFingerprintSchema clips verbose descriptions cleanly
+    const fp = StyleReferenceFingerprintSchema.parse({
+      sentenceRhythm: "节".repeat(420),
+      dictionTexture: "词".repeat(350),
+      dialogueStyle: "短促凌厉",
+      narrativeDistance: "贴身第三人称",
+      doList: Array.from({ length: 10 }, (_, i) => `技法${i + 1}`),
+      avoidList: ["禁用套话"],
+      analyzedAt: new Date().toISOString(),
+    });
+    expect(fp.sentenceRhythm.length).toBe(300);
+    expect(fp.dictionTexture.length).toBe(300);
+    expect(fp.doList).toHaveLength(8);
   });
 
   it("strips inline <think>...</think> blocks cleanly and supports 10-volume Saga extension & budget guards", async () => {

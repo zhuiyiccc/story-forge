@@ -43,6 +43,26 @@ export function extractJsonText(raw: string): string {
   return trimmed;
 }
 
+/**
+ * Recursively removes `null` and `undefined` object properties before Zod validation.
+ * Many OpenAI-compatible JSON-mode models emit `"optionalField": null` instead of omitting
+ * the key, which causes Zod `.optional()` fields to fail unnecessarily.
+ */
+export function stripNullObjectProperties(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripNullObjectProperties(item));
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === null || v === undefined) continue;
+      out[k] = stripNullObjectProperties(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 function formatZodError(error: { issues: Array<{ path: PropertyKey[]; message: string }> }): string {
   return error.issues
     .slice(0, 15)
@@ -70,7 +90,8 @@ export async function generateStructured<T>(
     const jsonCandidate = extractJsonText(rawText);
     try {
       const parsedJson: unknown = JSON.parse(jsonCandidate);
-      const parsed = options.schema.safeParse(parsedJson);
+      const sanitizedJson = stripNullObjectProperties(parsedJson);
+      const parsed = options.schema.safeParse(sanitizedJson);
       if (parsed.success) {
         return {
           data: parsed.data,

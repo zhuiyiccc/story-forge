@@ -11,9 +11,18 @@ export const StoryProposalSchema = z.object({
   worldFlavor: z.string().min(1),
   protagonistSetup: z.string().min(1),
   conflictAndRevealStrategy: z.string().min(1),
-  openingThreeChapters: z.array(z.string().min(1)).min(1).max(3),
-  volumeArcs: z.array(z.string().min(1)).min(1).max(10),
-  toneKeywords: z.array(z.string().min(1)).min(2).max(6),
+  openingThreeChapters: z
+    .array(z.string().min(1))
+    .min(1)
+    .transform((arr) => arr.slice(0, 3)),
+  volumeArcs: z
+    .array(z.string().min(1))
+    .min(1)
+    .transform((arr) => arr.slice(0, 10)),
+  toneKeywords: z
+    .array(z.string().min(1))
+    .min(1)
+    .transform((arr) => arr.slice(0, 6)),
 });
 
 export const StoryProposalBatchSchema = z.object({
@@ -144,7 +153,7 @@ export const ChapterBeatSchema = z.object({
   obstacle: z.string().optional(),
   turn: z.string().optional(),
   subtext: z.string().optional(),
-  delta: z.string().min(6),
+  delta: z.string().min(1),
 });
 
 export const ChapterBeatsSchema = z.object({
@@ -167,9 +176,9 @@ export const ChapterBeatsSchema = z.object({
   featuredCharacters: z.array(z.string().min(1)).min(1),
   retiredAntagonistIds: z.array(z.string().min(1)).optional(),
   plannedLedgerDeltas: z.array(LedgerDeltaSchema).optional(),
-  beats: z.array(ChapterBeatSchema).min(3).max(5),
+  beats: z.array(ChapterBeatSchema).min(2).max(6),
   contextGrounding: z.array(z.string().min(1)).optional(),
-  doNotRecap: z.array(z.string().min(1)).min(1),
+  doNotRecap: z.array(z.string().min(1)).default([]),
   secretsDoNotRevealYet: z.array(z.string()).default([]),
   foreshadowingToPlant: z.array(z.string()).default([]),
   foreshadowingToAdvanceOrResolve: z.array(z.string()).default([]),

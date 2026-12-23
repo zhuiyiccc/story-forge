@@ -2,26 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   BookMarked,
-  BookOpen,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   ClipboardList,
   Layers,
   Loader2,
-  Megaphone,
-  PenLine,
   Play,
   Plus,
-  Save,
   Sparkles,
   Square,
-  Trash2,
-  TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
 import { ContextComposerPanel } from "./context/ContextComposerPanel";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
+import { STAGES } from "./console/eventSummary";
+import { LiveStreamPreviewCard } from "./console/LiveStreamPreviewCard";
+import { OutlineGateEditorCard } from "./console/OutlineGateEditorCard";
+import { DirectorNotesPanel } from "./console/DirectorNotesPanel";
+import { LogStreamSection } from "./console/LogStreamSection";
 import type {
   ChapterBeatsData,
   DirectorNoteItem,
@@ -43,141 +39,6 @@ interface RunConsoleViewProps {
   onJumpToChapter: (num: number) => void;
   onOpenBible?: () => void;
   onOpenMemory?: () => void;
-}
-
-const STAGES = ["AUDIT", "OUTLINE", "DRAFT", "LINT", "CRITIC", "POLISH", "EXTRACT", "COMMIT"] as const;
-
-function renderEventSummary(ev: Record<string, unknown> & { type: string }): {
-  label: string;
-  tone: "info" | "success" | "warn" | "error" | "dim";
-  chapterLink?: number;
-} {
-  switch (ev.type) {
-    case "job_started": {
-      const kindMap: Record<string, string> = {
-        init: "初始化蓝本",
-        plan: "规划单章细纲（二段式共创）",
-        revise: "导演批注返工修订",
-        resync: "记忆档案重同步",
-        ingest: "汇总已有正文现状（势力/人物/物品/前情）",
-      };
-      return {
-        label: `任务启动 (${kindMap[String(ev.kind)] ?? `连续生成 ${ev.targetChapters ?? 1} 章`})`,
-        tone: "info",
-      };
-    }
-    case "job_finished":
-      return {
-        label: `任务结束 [${ev.status}]${ev.message ? `：${ev.message}` : ""}`,
-        tone: ev.status === "failed" ? "error" : ev.status === "stopped" ? "warn" : "success",
-      };
-    case "job_stop_requested":
-      return {
-        label: "⏸ 已收到安全停止指令，等待当前章节原子提交...",
-        tone: "warn",
-      };
-    case "init_started":
-      return { label: `开始初始化《${ev.title}》（${ev.genre}）...`, tone: "info" };
-    case "init_completed":
-      return {
-        label: `初始化完成：规划 ${ev.volumes} 卷，创建 ${ev.characters} 位初始角色`,
-        tone: "success",
-      };
-    case "chapter_started":
-      return {
-        label: `━━━ 开始第 ${ev.chapterNumber} 章${ev.resumedFrom ? `（从 ${ev.resumedFrom} 续跑）` : ""} ━━━`,
-        tone: "info",
-      };
-    case "stage_started":
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [${ev.stage}] 执行中${ev.attempt && Number(ev.attempt) > 1 ? ` (第 ${ev.attempt} 次尝试)` : ""}...`,
-        tone: "dim",
-      };
-    case "stage_completed":
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [${ev.stage}] 完成${ev.detail ? `：${ev.detail}` : ""}`,
-        tone: "success",
-      };
-    case "lint_completed": {
-      const r = ev.report as { verdict: string; score: number; wordCount: number };
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [LINT/${ev.phase === "draft" ? "初稿" : "精修"}] ${r.verdict} ${r.score}/100（${r.wordCount} 字）`,
-        tone: r.verdict === "HARD_FAIL" ? "error" : r.verdict === "CLEAN" ? "success" : "warn",
-      };
-    }
-    case "critic_completed": {
-      const rev = ev.review as {
-        pass: boolean;
-        overallScore: number;
-        naturalnessScore: number;
-        clarityScore?: number;
-        engagementScore?: number;
-      };
-      const extra =
-        typeof rev.clarityScore === "number" && typeof rev.engagementScore === "number"
-          ? ` / 清晰 ${rev.clarityScore} / 爽感 ${rev.engagementScore}`
-          : "";
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [CRITIC] ${rev.pass ? "PASS" : "REWRITE"}（综合 ${rev.overallScore} / 人味 ${rev.naturalnessScore}${extra}）`,
-        tone: rev.pass ? "success" : "warn",
-      };
-    }
-    case "polish_decision":
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [POLISH/${ev.decision}] ${ev.beforeWords} → ${ev.afterWords} 字 · ${ev.reason}`,
-        tone: ev.decision === "reverted_guard" ? "warn" : "success",
-      };
-    case "llm_call_completed": {
-      const pt = Number(ev.promptTokens ?? 0);
-      const ch = Number(ev.cacheHitTokens ?? 0);
-      const rate = pt > 0 ? Math.round((ch / pt) * 100) : 0;
-      return {
-        label: `LLM[${ev.role}/${ev.model}] in=${pt}(cache ${rate}%) out=${ev.completionTokens} · $${Number(ev.estimatedCostUsd ?? 0).toFixed(4)}`,
-        tone: "dim",
-      };
-    }
-    case "chapter_committed":
-      return {
-        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已原子提交（${ev.wordCount} 字，综合 ${ev.finalScore}/100）`,
-        tone: "success",
-        chapterLink: Number(ev.chapterNumber),
-      };
-    case "outline_awaiting_approval":
-      return {
-        label: `⏸ 第 ${ev.chapterNumber} 章《${ev.title}》细纲已生成，等待导演审阅/微调后起草正文`,
-        tone: "warn",
-      };
-    case "chapter_revised":
-      return {
-        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已按导演批注完成${ev.mode === "polish" ? "定点精修" : "重写"}（${ev.wordCount} 字，综合 ${ev.finalScore}/100）`,
-        tone: "success",
-        chapterLink: Number(ev.chapterNumber),
-      };
-    case "chapter_resynced":
-      return {
-        label: `↻ 第 ${ev.chapterNumber} 章记忆档案重同步：${ev.detail}`,
-        tone: "info",
-      };
-    case "saga_extended":
-      return {
-        label: `✦ 滚动篇章已扩展：新规划第 ${ev.fromVolume}–${ev.toVolume} 卷（目标总章 ${ev.newTotalChapters} 章）`,
-        tone: "info",
-      };
-    case "saga_compressed":
-      return {
-        label: `✦ 历史篇章压缩归档：第 ${ev.sagaNumber} 篇（第 ${(ev.volumeRange as number[])?.[0] ?? "?"}–${(ev.volumeRange as number[])?.[1] ?? "?"} 卷）`,
-        tone: "info",
-      };
-    case "warning":
-      return { label: `⚠ ${ev.message}`, tone: "warn" };
-    case "budget_exceeded":
-      return {
-        label: `✖ 预算熔断：已花 $${Number(ev.spentUsd).toFixed(4)} / 上限 $${Number(ev.limitUsd).toFixed(2)}`,
-        tone: "error",
-      };
-    default:
-      return { label: JSON.stringify(ev), tone: "dim" };
-  }
 }
 
 export function RunConsoleView({
@@ -805,432 +666,47 @@ export function RunConsoleView({
 
       {/* Live Token Streaming Prose Preview */}
       {livePreview && (livePreview.streaming || livePreview.text.length > 0) && (
-        <section
-          data-testid="live-stream-preview"
-          className="overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-b from-amber-50/60 to-white shadow-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/80 px-4 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 font-bold text-stone-900">
-                <PenLine className="h-3.5 w-3.5 text-amber-600" />
-                实时写作直播
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                  livePreview.stage === "POLISH"
-                    ? "bg-violet-100 text-violet-800"
-                    : "bg-amber-200/80 text-amber-900"
-                }`}
-              >
-                {livePreview.streaming && (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                )}
-                {livePreview.stage === "POLISH" ? "手术精修 POLISH" : "正文起草 DRAFT"}
-              </span>
-              <span className="text-stone-700">
-                {livePreview.label ?? `第 ${livePreview.chapterNumber} 章`}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200">
-                {livePreview.charCount} 字
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewAutoScroll((v) => !v)}
-                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                  previewAutoScroll
-                    ? "border-amber-300 bg-white text-amber-900"
-                    : "border-stone-200 bg-stone-100 text-stone-500"
-                }`}
-              >
-                {previewAutoScroll ? "自动跟随" : "已暂停滚动"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewCollapsed((v) => !v)}
-                className="inline-flex items-center gap-0.5 rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium text-stone-600 hover:bg-stone-50"
-              >
-                {previewCollapsed ? (
-                  <>
-                    展开 <ChevronDown className="h-3 w-3" />
-                  </>
-                ) : (
-                  <>
-                    收起 <ChevronUp className="h-3 w-3" />
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {!previewCollapsed && (
-            <div
-              ref={previewScrollRef}
-              className="reader-serif max-h-[340px] overflow-y-auto px-5 py-4 text-sm leading-7 text-stone-800"
-            >
-              {livePreview.text.length === 0 ? (
-                <div className="flex items-center gap-2 py-6 text-xs text-stone-500">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
-                  模型正在构思并等待首个可见正文段落输出（思考过程已自动隐藏）…
-                </div>
-              ) : (
-                <div className="space-y-3 whitespace-pre-wrap">
-                  {livePreview.text
-                    .split(/\n+/)
-                    .filter((line) => line.length > 0)
-                    .map((para, idx, arr) => (
-                      <p key={idx} className="indent-[2em]">
-                        {para}
-                        {livePreview.streaming && idx === arr.length - 1 && (
-                          <span className="ml-0.5 inline-block animate-pulse font-sans text-amber-600">
-                            ▍
-                          </span>
-                        )}
-                      </p>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
+        <LiveStreamPreviewCard
+          livePreview={livePreview}
+          autoScroll={previewAutoScroll}
+          collapsed={previewCollapsed}
+          scrollRef={previewScrollRef}
+          onToggleAutoScroll={() => setPreviewAutoScroll((v) => !v)}
+          onToggleCollapsed={() => setPreviewCollapsed((v) => !v)}
+        />
       )}
 
       {/* Pending Outline-Gate Editor (Two-Stage Co-Creation) */}
       {pendingBeats && !isRunning && (
-        <section className="rounded-2xl border-2 border-amber-300 bg-amber-50/40 p-5 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-3">
-            <div>
-              <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-                <ClipboardList className="h-4 w-4 text-amber-600" />
-                二段式共创 · 待确认第 {pendingBeats.chapterNumber} 章细纲
-              </h3>
-              <p className="mt-0.5 text-xs text-stone-600">
-                可直接修改章名、情绪节拍、反转支点或每一拍的阻力/转折/结果，保存后点击右侧按钮即按此细纲撰写正文。
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={savingBeats}
-                onClick={() => void handleSaveBeats(false)}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
-                <Save className="h-3.5 w-3.5" />
-                仅保存细纲
-              </button>
-              <button
-                type="button"
-                disabled={savingBeats}
-                onClick={() => void handleSaveBeats(true)}
-                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
-              >
-                <Play className="h-3.5 w-3.5" />
-                确认细纲并写正文
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">章节标题</label>
-              <input
-                value={pendingBeats.title}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, title: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">情绪节拍</label>
-              <select
-                value={pendingBeats.emotionalBeat ?? "buildup"}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, emotionalBeat: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              >
-                <option value="buildup">buildup（蓄压/受阻）</option>
-                <option value="payoff">payoff（反杀/爽点突破）</option>
-                <option value="reversal">reversal（意外反转/升级）</option>
-                <option value="breather">breather（人物温情/缓冲）</option>
-                <option value="climax_closure">climax_closure（高潮清算）</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">本章钩子 / 反转支点</label>
-              <input
-                value={pendingBeats.chapterHook ?? ""}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, chapterHook: e.target.value })}
-                placeholder="具体画面或信息差钩子..."
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              />
-            </div>
-          </div>
-
-          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">承上衔接方案（openingBridge）</label>
-              <input
-                value={pendingBeats.openingBridge ?? ""}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, openingBridge: e.target.value })}
-                placeholder="第 1 拍如何正面承接上一章末尾的未完动作/悬念..."
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">核心矛盾与后果（coreConflict）</label>
-              <input
-                value={pendingBeats.coreConflict ?? ""}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, coreConflict: e.target.value })}
-                placeholder="谁想达成什么 vs 谁拼死阻拦 + 失败后果..."
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">中段加速点（midChapterTurn）</label>
-              <input
-                value={pendingBeats.midChapterTurn ?? ""}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, midChapterTurn: e.target.value })}
-                placeholder="40%-60%处的正面碰撞/线索拼合/小反转..."
-                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-stone-600">爽点 / 情绪兑现点（payoffPoint）</label>
-              <input
-                value={pendingBeats.payoffPoint ?? ""}
-                onChange={(e) => setPendingBeats({ ...pendingBeats, payoffPoint: e.target.value })}
-                placeholder="主角反制/打脸/巧用规则破局/实质收获..."
-                className="w-full rounded-lg border border-emerald-300 bg-emerald-50/30 px-2.5 py-1.5"
-              />
-            </div>
-          </div>
-
-          <div className="mt-3 space-y-2.5">
-            {pendingBeats.beats.map((b, idx) => (
-              <div key={b.order} className="rounded-xl border border-stone-200 bg-white p-3 text-xs space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[11px] text-white">
-                    Beat {b.order}
-                  </span>
-                  <input
-                    value={b.sceneLocation}
-                    onChange={(e) => {
-                      const next = [...pendingBeats.beats];
-                      next[idx] = { ...b, sceneLocation: e.target.value };
-                      setPendingBeats({ ...pendingBeats, beats: next });
-                    }}
-                    className="w-40 rounded border border-stone-200 px-2 py-1 text-xs"
-                    placeholder="地点"
-                  />
-                  <span className="text-stone-400">人物：{b.characters.join("、")}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    value={b.action}
-                    onChange={(e) => {
-                      const next = [...pendingBeats.beats];
-                      next[idx] = { ...b, action: e.target.value };
-                      setPendingBeats({ ...pendingBeats, beats: next });
-                    }}
-                    className="rounded border border-stone-200 px-2 py-1"
-                    placeholder="核心行动"
-                  />
-                  <input
-                    value={b.delta}
-                    onChange={(e) => {
-                      const next = [...pendingBeats.beats];
-                      next[idx] = { ...b, delta: e.target.value };
-                      setPendingBeats({ ...pendingBeats, beats: next });
-                    }}
-                    className="rounded border border-emerald-200 bg-emerald-50/30 px-2 py-1"
-                    placeholder="必须落地的变化 (delta)"
-                  />
-                  <input
-                    value={b.obstacle ?? ""}
-                    onChange={(e) => {
-                      const next = [...pendingBeats.beats];
-                      next[idx] = { ...b, obstacle: e.target.value };
-                      setPendingBeats({ ...pendingBeats, beats: next });
-                    }}
-                    className="rounded border border-stone-200 px-2 py-1"
-                    placeholder="阻力/反制 (obstacle，可选)"
-                  />
-                  <input
-                    value={b.turn ?? ""}
-                    onChange={(e) => {
-                      const next = [...pendingBeats.beats];
-                      next[idx] = { ...b, turn: e.target.value };
-                      setPendingBeats({ ...pendingBeats, beats: next });
-                    }}
-                    className="rounded border border-amber-200 bg-amber-50/30 px-2 py-1"
-                    placeholder="本拍转折/信息差揭露 (turn，可选)"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        <OutlineGateEditorCard
+          pendingBeats={pendingBeats}
+          savingBeats={savingBeats}
+          onChangeBeats={setPendingBeats}
+          onSaveBeats={(andDraft) => void handleSaveBeats(andDraft)}
+        />
       )}
 
       {/* Layered Director Notes Panel */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-        <div className="flex items-center justify-between gap-2 border-b border-stone-100 pb-3">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Megaphone className="h-4 w-4 text-amber-600" />
-              导演指令台（贯穿注入 Outliner → Writer → Critic → LineEditor）
-            </h3>
-            <p className="mt-0.5 text-xs text-stone-500">
-              单章指令仅对第 {nextChapterNum} 章生效并在提交后自动归档；分卷/全局指令持续生效。
-            </p>
-          </div>
-          <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-600">
-            生效中 {notes.filter((n) => n.status === "active").length} 条
-          </span>
-        </div>
+      <DirectorNotesPanel
+        notes={notes}
+        noteScope={noteScope}
+        noteContent={noteContent}
+        nextChapterNum={nextChapterNum}
+        currentVolNum={currentVolNum}
+        busy={busy}
+        onChangeScope={setNoteScope}
+        onChangeContent={setNoteContent}
+        onSubmit={handleAddDirectorNote}
+        onDelete={(id) => void handleDeleteNote(id)}
+      />
 
-        <form onSubmit={handleAddDirectorNote} className="mt-3 flex flex-wrap gap-2">
-          <select
-            value={noteScope}
-            onChange={(e) => setNoteScope(e.target.value as "chapter" | "volume" | "global")}
-            className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs font-medium text-stone-700"
-          >
-            <option value="chapter">单章（第 {nextChapterNum} 章）</option>
-            <option value="volume">分卷（第 {currentVolNum} 卷）</option>
-            <option value="global">全局（全书长期）</option>
-          </select>
-          <input
-            value={noteContent}
-            onChange={(e) => setNoteContent(e.target.value)}
-            placeholder="例如：本章放慢节奏，写一场雨夜面馆的暗流拉扯，结尾让反派主动出招反杀..."
-            className="min-w-[240px] flex-1 rounded-lg border border-stone-300 px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={busy || !noteContent.trim()}
-            className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            添加指令
-          </button>
-        </form>
-
-        {notes.length > 0 && (
-          <div className="mt-3 space-y-1.5">
-            {notes.map((n) => {
-              const scopeBadge =
-                n.scope === "global"
-                  ? "全局"
-                  : n.scope === "volume"
-                    ? `第${n.targetVolume ?? currentVolNum}卷`
-                    : `第${n.targetChapter ?? nextChapterNum}章`;
-              return (
-                <div
-                  key={n.id}
-                  className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                    n.status === "active"
-                      ? "border-amber-200 bg-amber-50/50 text-stone-800"
-                      : "border-stone-100 bg-stone-50 text-stone-400"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-stone-700 ring-1 ring-stone-200">
-                      {scopeBadge}
-                    </span>
-                    {n.status !== "active" && (
-                      <span className="rounded bg-stone-200 px-1.5 py-0.5 text-[10px] text-stone-600">
-                        已执行
-                      </span>
-                    )}
-                    <span>{n.content}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteNote(n.id)}
-                    className="shrink-0 rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
-                    title="删除指令"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Real-time SSE Log Stream */}
-      <section className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-950 text-stone-200 shadow-xs">
-        <div className="flex items-center justify-between border-b border-stone-800 px-4 py-2.5 text-xs">
-          <span className="font-mono font-semibold text-stone-300">实时引擎事件流（SSE）</span>
-          <span className="text-stone-500">{events.length} 条记录</span>
-        </div>
-
-        <div className="h-[420px] overflow-y-auto p-4 font-mono text-xs leading-6">
-          {events.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-stone-500">
-              <CheckCircle2 className="mb-2 h-7 w-7 text-stone-600" />
-              <p>点击上方「开始自动生成」，每个阶段的细纲、Linter、Critic、精修与缓存命中将实时推送到这里。</p>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {events.map((item) => {
-                const { label, tone, chapterLink } = renderEventSummary(item.event);
-                const color =
-                  tone === "success"
-                    ? "text-emerald-400"
-                    : tone === "warn"
-                      ? "text-amber-300"
-                      : tone === "error"
-                        ? "text-rose-400"
-                        : tone === "info"
-                          ? "text-sky-300"
-                          : "text-stone-400";
-                const time = new Date(item.timestamp).toLocaleTimeString("zh-CN", {
-                  hour12: false,
-                });
-                return (
-                  <div
-                    key={`${item.jobId ?? "job"}:${item.seq}`}
-                    className={`flex items-start gap-2 ${color}`}
-                  >
-                    <span className="shrink-0 text-stone-600">[{time}]</span>
-                    <span className="break-all">
-                      {label}
-                      {chapterLink && (
-                        <button
-                          type="button"
-                          onClick={() => onJumpToChapter(chapterLink)}
-                          className="ml-2 inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/30"
-                        >
-                          <BookOpen className="h-3 w-3" />
-                          立即阅读
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-              <div ref={feedEndRef} />
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Historical Warnings */}
-      {overview.warnings.length > 0 && (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900">
-          <div className="mb-2 flex items-center gap-1.5 font-semibold">
-            <TriangleAlert className="h-4 w-4 text-amber-600" />
-            历史运行告警日志（{overview.warnings.length} 条）
-          </div>
-          <ul className="space-y-1 font-mono text-[11px]">
-            {overview.warnings.slice(-8).map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {/* Real-time SSE Log Stream & Historical Warnings */}
+      <LogStreamSection
+        events={events}
+        warnings={overview.warnings}
+        feedEndRef={feedEndRef}
+        onJumpToChapter={onJumpToChapter}
+      />
     </div>
   );
 }

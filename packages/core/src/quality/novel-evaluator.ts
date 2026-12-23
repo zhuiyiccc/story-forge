@@ -1,7 +1,18 @@
 import { buildDynamicRollingBanlist } from "./banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "./default-cliches.js";
+import {
+  createDialogueContextState,
+  splitParagraphToSpeechSegments,
+  type SpeechCharacterHint,
+} from "./dialogue-splitter.js";
 import { lintChapter } from "./style-linter.js";
-import { countChineseWords, extractEntityWhitelist } from "./text-utils.js";
+import {
+  buildCharShingles,
+  countChineseWords,
+  extractEntityWhitelist,
+  jaccardSimilarity,
+  splitParagraphs,
+} from "./text-utils.js";
 import type { NovelRepository } from "../storage/novel-repository.js";
 
 export interface ChapterEvalRow {
@@ -24,6 +35,30 @@ export interface ChapterEvalRow {
   lectureDialogueCount: number;
   emotionalBeat: string;
   lineEditorApplied: boolean;
+}
+
+export interface CharacterVoiceEval {
+  name: string;
+  role: string;
+  dialogueLines: number;
+  dialogueShare: number;
+  avgUtteranceChars: number;
+  questionRatio: number;
+  exclamationRatio: number;
+  lexicalDiversity: number;
+  sampleLine?: string;
+}
+
+export interface CharacterPresenceEval {
+  name: string;
+  role: string;
+  activityState: string;
+  chaptersAppeared: number;
+  appearanceRate: number;
+  mentionCount: number;
+  dialogueLines: number;
+  firstChapter: number | null;
+  lastChapter: number | null;
 }
 
 export interface NovelEvalReport {
@@ -91,6 +126,14 @@ export interface NovelEvalReport {
     costPerChapterUsd: number;
     costPer10kWordsUsd: number;
   };
+  voiceDistinctiveness: {
+    score: number;
+    attributedDialogueLines: number;
+    totalDialogueLines: number;
+    attributionRate: number;
+    speakers: CharacterVoiceEval[];
+  };
+  characterPresence: CharacterPresenceEval[];
   weakestChapters: Array<{ chapterNumber: number; title: string; score: number; topIssue: string }>;
   findings: string[];
   chapters: ChapterEvalRow[];
@@ -107,6 +150,20 @@ function round2(n: number): number {
 function avgOrNull(values: number[]): number | null {
   if (values.length === 0) return null;
   return round1(values.reduce((a, b) => a + b, 0) / values.length);
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function countTokenMentions(text: string, tokens: string[]): number {
+  const unique = Array.from(new Set(tokens.map((t) => t.trim()).filter((t) => t.length > 0))).sort(
+    (a, b) => b.length - a.length,
+  );
+  if (unique.length === 0) return 0;
+  const re = new RegExp(unique.map(escapeRegExp).join("|"), "g");
+  const matches = text.match(re);
+  return matches?.length ?? 0;
 }
 
 /**
@@ -182,6 +239,46 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
   const polishGains: number[] = [];
   let lineEditorAppliedCount = 0;
   let reviewLogCount = 0;
+
+  // Eval 2.0 accumulators: dialogue voice distinctiveness & character screen-time
+  const speechHints: SpeechCharacterHint[] = characters.map((c) => ({
+    id: c.id,
+    name: c.name,
+    aliases: c.aliases ?? [],
+    gender: c.gender,
+    role: c.role,
+  }));
+  const characterMetaByName = new Map(characters.map((c) => [c.name, c]));
+
+  interface VoiceAccumulator {
+    lines: string[];
+    totalChars: number;
+    questionLines: number;
+    exclamationLines: number;
+    bigrams: Set<string>;
+    totalBigrams: number;
+    sampleLine?: string;
+  }
+  const voiceMap = new Map<string, VoiceAccumulator>();
+  interface PresenceAccumulator {
+    chapters: Set<number>;
+    mentionCount: number;
+    dialogueLines: number;
+    firstChapter: number | null;
+    lastChapter: number | null;
+  }
+  const presenceMap = new Map<string, PresenceAccumulator>();
+  for (const c of characters) {
+    presenceMap.set(c.name, {
+      chapters: new Set<number>(),
+      mentionCount: 0,
+      dialogueLines: 0,
+      firstChapter: null,
+      lastChapter: null,
+    });
+  }
+  let totalDialogueLines = 0;
+  let attributedDialogueLines = 0;
 
   for (const chNum of chapterNums) {
     const body = await repo.readChapterText(chNum);
@@ -268,6 +365,72 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
 
     recentTexts.push({ chapterNumber: chNum, body });
     recentEndings.push({ chapterNumber: chNum, tail: body.trim().slice(-200) });
+
+    // Eval 2.0: dialogue voice & character presence tracking
+    const dialogueCtx = createDialogueContextState();
+    const chapterSpokenSet = new Set<string>();
+    for (const para of splitParagraphs(body)) {
+      const segs = splitParagraphToSpeechSegments(para, speechHints, dialogueCtx);
+      for (const seg of segs) {
+        if (seg.kind !== "dialogue") continue;
+        totalDialogueLines += 1;
+        if (!seg.speakerName) continue;
+        attributedDialogueLines += 1;
+        chapterSpokenSet.add(seg.speakerName);
+
+        let acc = voiceMap.get(seg.speakerName);
+        if (!acc) {
+          acc = {
+            lines: [],
+            totalChars: 0,
+            questionLines: 0,
+            exclamationLines: 0,
+            bigrams: new Set<string>(),
+            totalBigrams: 0,
+          };
+          voiceMap.set(seg.speakerName, acc);
+        }
+        acc.lines.push(seg.text);
+        acc.totalChars += countChineseWords(seg.text);
+        if (/[？?]/.test(seg.text)) acc.questionLines += 1;
+        if (/[！!]/.test(seg.text)) acc.exclamationLines += 1;
+        const cjkOnly = seg.text.replace(/[^\u4e00-\u9fff]/g, "");
+        if (cjkOnly.length >= 2) {
+          for (let k = 0; k <= cjkOnly.length - 2; k++) {
+            acc.bigrams.add(cjkOnly.slice(k, k + 2));
+            acc.totalBigrams += 1;
+          }
+        } else if (cjkOnly.length === 1) {
+          acc.bigrams.add(cjkOnly);
+          acc.totalBigrams += 1;
+        }
+        if (!acc.sampleLine && seg.text.length >= 4) {
+          acc.sampleLine = seg.text.length > 42 ? `${seg.text.slice(0, 42)}…` : seg.text;
+        }
+
+        const pAcc = presenceMap.get(seg.speakerName);
+        if (pAcc) {
+          pAcc.dialogueLines += 1;
+        }
+      }
+    }
+
+    for (const c of characters) {
+      const tokens = [c.name, ...(c.aliases ?? []).filter((a) => a.trim().length >= 2)];
+      const mentions = countTokenMentions(body, tokens);
+      const spokeInChapter = chapterSpokenSet.has(c.name);
+      if (mentions > 0 || spokeInChapter) {
+        const pAcc = presenceMap.get(c.name)!;
+        pAcc.chapters.add(chNum);
+        pAcc.mentionCount += mentions;
+        if (pAcc.firstChapter === null || chNum < pAcc.firstChapter) {
+          pAcc.firstChapter = chNum;
+        }
+        if (pAcc.lastChapter === null || chNum > pAcc.lastChapter) {
+          pAcc.lastChapter = chNum;
+        }
+      }
+    }
   }
 
   const chaptersEvaluated = chapterRows.length;
@@ -311,6 +474,79 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
   const completionTokens = runState.usage.totalCompletionTokens;
   const totalCost = runState.usage.estimatedCostUsd;
 
+  // Eval 2.0: Voice distinctiveness & character presence aggregation
+  const speakerEntries = Array.from(voiceMap.entries())
+    .map(([name, acc]) => {
+      const meta = characterMetaByName.get(name);
+      const lineCount = acc.lines.length;
+      const evalRow: CharacterVoiceEval = {
+        name,
+        role: meta?.role ?? "minor",
+        dialogueLines: lineCount,
+        dialogueShare:
+          attributedDialogueLines > 0 ? round2(lineCount / attributedDialogueLines) : 0,
+        avgUtteranceChars: lineCount > 0 ? round1(acc.totalChars / lineCount) : 0,
+        questionRatio: lineCount > 0 ? round2(acc.questionLines / lineCount) : 0,
+        exclamationRatio: lineCount > 0 ? round2(acc.exclamationLines / lineCount) : 0,
+        lexicalDiversity:
+          acc.totalBigrams > 0 ? round2(Math.min(1, acc.bigrams.size / acc.totalBigrams)) : 0,
+        ...(acc.sampleLine ? { sampleLine: acc.sampleLine } : {}),
+      };
+      return { evalRow, bigrams: acc.bigrams.size > 0 ? acc.bigrams : buildCharShingles(acc.lines.join(" "), 2) };
+    })
+    .sort((a, b) => b.evalRow.dialogueLines - a.evalRow.dialogueLines);
+
+  const speakers: CharacterVoiceEval[] = speakerEntries.map((item) => item.evalRow);
+  const activeSpeakers = speakerEntries.filter((s) => s.evalRow.dialogueLines >= 2).slice(0, 8);
+
+  let voiceScore = 0;
+  if (activeSpeakers.length >= 2) {
+    let pairSum = 0;
+    let pairCount = 0;
+    for (let i = 0; i < activeSpeakers.length; i++) {
+      for (let j = i + 1; j < activeSpeakers.length; j++) {
+        const a = activeSpeakers[i]!;
+        const b = activeSpeakers[j]!;
+        const lenContrast = Math.min(
+          1,
+          Math.abs(a.evalRow.avgUtteranceChars - b.evalRow.avgUtteranceChars) / 14,
+        );
+        const punctContrast = Math.min(
+          1,
+          (Math.abs(a.evalRow.questionRatio - b.evalRow.questionRatio) +
+            Math.abs(a.evalRow.exclamationRatio - b.evalRow.exclamationRatio)) /
+            0.55,
+        );
+        const lexDiv = 1 - jaccardSimilarity(a.bigrams, b.bigrams);
+        const lexTerm = Math.max(0, Math.min(1, (lexDiv - 0.35) / 0.65));
+        pairSum += 0.35 * lenContrast + 0.3 * punctContrast + 0.35 * lexTerm;
+        pairCount += 1;
+      }
+    }
+    const avgPairDist = pairCount > 0 ? pairSum / pairCount : 0;
+    voiceScore = Math.round(Math.max(25, Math.min(100, 35 + avgPairDist * 65)));
+  } else if (attributedDialogueLines > 0) {
+    voiceScore = 75;
+  }
+
+  const characterPresence: CharacterPresenceEval[] = characters
+    .map((c) => {
+      const pAcc = presenceMap.get(c.name);
+      const chaptersAppeared = pAcc?.chapters.size ?? 0;
+      return {
+        name: c.name,
+        role: c.role,
+        activityState: c.activityState ?? "active",
+        chaptersAppeared,
+        appearanceRate: chaptersEvaluated > 0 ? round2(chaptersAppeared / chaptersEvaluated) : 0,
+        mentionCount: pAcc?.mentionCount ?? 0,
+        dialogueLines: pAcc?.dialogueLines ?? 0,
+        firstChapter: pAcc?.firstChapter ?? null,
+        lastChapter: pAcc?.lastChapter ?? null,
+      };
+    })
+    .sort((a, b) => b.chaptersAppeared - a.chaptersAppeared || b.mentionCount - a.mentionCount);
+
   const avgFreshLint =
     chaptersEvaluated > 0
       ? round1(chapterRows.reduce((a, r) => a + r.freshLintScore, 0) / chaptersEvaluated)
@@ -338,6 +574,24 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       findings.push(
         `前缀缓存命中率偏低（${round1((cacheHitTokens / promptTokens) * 100)}%），请确认未频繁改动静态设定或中转站支持前缀缓存。`,
       );
+    }
+    if (chaptersEvaluated >= 3 && activeSpeakers.length >= 2 && voiceScore < 55) {
+      findings.push(
+        `角色对白声线区分度偏低（${voiceScore}/100），主要角色句长与语气节奏较为趋同，建议在人物档案中强化 speechStyle 与 voiceSamples。`,
+      );
+    }
+    if (chaptersEvaluated >= 5) {
+      const missingCore = characterPresence.filter(
+        (c) =>
+          c.activityState === "active" &&
+          (c.role === "protagonist" || c.role === "major" || c.role === "antagonist") &&
+          c.chaptersAppeared === 0,
+      );
+      if (missingCore.length > 0) {
+        findings.push(
+          `活跃核心角色 ${missingCore.map((c) => `「${c.name}」`).join("、")} 在已写章节中尚未出场，可确认是否应安排戏份或切换为休眠态。`,
+        );
+      }
     }
     if (findings.length === 0) {
       findings.push("各项文风、去套话、节奏张弛与一致性指标整体健康。");
@@ -413,6 +667,15 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       costPerChapterUsd: chaptersEvaluated > 0 ? round2(totalCost / chaptersEvaluated) : 0,
       costPer10kWordsUsd: totalWords > 0 ? round2((totalCost * 10000) / totalWords) : 0,
     },
+    voiceDistinctiveness: {
+      score: voiceScore,
+      attributedDialogueLines,
+      totalDialogueLines,
+      attributionRate:
+        totalDialogueLines > 0 ? round2(attributedDialogueLines / totalDialogueLines) : 0,
+      speakers,
+    },
+    characterPresence,
     weakestChapters: weakestCandidates.sort((a, b) => a.score - b.score).slice(0, 3),
     findings,
     chapters: chapterRows,
@@ -458,6 +721,43 @@ export function formatNovelEvalMarkdown(report: NovelEvalReport): string {
     lines.push("", "**需优先关注章节：**");
     for (const w of report.weakestChapters) {
       lines.push(`- 第 ${w.chapterNumber} 章《${w.title}》（${w.score} 分）：${w.topIssue}`);
+    }
+  }
+
+  lines.push(
+    "",
+    "## 4. 角色声线区分度与戏份分布（Eval 2.0）",
+    "",
+    `- **声线区分度评分**：${report.voiceDistinctiveness.score} / 100（归属对白 ${report.voiceDistinctiveness.attributedDialogueLines} / ${report.voiceDistinctiveness.totalDialogueLines} 句，归属率 ${Math.round(report.voiceDistinctiveness.attributionRate * 100)}%）`,
+  );
+
+  if (report.voiceDistinctiveness.speakers.length > 0) {
+    lines.push(
+      "",
+      "| 角色 | 对白句数 | 占比 | 句均字数 | 疑问/感叹比 | 词汇多样度 |",
+      "| --- | ---: | ---: | ---: | :---: | ---: |",
+    );
+    for (const sp of report.voiceDistinctiveness.speakers.slice(0, 8)) {
+      lines.push(
+        `| ${sp.name} | ${sp.dialogueLines} | ${Math.round(sp.dialogueShare * 100)}% | ${sp.avgUtteranceChars} | ${Math.round(sp.questionRatio * 100)}% / ${Math.round(sp.exclamationRatio * 100)}% | ${Math.round(sp.lexicalDiversity * 100)}% |`,
+      );
+    }
+  }
+
+  if (report.characterPresence.length > 0) {
+    lines.push(
+      "",
+      "| 角色 | 定位 | 状态 | 出场章数 | 出场率 | 提及次数 | 首/末出场 |",
+      "| --- | --- | --- | ---: | ---: | ---: | :---: |",
+    );
+    for (const cp of report.characterPresence.slice(0, 12)) {
+      const span =
+        cp.firstChapter !== null && cp.lastChapter !== null
+          ? `第${cp.firstChapter}-${cp.lastChapter}章`
+          : "-";
+      lines.push(
+        `| ${cp.name} | ${cp.role} | ${cp.activityState} | ${cp.chaptersAppeared} | ${Math.round(cp.appearanceRate * 100)}% | ${cp.mentionCount} | ${span} |`,
+      );
     }
   }
 

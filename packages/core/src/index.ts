@@ -70,3 +70,4 @@ export {
   type RunNovelChatTurnResult,
 } from "./agents/novel-chat-agent.js";
 export * from "./export/epub.js";
+export * from "./export/docx.js";

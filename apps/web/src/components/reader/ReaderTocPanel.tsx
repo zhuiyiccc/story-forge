@@ -234,22 +234,31 @@ export function ReaderTocDesktopSidebar({
           <div className="flex shrink-0 items-center gap-0.5">
             <a
               href={api.exportUrl(slug, "epub")}
-              className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-500/25"
+              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/25"
               title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3" />
               EPUB
             </a>
             <a
-              href={api.exportUrl(slug, "txt")}
-              className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出整本 TXT"
+              href={api.exportUrl(slug, "docx")}
+              data-testid="export-docx-link"
+              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] font-medium hover:bg-stone-500/10 ${palette.muted}`}
+              title="导出 Word 出版级书稿 (.docx，含封面简介、卷章分级标题与中文首行缩进)"
             >
-              TXT
+              DOCX
+            </a>
+            <a
+              href={api.exportUrl(slug, "webnovel")}
+              data-testid="export-webnovel-link"
+              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] hover:bg-stone-500/10 ${palette.muted}`}
+              title="导出网文平台投稿排版 TXT（起点/番茄规范：中文全角缩进、双引号规整、去 Markdown）"
+            >
+              投稿
             </a>
             <a
               href={api.exportUrl(slug, "md")}
-              className={`inline-flex items-center rounded px-1.5 py-1 text-xs hover:bg-stone-500/10 ${palette.muted}`}
+              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] hover:bg-stone-500/10 ${palette.muted}`}
               title="导出整本 Markdown"
             >
               MD

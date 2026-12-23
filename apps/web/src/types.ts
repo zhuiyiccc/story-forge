@@ -1156,3 +1156,104 @@ export type IdeWorkspaceTab =
   | { id: "world_bible"; kind: "world_bible"; title: string }
   | { id: "style_guide"; kind: "style_guide"; title: string }
   | { id: string; kind: "chapter_beats"; chapterNumber: number; title: string };
+
+export interface CharacterVoiceEvalData {
+  name: string;
+  role: string;
+  dialogueLines: number;
+  dialogueShare: number;
+  avgUtteranceChars: number;
+  questionRatio: number;
+  exclamationRatio: number;
+  lexicalDiversity: number;
+  sampleLine?: string;
+}
+
+export interface CharacterPresenceEvalData {
+  name: string;
+  role: string;
+  activityState: string;
+  chaptersAppeared: number;
+  appearanceRate: number;
+  mentionCount: number;
+  dialogueLines: number;
+  firstChapter: number | null;
+  lastChapter: number | null;
+}
+
+export interface NovelEvalReportData {
+  slug: string;
+  title: string;
+  genre: string;
+  narrativeMode: string;
+  serialMode: string;
+  evaluatedAt: string;
+  chaptersEvaluated: number;
+  targetTotalChapters: number;
+  totalWords: number;
+  avgWordsPerChapter: number;
+  quality: {
+    avgFreshLintScore: number;
+    minFreshLintScore: number;
+    avgFinalScore: number | null;
+    avgCriticOverall: number | null;
+    avgNaturalness: number | null;
+    avgClarity: number | null;
+    avgEngagement: number | null;
+    lineEditorAppliedRate: number;
+    avgLineEditorLintGain: number | null;
+    per10kWords: {
+      tier1Cliches: number;
+      tier2Cliches: number;
+      microTics: number;
+      crossChapterEchoes: number;
+      endingMotifEchoes: number;
+      expositionWalls: number;
+      telegraphicRuns: number;
+      lectureDialogues: number;
+    };
+  };
+  consistency: {
+    totalCharacters: number;
+    activeCharacters: number;
+    dormantCharacters: number;
+    retiredCharacters: number;
+    coreFactsCoverageRate: number;
+    foreshadowingTotal: number;
+    foreshadowingOpen: number;
+    foreshadowingResolved: number;
+    foreshadowingResolutionRate: number;
+    canonicalFactsActive: number;
+    canonicalFactsPinned: number;
+    volumeSummariesCount: number;
+    sagaSummariesCount: number;
+    worldLedgerFactions: number;
+    worldLedgerRegions: number;
+    auditReportsCount: number;
+    styleReferenceEnabled: boolean;
+  };
+  pacing: {
+    emotionalBeatCounts: Record<string, number>;
+    maxConsecutiveBuildup: number;
+    payoffOrReversalRatio: number;
+  };
+  cost: {
+    totalPromptTokens: number;
+    totalCacheHitTokens: number;
+    totalCompletionTokens: number;
+    promptCacheHitRate: number;
+    estimatedCostUsd: number;
+    costPerChapterUsd: number;
+    costPer10kWordsUsd: number;
+  };
+  voiceDistinctiveness: {
+    score: number;
+    attributedDialogueLines: number;
+    totalDialogueLines: number;
+    attributionRate: number;
+    speakers: CharacterVoiceEvalData[];
+  };
+  characterPresence: CharacterPresenceEvalData[];
+  weakestChapters: Array<{ chapterNumber: number; title: string; score: number; topIssue: string }>;
+  findings: string[];
+}

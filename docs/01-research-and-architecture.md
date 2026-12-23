@@ -226,7 +226,7 @@ novels/<book-slug>/
 
 ---
 
-## 6. 演进历程与当前状态（全部阶段已落地 · v0.12.1）
+## 6. 演进历程与当前状态（全部阶段已落地 · v0.13.0）
 
 - **Phase 1（已完成）— Monorepo 核心引擎 + CLI 闭环**：7-Agent 确定性状态机、双向 `StyleLinter`、角色声线分化、`LineEditor` 手术式精修与原子快照回滚。
 - **Phase 2（已完成）— 跨端 Web / PWA 工作台与导演共创**：Hono HTTP + SSE 服务、React + Tailwind v4 响应式工作台、二段式细纲闸门、分层导演指令、硬事实档案、关系图谱与质量仪表盘。
@@ -237,3 +237,4 @@ novels/<book-slug>/
 - **Phase 7（已完成 · v0.10.0）— 代码级硬数值真值、状态机硬门禁与长程记忆卫生治理**：TypeScript 确定性 `NumericLedger` 守恒推算与 0-Token `StyleLinter` 正文算术硬校验（`ledger_math_mismatch`）、8 类 `ResolutionType` 破局机制滑动冷却锁与防贴牌复读门禁、反派阶位与超限强制退场状态机（`AntagonistLifecycle`）、`coreFacts`/实体道具/时效硬事实自动去污过期，以及分卷 `chapterRange` 硬对齐与卷末章 `COMMIT` 即时归档 `VolumeSummary`。
 - **Phase 8（已完成 · v0.11.0–v0.11.2）— 作家中心共创台、三档模型路由与全链路去偏置**：一屏式「作家态势总览」与跨角色物品归属总表、`ContextComposer` 透明上下文与三态置顶/排除、存量手稿一键建档（`POST /ingest-state`）、双栏写作台与带上下文续写、可编辑前情时间轴与 0-Token 一致性冲突体检；随后独立拆分正文执笔（`Writer`）三档默认模型路由、新增开写前 30 秒核对卡，并全面清理 Prompt 中的题材偏置与交易/记账诱导词。
 - **Phase 9（已完成 · v0.12.0–v0.12.1）— AI 原生三栏小说 IDE 与全栈术语统一**：将阅读/写作工作区升级为三栏多标签 Novel IDE（项目文档树 + CodeMirror 6 编辑器内核 + `AI 对话 | 实时态势` 常驻副驾驶），打通流式 Tool Calling 查书/提案审批/检查点回滚、650ms 防抖 0-Token 实时波浪线、正文内 Inline Diff 逐块审批、`⌘K` 行内改写、`Alt+\` / `Tab` 灰色续写与 `/` 斜杠命令联动；同步完成 Architect Schema（`initialWorldState`）、工具描述与全栈 UI 术语的全面中性化与防回退单测加固。
+- **Phase 10（已完成 · v0.13.0）— Novel IDE 专业写作体验深化、出版级导出、剧情板/伏笔轴与 Eval 2.0**：完成核心编排与前端工作区模块拆分重构；IDE 新增 `⌘F/⌘H` 章内查找替换、双栏分屏对照、`⌘⇧F` 专注模式、左右栏拖拽调宽持久化、未保存离页保护及 `propose_multi_chapter_edit` 跨章联动改稿原子撤销；新增纯 Node 零依赖 `.docx` 出版导出与网文平台投稿排版导出（`webnovel`）；落地 0-Token Eval 2.0 角色声线区分度与戏份分布评估，并在「设定与档案」新增可视化分卷剧情板、伏笔生命周期时间轴与 Eval 2.0 体检面板。

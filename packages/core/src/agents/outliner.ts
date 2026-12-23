@@ -108,7 +108,7 @@ export interface OutlinerGateOptions {
 const PROCEDURAL_FILIBUSTER_MARKERS =
   /(?:当众念账|当众报账|翻开账册|核对账目|引教典[^。，]{0,8}附则|照录在案|回执措辞|证物缺失|判词存疑|暂缓采信|暂缓执行)/g;
 const PERMANENT_RETIRE_OUTCOME_REGEX =
-  /(?:击杀|身死|毙命|伏诛|废黜|被废|免职|撤职|收押|押走|关押|入狱|驱逐|调离|逃亡|彻底下台|交出权柄|换任|出局|破产|落网|败走|倒台|永久退出|辞职|退学|解约|封杀|流放|退场)/;
+  /(?:击杀|斩杀|诛杀|灭杀|毙命|身死|陨落|伏诛|自尽|自裁|同归于尽|重残|废去|废黜|被废|免职|撤职|撤换|革职|罢免|卸任|开除|除名|收押|押走|押入|关押|羁押|入狱|逮捕|被捕|擒获|生擒|拿下|伏法|认罪|落网|驱逐|逐出|赶出|滚出|流放|放逐|调离|外放|逃亡|逃遁|逃窜|远遁|遁走|败逃|败走|溃败|溃逃|惨败|覆灭|瓦解|解散|失势|彻底下台|下台|倒台|交出权柄|换任|破产|封杀|解约|退学|辞职|投降|归降|臣服|落幕|出局|退场|下线|永久退出|退出舞台|永久离场)/;
 const RUBBER_BAND_STALL_REGEX = /(?:退半步|暂缓执行|改日再核|待回执再定|待大执事回执|下次再算)/;
 
 export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
@@ -196,13 +196,14 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
 
     // 4. Enforce forced retirement/liquidation on over-limit `must_retire` antagonists
     const retiredSet = new Set((beats.retiredAntagonistIds ?? []).map((s) => s.trim()));
-    const conflictAndBeatsText = [
-      beats.coreConflict ?? "",
-      ...beats.beats.map((b) => `${b.characters.join(" ")} ${b.action} ${b.obstacle ?? ""}`),
-    ].join(" ");
+    const beatCharacterSet = new Set(
+      beats.beats.flatMap((b) => b.characters.map((s) => s.trim())),
+    );
     const outcomeText = [
       beats.payoffPoint ?? "",
-      ...beats.beats.map((b) => `${b.turn ?? ""} ${b.delta}`),
+      beats.midChapterTurn ?? "",
+      beats.chapterHook ?? "",
+      ...beats.beats.map((b) => `${b.action} ${b.turn ?? ""} ${b.delta}`),
     ].join(" ");
 
     for (const char of options.characters) {
@@ -214,11 +215,15 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
       ) {
         continue;
       }
-      const isOnstage =
+      const inFeatured =
         featuredSet.has(char.id) ||
         featuredSet.has(char.name) ||
-        char.aliases.some((a) => featuredSet.has(a)) ||
-        (char.name.length >= 2 && conflictAndBeatsText.includes(char.name));
+        char.aliases.some((a) => featuredSet.has(a));
+      const inBeatChars =
+        beatCharacterSet.has(char.id) ||
+        beatCharacterSet.has(char.name) ||
+        char.aliases.some((a) => beatCharacterSet.has(a));
+      const isOnstage = inFeatured || inBeatChars;
 
       if (!isOnstage) continue;
 
@@ -228,12 +233,32 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
         char.aliases.some((a) => retiredSet.has(a));
       const hasPermanentExit = PERMANENT_RETIRE_OUTCOME_REGEX.test(outcomeText);
       const hasRubberBandStall = RUBBER_BAND_STALL_REGEX.test(outcomeText) && !hasPermanentExit;
+      const tier = char.antagonistTier ?? "elite";
+      const defeats = char.defeatCount ?? 2;
 
-      if (!markedRetired || !hasPermanentExit || hasRubberBandStall) {
+      if (!markedRetired) {
+        const where = [
+          inFeatured ? "featuredCharacters" : "",
+          inBeatChars ? "beats[].characters" : "",
+        ]
+          .filter(Boolean)
+          .join(" 和 ");
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["retiredAntagonistIds"],
-          message: `阶段性对手超限退场门禁：对手「${char.name}」(${char.id}，阶位=${char.antagonistTier ?? "elite"}，累计已受挫 ${char.defeatCount ?? 2} 次) 已触发 must_retire 退场阈值！本章若让其出场，必须将其 id 填入 retiredAntagonistIds，并在 payoffPoint 与节拍 delta 中安排其彻底落幕出局（贴合本书题材，如溃败、逐出、撤换、破产、收押、身死等，严禁再写退半步暂缓）；若本章不准备解决他，请将其移出本章出场名单，推进至新阶段或更高层级的矛盾！`,
+          message: `阶段性对手超限退场门禁：对手「${char.name}」(${char.id}，阶位=${tier}，累计已受挫 ${defeats} 次) 已触发 must_retire 退场阈值，当前仍出现在 ${where} 中但未填入 retiredAntagonistIds！请二选一：(1) 将 "${char.id}" 填入 retiredAntagonistIds 并在 payoffPoint 与节拍中明确写出其彻底落幕出局（如溃败、逐出、撤换、斩杀、收押、破产、倒台、逃亡、退场等）；(2) 若本章不解决他，请将「${char.name}」/「${char.id}」从 featuredCharacters 与所有 beats[].characters 中彻底移除。`,
+        });
+      } else if (hasRubberBandStall) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["payoffPoint"],
+          message: `阶段性对手超限退场门禁：你已将「${char.name}」(${char.id}) 填入 retiredAntagonistIds，但细纲中仍出现退半步/暂缓类拖延表述且未落实彻底落幕结局！请删去暂缓表述，明确写出其永久出局结局（如溃败逃亡、逐出、撤换、击杀、收押、破产、倒台或彻底退场）。`,
+        });
+      } else if (!hasPermanentExit) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["payoffPoint"],
+          message: `阶段性对手超限退场门禁：你已将「${char.name}」(${char.id}) 填入 retiredAntagonistIds，但在 payoffPoint 与节拍中未检测到明确的彻底落幕出局结果！请在 payoffPoint 或节拍 delta 中明确写出「${char.name}」的永久退场结局（如：溃败、逐出、撤换、击杀/斩杀/身死、收押/被捕、破产、倒台、流放、逃亡、落幕或出局）。`,
         });
       }
     }

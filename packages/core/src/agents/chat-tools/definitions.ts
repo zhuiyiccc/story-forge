@@ -237,6 +237,52 @@ const PROPOSE_MEMORY_UPDATE_TOOL: LLMToolDefinition = {
   },
 };
 
+const PROPOSE_MULTI_CHAPTER_EDIT_TOOL: LLMToolDefinition = {
+  type: "function",
+  function: {
+    name: "propose_multi_chapter_edit",
+    description:
+      "针对跨多章的联动修改（如统一修改人名/称呼/地名、同步调整前后章伏笔与设定细节），一次性生成多章结构化 Diff 提案队列，供作家逐章勾选审阅、批量应用并支持整批一键撤销。调用前请先用 search_novel_history 与 read_chapter 核实各章准确段落索引。",
+    parameters: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "一句话说明本次跨章联动修改意图" },
+        edits: {
+          type: "array",
+          description: "涉及修改的章节列表（1-12 章）",
+          items: {
+            type: "object",
+            properties: {
+              chapterNumber: { type: "integer", description: "目标章节号" },
+              newTitle: { type: "string", description: "可选，如需修改该章标题时填写" },
+              hunks: {
+                type: "array",
+                description: "该章按段落定位的修改块（0-based 段落索引）",
+                items: {
+                  type: "object",
+                  properties: {
+                    mode: {
+                      type: "string",
+                      enum: ["replace", "insert_after", "delete"],
+                    },
+                    paragraphStart: { type: "integer" },
+                    paragraphEnd: { type: "integer" },
+                    afterText: { type: "string" },
+                    reason: { type: "string" },
+                  },
+                  required: ["mode", "paragraphStart", "paragraphEnd", "afterText"],
+                },
+              },
+            },
+            required: ["chapterNumber", "hunks"],
+          },
+        },
+      },
+      required: ["summary", "edits"],
+    },
+  },
+};
+
 export function getChatToolDefinitions(mode: ChatMode): LLMToolDefinition[] {
   if (mode === "ask") {
     return [...READ_ONLY_TOOLS];
@@ -247,6 +293,7 @@ export function getChatToolDefinitions(mode: ChatMode): LLMToolDefinition[] {
   return [
     ...READ_ONLY_TOOLS,
     PROPOSE_CHAPTER_EDIT_TOOL,
+    PROPOSE_MULTI_CHAPTER_EDIT_TOOL,
     PROPOSE_BIBLE_EDIT_TOOL,
     PROPOSE_BEATS_UPDATE_TOOL,
     PROPOSE_MEMORY_UPDATE_TOOL,

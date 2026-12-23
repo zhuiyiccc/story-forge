@@ -182,6 +182,7 @@ export interface ReaderTocDesktopSidebarProps {
   selectedChapter: number;
   maxChapterRead: number;
   showTocDesktop: boolean;
+  widthPx?: number;
   isOffline?: boolean;
   cachedChapterSet?: Set<number>;
   palette: ReaderPalette;
@@ -190,6 +191,8 @@ export interface ReaderTocDesktopSidebarProps {
   onToggleTocDesktop: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onCreateChapter?: () => void;
+  onResizeStart?: (e: React.PointerEvent) => void;
+  onResetWidth?: () => void;
 }
 
 export function ReaderTocDesktopSidebar({
@@ -198,6 +201,7 @@ export function ReaderTocDesktopSidebar({
   selectedChapter,
   maxChapterRead,
   showTocDesktop,
+  widthPx = 256,
   isOffline = false,
   cachedChapterSet,
   palette,
@@ -206,18 +210,21 @@ export function ReaderTocDesktopSidebar({
   onToggleTocDesktop,
   onSelectChapter,
   onCreateChapter,
+  onResizeStart,
+  onResetWidth,
 }: ReaderTocDesktopSidebarProps) {
   return (
     <aside
       id="reader-toc-sidebar"
       aria-hidden={!showTocDesktop}
-      className={`hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col lg:transition-[width,opacity,visibility] lg:duration-200 lg:ease-out ${
+      style={{ width: showTocDesktop ? `${widthPx}px` : "0px" }}
+      className={`relative hidden shrink-0 self-start overflow-hidden lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:flex-col ${
         showTocDesktop
-          ? `visible w-64 border-r opacity-100 ${palette.border}`
-          : "invisible pointer-events-none w-0 border-r-0 opacity-0"
+          ? `visible border-r opacity-100 ${palette.border}`
+          : "invisible pointer-events-none border-r-0 opacity-0"
       } ${palette.card}`}
     >
-      <div className="flex h-full w-64 flex-col overflow-y-auto">
+      <div className="flex h-full w-full flex-col overflow-y-auto">
         <div
           className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
         >
@@ -319,6 +326,18 @@ export function ReaderTocDesktopSidebar({
           onSelectChapter={onSelectChapter}
         />
       </div>
+      {showTocDesktop && onResizeStart && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调节左侧目录宽度"
+          data-testid="ide-left-resizer"
+          title="拖拽调节目录栏宽度（双击还原默认）"
+          onPointerDown={onResizeStart}
+          onDoubleClick={onResetWidth}
+          className="absolute top-0 right-0 z-20 hidden h-full w-1.5 cursor-col-resize transition-colors hover:bg-amber-500/50 lg:block"
+        />
+      )}
     </aside>
   );
 }

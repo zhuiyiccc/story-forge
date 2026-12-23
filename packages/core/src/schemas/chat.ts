@@ -74,6 +74,16 @@ export const ChatProposalStatusSchema = z.enum([
 ]);
 export type ChatProposalStatus = z.infer<typeof ChatProposalStatusSchema>;
 
+export const MultiChapterEditEntrySchema = z.object({
+  chapterNumber: z.number().int().positive(),
+  beforeTitle: z.string(),
+  afterTitle: z.string(),
+  beforeBody: z.string(),
+  afterBody: z.string(),
+  hunks: z.array(ChapterEditHunkSchema),
+});
+export type MultiChapterEditEntry = z.infer<typeof MultiChapterEditEntrySchema>;
+
 export const ChatProposalPayloadSchema = z.discriminatedUnion("target", [
   z.object({
     target: z.literal("chapter"),
@@ -83,6 +93,10 @@ export const ChatProposalPayloadSchema = z.discriminatedUnion("target", [
     beforeBody: z.string(),
     afterBody: z.string(),
     hunks: z.array(ChapterEditHunkSchema),
+  }),
+  z.object({
+    target: z.literal("multi_chapter"),
+    chapters: z.array(MultiChapterEditEntrySchema),
   }),
   z.object({
     target: z.literal("chapter_beats"),
@@ -162,11 +176,20 @@ export const ChatCheckpointSchema = z.object({
   sessionId: z.string().min(1),
   proposalId: z.string().min(1),
   summary: z.string(),
-  target: z.enum(["chapter", "chapter_beats", "world_bible", "style_guide", "memory"]),
+  target: z.enum(["chapter", "multi_chapter", "chapter_beats", "world_bible", "style_guide", "memory"]),
   chapterNumber: z.number().int().positive().optional(),
   entityType: z.enum(["character", "foreshadowing", "canonical_fact", "director_note"]).optional(),
   beforeTitle: z.string().optional(),
   beforeContent: z.string(),
+  multiChapterSnapshots: z
+    .array(
+      z.object({
+        chapterNumber: z.number().int().positive(),
+        beforeTitle: z.string(),
+        beforeContent: z.string(),
+      }),
+    )
+    .optional(),
   createdAt: z.string(),
   restoredAt: z.string().optional(),
 });

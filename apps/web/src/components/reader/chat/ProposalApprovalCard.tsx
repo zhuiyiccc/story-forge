@@ -34,7 +34,11 @@ export function ProposalApprovalCard({
   onInspectInEditor,
 }: ProposalApprovalCardProps) {
   const [selectedHunkIds, setSelectedHunkIds] = useState<string[]>(() =>
-    proposal.payload.target === "chapter" ? proposal.payload.hunks.map((h) => h.id) : [],
+    proposal.payload.target === "chapter"
+      ? proposal.payload.hunks.map((h) => h.id)
+      : proposal.payload.target === "multi_chapter"
+        ? proposal.payload.chapters.flatMap((ch) => ch.hunks.map((h) => h.id))
+        : [],
   );
   const [expanded, setExpanded] = useState(proposal.status === "pending");
 
@@ -47,13 +51,15 @@ export function ProposalApprovalCard({
   const targetBadge =
     proposal.payload.target === "chapter"
       ? `第 ${proposal.payload.chapterNumber} 章正文`
-      : proposal.payload.target === "chapter_beats"
-        ? `第 ${proposal.payload.chapterNumber} 章细纲`
-        : proposal.payload.target === "world_bible"
-          ? "世界观 world.md"
-          : proposal.payload.target === "style_guide"
-            ? "文风手册"
-            : `设定档案 · ${proposal.payload.entityLabel}`;
+      : proposal.payload.target === "multi_chapter"
+        ? `跨章联动 · ${proposal.payload.chapters.length} 章`
+        : proposal.payload.target === "chapter_beats"
+          ? `第 ${proposal.payload.chapterNumber} 章细纲`
+          : proposal.payload.target === "world_bible"
+            ? "世界观 world.md"
+            : proposal.payload.target === "style_guide"
+              ? "文风手册"
+              : `设定档案 · ${proposal.payload.entityLabel}`;
 
   const statusBadge =
     proposal.status === "applied"
@@ -179,6 +185,107 @@ export function ProposalApprovalCard({
                 );
               })}
             </div>
+          ) : proposal.payload.target === "multi_chapter" ? (
+            <div className="space-y-2.5" data-testid="multi-chapter-proposal-list">
+              {proposal.payload.chapters.map((chEdit) => (
+                <div
+                  key={chEdit.chapterNumber}
+                  className={`space-y-1.5 rounded-xl border p-2 ${palette.border} ${palette.bg}`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold text-amber-800">
+                      第 {chEdit.chapterNumber} 章《{chEdit.afterTitle}》（{chEdit.hunks.length} 处）
+                    </span>
+                    {onInspectInEditor && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onInspectInEditor(
+                            chEdit.chapterNumber,
+                            chEdit.hunks[0]?.paragraphStart ?? 0,
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium hover:border-amber-400 hover:bg-amber-500/10 ${palette.border}`}
+                      >
+                        <FileDiff className="h-3 w-3 text-amber-600" />
+                        跳转查看
+                      </button>
+                    )}
+                  </div>
+                  {chEdit.beforeTitle !== chEdit.afterTitle && (
+                    <div className="rounded bg-amber-500/5 px-2 py-1 text-[10px]">
+                      标题：<span className="line-through opacity-65">{chEdit.beforeTitle}</span> →{" "}
+                      <span className="font-semibold text-emerald-700">{chEdit.afterTitle}</span>
+                    </div>
+                  )}
+                  {chEdit.hunks.map((hunk) => {
+                    const checked = selectedHunkIds.includes(hunk.id);
+                    const spans =
+                      hunk.mode === "replace"
+                        ? computeInlineDiff(hunk.beforeText, hunk.afterText)
+                        : hunk.mode === "delete"
+                          ? [{ kind: "del" as const, text: hunk.beforeText }]
+                          : [{ kind: "ins" as const, text: hunk.afterText }];
+                    return (
+                      <div
+                        key={hunk.id}
+                        className={`rounded-lg border p-2 ${palette.border} ${palette.card}`}
+                      >
+                        <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                          <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                            {proposal.status === "pending" && (
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleHunk(hunk.id)}
+                                className="h-3.5 w-3.5 rounded accent-amber-600"
+                              />
+                            )}
+                            <span className="font-mono text-amber-700">
+                              P{hunk.paragraphStart + 1}
+                              {hunk.paragraphEnd > hunk.paragraphStart
+                                ? `–P${hunk.paragraphEnd + 1}`
+                                : ""}
+                            </span>
+                            <span className="opacity-75">
+                              {hunk.mode === "replace"
+                                ? "替换"
+                                : hunk.mode === "insert_after"
+                                  ? "段后插入"
+                                  : "删除"}
+                            </span>
+                          </label>
+                          {hunk.reason && (
+                            <span className={`truncate ${palette.muted}`}>{hunk.reason}</span>
+                          )}
+                        </div>
+                        <div className="reader-serif max-h-36 overflow-y-auto whitespace-pre-wrap rounded bg-stone-500/5 p-2 text-[12px] leading-6">
+                          {spans.map((sp, idx) =>
+                            sp.kind === "same" ? (
+                              <span key={idx}>{sp.text}</span>
+                            ) : sp.kind === "del" ? (
+                              <del
+                                key={idx}
+                                className="rounded bg-rose-500/20 px-0.5 text-rose-700 line-through"
+                              >
+                                {sp.text}
+                              </del>
+                            ) : (
+                              <ins
+                                key={idx}
+                                className="rounded bg-emerald-500/20 px-0.5 text-emerald-800 no-underline"
+                              >
+                                {sp.text}
+                              </ins>
+                            ),
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           ) : (
             <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-stone-500/5 p-2 font-mono text-[11px] leading-5">
               {proposal.payload.target === "world_bible" ||
@@ -220,12 +327,17 @@ export function ProposalApprovalCard({
                   type="button"
                   disabled={
                     busy ||
-                    (proposal.payload.target === "chapter" && selectedHunkIds.length === 0)
+                    ((proposal.payload.target === "chapter" ||
+                      proposal.payload.target === "multi_chapter") &&
+                      selectedHunkIds.length === 0)
                   }
                   onClick={() =>
                     onApply(
                       proposal.id,
-                      proposal.payload.target === "chapter" ? selectedHunkIds : undefined,
+                      proposal.payload.target === "chapter" ||
+                        proposal.payload.target === "multi_chapter"
+                        ? selectedHunkIds
+                        : undefined,
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
@@ -235,7 +347,9 @@ export function ProposalApprovalCard({
                   ) : (
                     <Check className="h-3 w-3" />
                   )}
-                  审批并应用
+                  {proposal.payload.target === "multi_chapter"
+                    ? `批量应用 (${selectedHunkIds.length} 处)`
+                    : "审批并应用"}
                 </button>
               </>
             )}

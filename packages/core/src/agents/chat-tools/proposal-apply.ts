@@ -31,6 +31,11 @@ export interface ApplyProposalResult {
     lintReport: StyleLintReport;
     consistencyReport: ConsistencyCheckReport;
   };
+  updatedChapters?: Array<{
+    chapterNumber: number;
+    title: string;
+    body: string;
+  }>;
 }
 
 export async function applyChatProposal(params: {
@@ -142,6 +147,104 @@ export async function applyChatProposal(params: {
     };
   }
 
+  if (payload.target === "multi_chapter") {
+    const acceptedSet =
+      acceptedHunkIds && acceptedHunkIds.length > 0 ? new Set(acceptedHunkIds) : null;
+    const summaries = await repo.readChapterSummaries();
+    let summariesDirty = false;
+    let nextSummaries = [...summaries];
+    const snapshots: Array<{
+      chapterNumber: number;
+      beforeTitle: string;
+      beforeContent: string;
+    }> = [];
+    const appliedHunkIds: string[] = [];
+    const updatedChapters: Array<{ chapterNumber: number; title: string; body: string }> = [];
+
+    for (const chEdit of payload.chapters) {
+      const selectedHunks = acceptedSet
+        ? chEdit.hunks.filter((h) => acceptedSet.has(h.id))
+        : chEdit.hunks;
+      if (selectedHunks.length === 0) continue;
+
+      const currentBody = (await repo.readChapterText(chEdit.chapterNumber)) ?? chEdit.beforeBody;
+      const existingSum = nextSummaries.find((s) => s.chapterNumber === chEdit.chapterNumber);
+      const currentTitle = existingSum?.title ?? chEdit.beforeTitle;
+      snapshots.push({
+        chapterNumber: chEdit.chapterNumber,
+        beforeTitle: currentTitle,
+        beforeContent: currentBody,
+      });
+
+      const nextBody = applyChapterHunks(currentBody, selectedHunks);
+      const nextTitle = chEdit.afterTitle || currentTitle;
+      appliedHunkIds.push(...selectedHunks.map((h) => h.id));
+
+      await repo.writeChapterText(chEdit.chapterNumber, nextTitle, nextBody);
+      if (existingSum) {
+        summariesDirty = true;
+        nextSummaries = nextSummaries.map((s) =>
+          s.chapterNumber === chEdit.chapterNumber
+            ? { ...s, title: nextTitle, wordCount: countChineseWords(nextBody) }
+            : s,
+        );
+      }
+      await repo.upsertChapterSearchIndex(
+        chEdit.chapterNumber,
+        nextTitle,
+        existingSum?.summary ?? "",
+        nextBody,
+      );
+      await repo.writeChapterDiff({
+        chapterNumber: chEdit.chapterNumber,
+        beforeBody: currentBody,
+        afterBody: nextBody,
+        source: "ai_chat",
+        note: `[跨章联动] ${proposal.summary}`,
+        recordedAt: now,
+      });
+      updatedChapters.push({
+        chapterNumber: chEdit.chapterNumber,
+        title: nextTitle,
+        body: nextBody,
+      });
+    }
+
+    if (snapshots.length === 0) {
+      throw new Error("请至少勾选一处跨章修改块再应用。");
+    }
+
+    if (summariesDirty) {
+      await repo.writeChapterSummaries(nextSummaries);
+    }
+
+    const checkpoint: ChatCheckpoint = {
+      id: checkpointId,
+      sessionId,
+      proposalId: proposal.id,
+      summary: proposal.summary,
+      target: "multi_chapter",
+      beforeContent: JSON.stringify(
+        snapshots.map((s) => ({ chapterNumber: s.chapterNumber, title: s.beforeTitle })),
+      ),
+      multiChapterSnapshots: snapshots,
+      createdAt: now,
+    };
+    await repo.saveChatCheckpoint(checkpoint);
+
+    return {
+      proposal: {
+        ...proposal,
+        status: "applied",
+        appliedAt: now,
+        checkpointId,
+        acceptedHunkIds: appliedHunkIds,
+      },
+      checkpoint,
+      updatedChapters,
+    };
+  }
+
   if (payload.target === "world_bible" || payload.target === "style_guide") {
     const currentText =
       payload.target === "world_bible"
@@ -246,6 +349,35 @@ export async function restoreChatCheckpoint(
       existingSum?.summary ?? "",
       checkpoint.beforeContent,
     );
+  } else if (checkpoint.target === "multi_chapter" && checkpoint.multiChapterSnapshots?.length) {
+    const summaries = await repo.readChapterSummaries();
+    let nextSummaries = [...summaries];
+    let summariesDirty = false;
+    for (const snap of checkpoint.multiChapterSnapshots) {
+      await repo.writeChapterText(snap.chapterNumber, snap.beforeTitle, snap.beforeContent);
+      const existingSum = nextSummaries.find((s) => s.chapterNumber === snap.chapterNumber);
+      if (existingSum) {
+        summariesDirty = true;
+        nextSummaries = nextSummaries.map((s) =>
+          s.chapterNumber === snap.chapterNumber
+            ? {
+                ...s,
+                title: snap.beforeTitle,
+                wordCount: countChineseWords(snap.beforeContent),
+              }
+            : s,
+        );
+      }
+      await repo.upsertChapterSearchIndex(
+        snap.chapterNumber,
+        snap.beforeTitle,
+        existingSum?.summary ?? "",
+        snap.beforeContent,
+      );
+    }
+    if (summariesDirty) {
+      await repo.writeChapterSummaries(nextSummaries);
+    }
   } else if (checkpoint.target === "world_bible") {
     await repo.writeWorldBible(checkpoint.beforeContent);
   } else if (checkpoint.target === "style_guide") {

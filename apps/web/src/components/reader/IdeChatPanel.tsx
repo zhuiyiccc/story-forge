@@ -66,6 +66,7 @@ interface IdeChatPanelProps {
     chapterNumber?: number;
     updatedBody?: string;
     updatedTitle?: string;
+    updatedChapters?: Array<{ chapterNumber: number; title: string; body: string }>;
   }) => void;
   onCheckpointRestored?: (checkpoint: ChatCheckpoint) => void;
 }
@@ -589,6 +590,7 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
                 : undefined,
             updatedBody: res.updatedChapter?.body,
             updatedTitle: res.updatedChapter?.title,
+            updatedChapters: res.updatedChapters,
           });
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));

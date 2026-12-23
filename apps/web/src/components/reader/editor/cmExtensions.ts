@@ -35,9 +35,15 @@ export interface CmdKPreviewState {
   customInstruction?: string;
 }
 
+export interface SearchHighlightState {
+  matches: Array<{ from: number; to: number }>;
+  activeIndex: number;
+}
+
 export const setInlineDiffsEffect = StateEffect.define<InlineDiffEntry[]>();
 export const setFlashRangeEffect = StateEffect.define<{ from: number; to: number } | null>();
 export const setGhostTextEffect = StateEffect.define<{ pos: number; text: string } | null>();
+export const setSearchMatchesEffect = StateEffect.define<SearchHighlightState | null>();
 
 class GhostTextWidget extends WidgetType {
   constructor(
@@ -389,6 +395,39 @@ export function createGhostTextField(
         return Decoration.none;
       }
       return decos;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+}
+
+export function createSearchHighlightField() {
+  return StateField.define<DecorationSet>({
+    create() {
+      return Decoration.none;
+    },
+    update(decos, tr) {
+      for (const eff of tr.effects) {
+        if (eff.is(setSearchMatchesEffect)) {
+          const val = eff.value;
+          if (!val || val.matches.length === 0) return Decoration.none;
+          const docLen = tr.state.doc.length;
+          const ranges = val.matches
+            .map((m, idx) => {
+              const from = Math.max(0, Math.min(m.from, docLen));
+              const to = Math.max(from, Math.min(m.to, docLen));
+              if (to <= from) return null;
+              return Decoration.mark({
+                class:
+                  idx === val.activeIndex
+                    ? "cm-search-match cm-search-match-active"
+                    : "cm-search-match",
+              }).range(from, to);
+            })
+            .filter((r): r is NonNullable<typeof r> => r !== null);
+          return Decoration.set(ranges, true);
+        }
+      }
+      return decos.map(tr.changes);
     },
     provide: (f) => EditorView.decorations.from(f),
   });

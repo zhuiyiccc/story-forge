@@ -972,6 +972,15 @@ export interface ChapterEditHunk {
   reason?: string;
 }
 
+export interface MultiChapterEditEntry {
+  chapterNumber: number;
+  beforeTitle: string;
+  afterTitle: string;
+  beforeBody: string;
+  afterBody: string;
+  hunks: ChapterEditHunk[];
+}
+
 export type ChatProposalPayload =
   | {
       target: "chapter";
@@ -981,6 +990,10 @@ export type ChatProposalPayload =
       beforeBody: string;
       afterBody: string;
       hunks: ChapterEditHunk[];
+    }
+  | {
+      target: "multi_chapter";
+      chapters: MultiChapterEditEntry[];
     }
   | {
       target: "chapter_beats";
@@ -1053,11 +1066,16 @@ export interface ChatCheckpoint {
   sessionId: string;
   proposalId: string;
   summary: string;
-  target: "chapter" | "chapter_beats" | "world_bible" | "style_guide" | "memory";
+  target: "chapter" | "multi_chapter" | "chapter_beats" | "world_bible" | "style_guide" | "memory";
   chapterNumber?: number;
   entityType?: "character" | "foreshadowing" | "canonical_fact" | "director_note";
   beforeTitle?: string;
   beforeContent: string;
+  multiChapterSnapshots?: Array<{
+    chapterNumber: number;
+    beforeTitle: string;
+    beforeContent: string;
+  }>;
   createdAt: string;
   restoredAt?: string;
 }

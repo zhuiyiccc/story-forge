@@ -360,6 +360,61 @@ async function main() {
         const canProposeEdit = Boolean(
           req.tools?.some((t) => t.function.name === "propose_chapter_edit"),
         );
+        const canProposeMulti = Boolean(
+          req.tools?.some((t) => t.function.name === "propose_multi_chapter_edit"),
+        );
+
+        if (!hasToolMsg && canProposeMulti && /跨章/.test(userText)) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "e2e_tc_multi_1",
+                type: "function",
+                function: {
+                  name: "propose_multi_chapter_edit",
+                  arguments: JSON.stringify({
+                    summary: "跨章统一润色第 1–2 章首段雾港意象",
+                    edits: [
+                      {
+                        chapterNumber: 1,
+                        hunks: [
+                          {
+                            mode: "replace",
+                            paragraphStart: 0,
+                            paragraphEnd: 0,
+                            afterText:
+                              "第1章第1段【跨章联动版】：海风裹着湿冷铁锈掠过三号泊位，陈砚摊开箱单核对断电时刻。",
+                            reason: "统一开篇海风意象",
+                          },
+                        ],
+                      },
+                      {
+                        chapterNumber: 2,
+                        hunks: [
+                          {
+                            mode: "replace",
+                            paragraphStart: 0,
+                            paragraphEnd: 0,
+                            afterText:
+                              "第2章第1段【跨章联动版】：四十分钟的断电警报刚落，陈砚沿着湿漉漉的货场走道继续追查。",
+                            reason: "衔接第1章海风氛围",
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+            model: "e2e-mock-model",
+            promptTokens: 180,
+            completionTokens: 90,
+            cacheHitTokens: 0,
+            estimatedCostUsd: 0.0004,
+            durationMs: 8,
+          };
+        }
 
         if (!hasToolMsg && canProposeEdit && /(?:改|润色|修|替换)/.test(userText)) {
           return {

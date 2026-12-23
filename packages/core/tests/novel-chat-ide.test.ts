@@ -8,6 +8,7 @@ import {
   applyChapterHunks,
   applyChatProposal,
   createDefaultNovelConfig,
+  executeChatToolCall,
   getChatToolDefinitions,
   isUnsupportedToolsError,
   restoreChatCheckpoint,
@@ -350,5 +351,99 @@ describe("Novel IDE Chat core engine", () => {
     expect(res.assistantMessage.degradedReason).toContain("不支持 Function Calling");
     expect(events.some((e) => e.type === "chat_degraded")).toBe(true);
     expect(res.assistantMessage.content).toContain("降级模式下的纯文本分析答复");
+  });
+
+  it("supports multi-chapter coordinated proposals with atomic checkpoint and full rollback", async () => {
+    const repo = await seedNovel();
+    // Seed Chapter 2 alongside Chapter 1
+    await repo.writeChapterText(
+      2,
+      "港湾暗流",
+      "第2章第一段：陈砚拎着黄铜怀表走进旧货市场。\n\n第2章第二段：老周压低声音提醒他当心码头的眼睛。",
+    );
+    await repo.appendChapterSummary({
+      chapterNumber: 2,
+      volumeNumber: 1,
+      title: "港湾暗流",
+      wordCount: 44,
+      openingType: "action",
+      endingType: "reveal",
+      emotionalBeat: "reversal",
+      conflictPattern: "信息交换",
+      summary: "陈砚带着怀表探访旧货市场。",
+      keyEvents: ["与老周接头"],
+      unresolvedThreads: [],
+    });
+
+    // Permission check: blocked in ask & edit modes, allowed in agent mode
+    const blocked = await executeChatToolCall({
+      repo,
+      toolName: "propose_multi_chapter_edit",
+      rawArgs: JSON.stringify({ summary: "跨章替换", edits: [] }),
+      mode: "edit",
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.resultSummary).toContain("权限拦截");
+
+    const built = await executeChatToolCall({
+      repo,
+      toolName: "propose_multi_chapter_edit",
+      rawArgs: JSON.stringify({
+        summary: "将两章中的黄铜怀表统一改为鎏金罗盘",
+        edits: [
+          {
+            chapterNumber: 1,
+            hunks: [
+              {
+                mode: "replace",
+                paragraphStart: 1,
+                paragraphEnd: 1,
+                afterText: "陈砚掏出鎏金罗盘看了一眼，指针停在十一点零五。",
+                reason: "统一核心信物名称",
+              },
+            ],
+          },
+          {
+            chapterNumber: 2,
+            hunks: [
+              {
+                mode: "replace",
+                paragraphStart: 0,
+                paragraphEnd: 0,
+                afterText: "第2章第一段：陈砚拎着鎏金罗盘走进旧货市场。",
+                reason: "同步修改第2章信物称呼",
+              },
+            ],
+          },
+        ],
+      }),
+      mode: "agent",
+    });
+
+    expect(built.ok).toBe(true);
+    expect(built.proposal?.payload.target).toBe("multi_chapter");
+    if (!built.proposal || built.proposal.payload.target !== "multi_chapter") {
+      throw new Error("Expected multi_chapter proposal");
+    }
+    expect(built.proposal.payload.chapters).toHaveLength(2);
+
+    const applied = await applyChatProposal({
+      repo,
+      sessionId: "sess_multi",
+      proposal: built.proposal,
+    });
+    expect(applied.proposal.status).toBe("applied");
+    expect(applied.checkpoint.target).toBe("multi_chapter");
+    expect(applied.checkpoint.multiChapterSnapshots).toHaveLength(2);
+    expect(applied.updatedChapters).toHaveLength(2);
+
+    expect(await repo.readChapterText(1)).toContain("鎏金罗盘");
+    expect(await repo.readChapterText(2)).toContain("鎏金罗盘");
+
+    // Roll back both chapters atomically from the single checkpoint
+    const restored = await restoreChatCheckpoint(repo, applied.checkpoint);
+    expect(restored.restoredAt).toBeTruthy();
+    expect(await repo.readChapterText(1)).toContain("黄铜怀表");
+    expect(await repo.readChapterText(2)).toContain("黄铜怀表");
   });
 });

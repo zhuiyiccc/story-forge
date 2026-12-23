@@ -27,12 +27,15 @@ export interface IdeRightCopilotDockProps {
   showAudioBar: boolean;
   rightPaneOpen: boolean;
   rightPaneTab: "chat" | "state";
+  widthPx?: number;
   stateSidebarNonce: number;
   chatInjection: IncomingChatInjection | null;
   palette: ReaderPalette;
   chatPanelRef: RefObject<IdeChatPanelHandle | null>;
   onSelectTab: (tab: "chat" | "state") => void;
   onToggleRightPane: (preferredTab?: "chat" | "state") => void;
+  onResizeStart?: (e: React.PointerEvent) => void;
+  onResetWidth?: () => void;
   onPendingProposalsChange: (proposals: ChatProposal[], busyId: string | null) => void;
   onInspectProposalInEditor: (chapterNumber: number, firstParagraphIdx: number) => void;
   onAppendContinuation: (text: string) => void;
@@ -41,6 +44,7 @@ export interface IdeRightCopilotDockProps {
     chapterNumber?: number;
     updatedBody?: string;
     updatedTitle?: string;
+    updatedChapters?: Array<{ chapterNumber: number; title: string; body: string }>;
   }) => void;
   onCheckpointRestored: (ckpt: ChatCheckpoint) => void;
   onOpenFullBriefing?: () => void;
@@ -60,12 +64,15 @@ export function IdeRightCopilotDock({
   showAudioBar,
   rightPaneOpen,
   rightPaneTab,
+  widthPx = 390,
   stateSidebarNonce,
   chatInjection,
   palette,
   chatPanelRef,
   onSelectTab,
   onToggleRightPane,
+  onResizeStart,
+  onResetWidth,
   onPendingProposalsChange,
   onInspectProposalInEditor,
   onAppendContinuation,
@@ -81,8 +88,21 @@ export function IdeRightCopilotDock({
       {rightPaneOpen && (
         <aside
           data-testid="ide-right-dock"
-          className="fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-[370px] lg:shrink-0 lg:bg-transparent xl:w-[410px]"
+          style={{ ["--ide-right-w" as string]: `${widthPx}px` }}
+          className="fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-[var(--ide-right-w)] lg:shrink-0 lg:bg-transparent"
         >
+          {onResizeStart && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖拽调节右侧副驾驶宽度"
+              data-testid="ide-right-resizer"
+              title="拖拽调节右侧面板宽度（双击还原默认）"
+              onPointerDown={onResizeStart}
+              onDoubleClick={onResetWidth}
+              className="absolute top-0 left-0 z-20 hidden h-full w-1.5 cursor-col-resize transition-colors hover:bg-amber-500/50 lg:block"
+            />
+          )}
           <div
             className={`flex h-full w-full max-w-[92vw] flex-col border-l shadow-xl lg:max-w-none lg:shadow-none ${palette.border} ${palette.card}`}
           >

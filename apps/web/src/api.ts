@@ -1088,6 +1088,11 @@ export const api = {
         lintReport: LintReport;
         consistencyReport: ConsistencyCheckReportData;
       };
+      updatedChapters?: Array<{
+        chapterNumber: number;
+        title: string;
+        body: string;
+      }>;
     }>(
       `/api/novels/${encodeURIComponent(slug)}/chats/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/apply`,
       {

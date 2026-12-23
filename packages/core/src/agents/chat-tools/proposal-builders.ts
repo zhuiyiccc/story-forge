@@ -5,6 +5,7 @@ import type {
   ChatProposal,
   DirectorNote,
   ForeshadowingItem,
+  MultiChapterEditEntry,
 } from "../../schemas/index.js";
 import {
   CanonicalFactSchema,
@@ -390,6 +391,107 @@ export async function executeProposalChatTool(
         ok: true,
         resultText: `已生成第 ${chNum} 章正文修改提案（ID: ${proposal.id}，共 ${normalizedHunks.length} 处修改块），等待作家审阅 Diff 并点击应用。`,
         resultSummary: `提议修改第 ${chNum} 章（${normalizedHunks.length} 处）`,
+        proposal,
+      };
+    }
+
+    case "propose_multi_chapter_edit": {
+      const summaryText = String(args.summary ?? "").trim() || "跨章联动修改正文";
+      const rawEdits = Array.isArray(args.edits) ? args.edits : [];
+      if (rawEdits.length === 0) {
+        return { ok: false, resultText: "edits 不能为空。", resultSummary: "缺少章节修改列表" };
+      }
+      if (rawEdits.length > 12) {
+        return {
+          ok: false,
+          resultText: "单次跨章提案最多支持 12 章，请分批提交。",
+          resultSummary: "超过单批上限 (12 章)",
+        };
+      }
+      const summaries = await repo.readChapterSummaries();
+      const entries: MultiChapterEditEntry[] = [];
+      const seenChapters = new Set<number>();
+
+      for (const rawEdit of rawEdits) {
+        const item = (rawEdit && typeof rawEdit === "object"
+          ? rawEdit
+          : {}) as Record<string, unknown>;
+        const chNum = Number(item.chapterNumber);
+        if (!Number.isInteger(chNum) || chNum <= 0) {
+          return { ok: false, resultText: `存在无效章号: ${String(item.chapterNumber)}`, resultSummary: "章号无效" };
+        }
+        if (seenChapters.has(chNum)) {
+          return { ok: false, resultText: `第 ${chNum} 章在 edits 中重复出现，请合并为同一项。`, resultSummary: "重复章号" };
+        }
+        seenChapters.add(chNum);
+        const rawHunks = Array.isArray(item.hunks) ? item.hunks : [];
+        if (rawHunks.length === 0) {
+          return { ok: false, resultText: `第 ${chNum} 章的 hunks 不能为空。`, resultSummary: "缺少修改块" };
+        }
+        const beforeBody = await repo.readChapterText(chNum);
+        if (beforeBody === null) {
+          return { ok: false, resultText: `第 ${chNum} 章不存在。`, resultSummary: `第 ${chNum} 章不存在` };
+        }
+        const existingSum = summaries.find((s) => s.chapterNumber === chNum);
+        const beforeTitle = existingSum?.title ?? `第${chNum}章`;
+        const afterTitle = String(item.newTitle ?? "").trim() || beforeTitle;
+        const beforeParagraphs = splitParagraphs(beforeBody);
+
+        const normalizedHunks: ChapterEditHunk[] = [];
+        for (let i = 0; i < rawHunks.length; i++) {
+          const h = rawHunks[i] as Record<string, unknown>;
+          const hunkMode =
+            h.mode === "insert_after" || h.mode === "delete" ? h.mode : "replace";
+          const pStart = Math.max(0, Number(h.paragraphStart) || 0);
+          const pEnd = Math.max(pStart, Number(h.paragraphEnd ?? pStart) || pStart);
+          const clampedStart =
+            beforeParagraphs.length > 0 ? Math.min(pStart, beforeParagraphs.length - 1) : 0;
+          const clampedEnd =
+            beforeParagraphs.length > 0 ? Math.min(pEnd, beforeParagraphs.length - 1) : 0;
+          const beforeSlice =
+            hunkMode === "insert_after"
+              ? ""
+              : beforeParagraphs.slice(clampedStart, clampedEnd + 1).join("\n\n");
+          const afterText = String(h.afterText ?? "").trim();
+          normalizedHunks.push({
+            id: `ch${chNum}_hunk_${i + 1}`,
+            mode: hunkMode,
+            paragraphStart: clampedStart,
+            paragraphEnd: clampedEnd,
+            beforeText: beforeSlice,
+            afterText: hunkMode === "delete" ? "" : afterText,
+            reason: h.reason ? String(h.reason).trim() : undefined,
+          });
+        }
+
+        const afterBody = applyChapterHunks(beforeBody, normalizedHunks);
+        entries.push({
+          chapterNumber: chNum,
+          beforeTitle,
+          afterTitle,
+          beforeBody,
+          afterBody,
+          hunks: normalizedHunks,
+        });
+      }
+
+      entries.sort((a, b) => a.chapterNumber - b.chapterNumber);
+      const totalHunks = entries.reduce((sum, e) => sum + e.hunks.length, 0);
+      const proposal: ChatProposal = {
+        id: makeChatToolId("prop"),
+        status: "pending",
+        summary: summaryText,
+        payload: {
+          target: "multi_chapter",
+          chapters: entries,
+        },
+        createdAt: new Date().toISOString(),
+      };
+      const chNumsStr = entries.map((e) => `第${e.chapterNumber}章`).join("、");
+      return {
+        ok: true,
+        resultText: `已生成跨章联动修改提案（ID: ${proposal.id}，涵盖 ${chNumsStr} 共 ${entries.length} 章 / ${totalHunks} 处修改块），等待作家审阅 Diff 并点击审批应用。`,
+        resultSummary: `提议跨章修改 ${entries.length} 章（${totalHunks} 处）`,
         proposal,
       };
     }

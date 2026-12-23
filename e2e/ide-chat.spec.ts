@@ -164,4 +164,85 @@ test.describe("Novel IDE 三栏写作器与 AI 协同对话闭环", () => {
     await fab.click();
     await expect(page.getByTestId("ide-chat-panel")).toBeVisible();
   });
+
+  test("Phase 4: 章内查找替换 (⌘F/⌘H)、双栏分屏对照、专注模式与跨章联动改稿整批回滚", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.getByRole("heading", { name: "雾港测试卷" }).click();
+
+    // Navigate to Chapter 2 so split view defaults to Chapter 1
+    await page.locator("#reader-toc-sidebar").getByRole("button", { name: /第2章/ }).click();
+    await expect(page.getByRole("heading", { name: /第2章 停电四十分钟/ })).toBeVisible();
+
+    // 1. Open Split Reference Pane -> defaults to Chapter 1, can switch to Beats & World Bible
+    await page.getByTestId("toolbar-split-btn").click();
+    const splitPane = page.getByTestId("ide-split-pane");
+    await expect(splitPane).toBeVisible();
+    await expect(splitPane.getByRole("heading", { name: /第1章 三箱轴承/ })).toBeVisible();
+    await splitPane.getByRole("button", { name: "细纲" }).click();
+    await expect(splitPane.getByText(/Beat 1/)).toBeVisible();
+    await splitPane.getByRole("button", { name: "世界观" }).click();
+    await expect(splitPane.getByText(/冷链与精密器件/)).toBeVisible();
+    await splitPane.getByRole("button", { name: "关闭分屏对照" }).click();
+    await expect(splitPane).toHaveCount(0);
+
+    // 2. CodeMirror 6 In-Chapter Find & Replace bar (replace all)
+    await page.getByRole("button", { name: "手改" }).click();
+    const cmWrapper = page.getByTestId("novel-codemirror-wrapper");
+    await cmWrapper.getByRole("button", { name: /查找替换/ }).click();
+    const findBar = page.getByTestId("cm-find-replace-bar");
+    await expect(findBar).toBeVisible();
+    await findBar.getByTestId("cm-find-input").fill("海风");
+    await expect(findBar.getByTestId("cm-find-count")).not.toHaveText("0 结果");
+    await findBar.getByRole("button", { name: "替换", exact: true }).click();
+    await findBar.getByTestId("cm-replace-input").fill("咸涩北风");
+    await findBar.getByRole("button", { name: /全部替换/ }).click();
+    await expect(cmWrapper.locator(".cm-content")).toContainText("咸涩北风");
+    await findBar.getByRole("button", { name: "关闭查找替换栏" }).click();
+    await expect(findBar).toHaveCount(0);
+    // Exit manual editing so we inspect prose updates cleanly below
+    await page.getByRole("button", { name: "取消编辑" }).click();
+
+    // 3. Focus Mode toggles both Left TOC & Right Dock off and restores them on exit
+    await expect(page.getByTestId("ide-left-resizer")).toBeVisible();
+    await expect(page.getByTestId("ide-right-resizer")).toBeVisible();
+    await page.getByTestId("toolbar-focus-btn").click();
+    await expect(page.getByTestId("ide-right-dock")).toHaveCount(0);
+    await page.getByTestId("toolbar-focus-btn").click();
+    await expect(page.getByTestId("ide-right-dock")).toBeVisible();
+
+    // 4. Multi-chapter coordinated refactor in Agent mode -> batch apply & atomic undo
+    const chatPanel = page.getByTestId("ide-chat-panel");
+    await chatPanel.getByRole("button", { name: "Agent", exact: true }).click();
+    const composer = chatPanel.locator("textarea");
+    await composer.fill("请跨章统一润色第1章和第2章首段的雾港海风意象");
+    await chatPanel.getByRole("button", { name: "发送" }).click();
+
+    await expect(chatPanel.getByTestId("multi-chapter-proposal-list")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(chatPanel.getByText(/跨章联动 · 2 章/)).toBeVisible();
+
+    await chatPanel.getByRole("button", { name: /批量应用/ }).click();
+    await expect(page.locator("article").getByText(/第2章第1段【跨章联动版】/)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText(/已批量应用跨章联动修改（共 2 章）/)).toBeVisible();
+
+    // Atomic rollback restores both chapters
+    await chatPanel.getByRole("button", { name: "撤销本次修改" }).click();
+    await expect(page.getByText(/已整批撤销跨章联动修改（恢复 2 章/)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.locator("article").getByText(/【跨章联动版】/)).toHaveCount(0);
+
+    // Return shared fixture reading progress cleanly to Chapter 1 for downstream specs
+    await page
+      .locator("#reader-toc-sidebar")
+      .getByRole("button", { name: /第1章\s*三箱轴承/ })
+      .click();
+    await expect(page.getByRole("heading", { name: /第1章 三箱轴承/ })).toBeVisible();
+  });
 });

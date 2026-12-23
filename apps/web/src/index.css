@@ -158,3 +158,13 @@
   vertical-align: middle;
   cursor: pointer;
 }
+
+.cm-search-match {
+  background-color: rgba(250, 204, 21, 0.32);
+  border-radius: 2px;
+}
+
+.cm-search-match-active {
+  background-color: rgba(245, 158, 11, 0.62);
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.85);
+}

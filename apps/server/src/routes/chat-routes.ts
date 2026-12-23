@@ -322,6 +322,7 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
         proposal: applied.proposal,
         checkpoint: applied.checkpoint,
         updatedChapter: applied.updatedChapter,
+        updatedChapters: applied.updatedChapters,
       });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);

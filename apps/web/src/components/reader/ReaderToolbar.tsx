@@ -2,6 +2,7 @@ import {
   Bot,
   CheckCircle2,
   CloudDownload,
+  Columns2,
   Compass,
   Edit3,
   GitCompareArrows,
@@ -9,6 +10,8 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
+  Maximize2,
+  Minimize2,
   Moon,
   PanelLeftOpen,
   PanelRightOpen,
@@ -43,6 +46,8 @@ export interface ReaderToolbarProps {
   theme: ReadingTheme;
   rightPaneOpen: boolean;
   rightPaneTab: "chat" | "state";
+  splitPaneOpen: boolean;
+  focusMode: boolean;
   showReviseBox: boolean;
   showInspector: boolean;
   consistencyChecking: boolean;
@@ -58,6 +63,8 @@ export interface ReaderToolbarProps {
   onThemeChange: (t: ReadingTheme) => void;
   onOpenBriefing?: () => void;
   onToggleRightPane: (tab: "chat" | "state") => void;
+  onToggleSplitPane: () => void;
+  onToggleFocusMode: () => void;
   onToggleReviseBox: () => void;
   onToggleEditing: () => void;
   onToggleInspector: () => void;
@@ -82,6 +89,8 @@ export function ReaderToolbar({
   theme,
   rightPaneOpen,
   rightPaneTab,
+  splitPaneOpen,
+  focusMode,
   showReviseBox,
   showInspector,
   consistencyChecking,
@@ -97,6 +106,8 @@ export function ReaderToolbar({
   onThemeChange,
   onOpenBriefing,
   onToggleRightPane,
+  onToggleSplitPane,
+  onToggleFocusMode,
   onToggleReviseBox,
   onToggleEditing,
   onToggleInspector,
@@ -290,6 +301,36 @@ export function ReaderToolbar({
                 <span className="hidden sm:inline">态势</span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-testid="toolbar-split-btn"
+              onClick={onToggleSplitPane}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${palette.border} ${
+                splitPaneOpen ? "border-amber-600 bg-amber-600 text-white" : ""
+              }`}
+              title="开启/关闭双栏分屏对照（边看前章/细纲/世界观边写当前章）"
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">分屏</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toolbar-focus-btn"
+              onClick={onToggleFocusMode}
+              className={`hidden items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium lg:inline-flex ${palette.border} ${
+                focusMode ? "border-stone-900 bg-stone-900 text-white" : ""
+              }`}
+              title="专注写作模式：一键隐藏左右边栏 (⌘⇧F / Ctrl+Shift+F)"
+            >
+              {focusMode ? (
+                <Minimize2 className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden xl:inline">{focusMode ? "退出专注" : "专注"}</span>
+            </button>
 
             <button
               type="button"

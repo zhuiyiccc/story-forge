@@ -15,7 +15,7 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
-import { AtSign, Loader2, Sparkles, Wand2 } from "lucide-react";
+import { AtSign, Loader2, Search, Sparkles, Wand2 } from "lucide-react";
 import { api } from "../../api";
 import type {
   ChatProposal,
@@ -36,17 +36,21 @@ import {
   createGhostTextField,
   createInlineDiffField,
   createParagraphGutter,
+  createSearchHighlightField,
   setFlashRangeEffect,
   setGhostTextEffect,
   setInlineDiffsEffect,
+  setSearchMatchesEffect,
   type CmdKPreviewState,
   type InlineDiffEntry,
 } from "./editor/cmExtensions";
 import { CmdKCommandBar } from "./editor/CmdKCommandBar";
+import { FindReplaceBar } from "./editor/FindReplaceBar";
 
 export interface NovelCodeMirrorEditorHandle {
   jumpToParagraph: (paragraphIndex: number) => void;
   openCmdK: () => void;
+  openFindReplace: (showReplace?: boolean) => void;
   focus: () => void;
 }
 
@@ -133,6 +137,37 @@ export const NovelCodeMirrorEditor = forwardRef<
   const ghostSeqRef = useRef(0);
   const ghostStateRef = useRef<{ pos: number; text: string } | null>(null);
   const cmdKInputRef = useRef<HTMLInputElement | null>(null);
+
+  // In-chapter Find & Replace state (Cmd+F / Cmd+H)
+  const [findOpen, setFindOpen] = useState(false);
+  const [findShowReplace, setFindShowReplace] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceText, setReplaceText] = useState("");
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openFindReplaceFromEditor = useCallback((showReplace = false) => {
+    const view = viewRef.current;
+    if (view) {
+      const sel = view.state.selection.main;
+      if (sel.to > sel.from && sel.to - sel.from <= 120) {
+        const selected = view.state.doc.sliceString(sel.from, sel.to);
+        if (!selected.includes("\n")) {
+          setFindQuery(selected);
+        }
+      }
+    }
+    setFindOpen(true);
+    if (showReplace) setFindShowReplace(true);
+    window.setTimeout(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    }, 20);
+  }, []);
+
+  const openFindRef = useRef(openFindReplaceFromEditor);
+  openFindRef.current = openFindReplaceFromEditor;
 
   const acceptGhostText = useCallback((): boolean => {
     const view = viewRef.current;
@@ -340,6 +375,7 @@ export const NovelCodeMirrorEditor = forwardRef<
         createInlineDiffField(diffCallbacksRef),
         createFlashField(),
         createGhostTextField(ghostStateRef, acceptGhostRef),
+        createSearchHighlightField(),
         cmPlaceholder(placeholder),
         themeCompartmentRef.current.of(buildEditorTheme(theme, fontSize)),
         keymap.of([
@@ -362,6 +398,20 @@ export const NovelCodeMirrorEditor = forwardRef<
             },
           },
           {
+            key: "Mod-f",
+            run: () => {
+              openFindRef.current(false);
+              return true;
+            },
+          },
+          {
+            key: "Mod-h",
+            run: () => {
+              openFindRef.current(true);
+              return true;
+            },
+          },
+          {
             key: "Mod-k",
             run: () => {
               openCmdKRef.current();
@@ -376,6 +426,7 @@ export const NovelCodeMirrorEditor = forwardRef<
                 view.dispatch({ effects: setGhostTextEffect.of(null) });
                 return true;
               }
+              setFindOpen(false);
               setCmdKOpen(false);
               setCmdKPreview(null);
               return false;
@@ -474,29 +525,48 @@ export const NovelCodeMirrorEditor = forwardRef<
     }
     if (chapterNumber) {
       for (const prop of pendingProposals) {
+        if (prop.status !== "pending") continue;
         if (
-          prop.status !== "pending" ||
-          prop.payload.target !== "chapter" ||
-          prop.payload.chapterNumber !== chapterNumber
+          prop.payload.target === "chapter" &&
+          prop.payload.chapterNumber === chapterNumber
         ) {
-          continue;
-        }
-        for (const hunk of prop.payload.hunks) {
-          const range = locateHunkRange(value, hunk);
-          list.push({
-            key: `${prop.id}_${hunk.id}`,
-            source: "proposal",
-            proposalId: prop.id,
-            hunkId: hunk.id,
-            label: `AI 提案 · P${hunk.paragraphStart + 1}${hunk.paragraphEnd > hunk.paragraphStart ? `–P${hunk.paragraphEnd + 1}` : ""} · ${prop.summary}`,
-            reason: hunk.reason,
-            mode: hunk.mode,
-            from: range.from,
-            to: range.to,
-            anchorPos: range.anchorPos,
-            afterText: hunk.afterText,
-            busy: proposalBusyId === prop.id,
-          });
+          for (const hunk of prop.payload.hunks) {
+            const range = locateHunkRange(value, hunk);
+            list.push({
+              key: `${prop.id}_${hunk.id}`,
+              source: "proposal",
+              proposalId: prop.id,
+              hunkId: hunk.id,
+              label: `AI 提案 · P${hunk.paragraphStart + 1}${hunk.paragraphEnd > hunk.paragraphStart ? `–P${hunk.paragraphEnd + 1}` : ""} · ${prop.summary}`,
+              reason: hunk.reason,
+              mode: hunk.mode,
+              from: range.from,
+              to: range.to,
+              anchorPos: range.anchorPos,
+              afterText: hunk.afterText,
+              busy: proposalBusyId === prop.id,
+            });
+          }
+        } else if (prop.payload.target === "multi_chapter") {
+          const chEntry = prop.payload.chapters.find((c) => c.chapterNumber === chapterNumber);
+          if (!chEntry) continue;
+          for (const hunk of chEntry.hunks) {
+            const range = locateHunkRange(value, hunk);
+            list.push({
+              key: `${prop.id}_${hunk.id}`,
+              source: "proposal",
+              proposalId: prop.id,
+              hunkId: hunk.id,
+              label: `跨章提案 · P${hunk.paragraphStart + 1}${hunk.paragraphEnd > hunk.paragraphStart ? `–P${hunk.paragraphEnd + 1}` : ""} · ${prop.summary}`,
+              reason: hunk.reason,
+              mode: hunk.mode,
+              from: range.from,
+              to: range.to,
+              anchorPos: range.anchorPos,
+              afterText: hunk.afterText,
+              busy: proposalBusyId === prop.id,
+            });
+          }
         }
       }
     }
@@ -508,6 +578,82 @@ export const NovelCodeMirrorEditor = forwardRef<
     if (!view) return;
     view.dispatch({ effects: setInlineDiffsEffect.of(inlineDiffEntries) });
   }, [inlineDiffEntries]);
+
+  // Compute & highlight in-chapter Find & Replace matches
+  const searchMatches = useMemo<Array<{ from: number; to: number }>>(() => {
+    if (!findOpen || !findQuery) return [];
+    const haystack = findCaseSensitive ? value : value.toLowerCase();
+    const needle = findCaseSensitive ? findQuery : findQuery.toLowerCase();
+    if (!needle) return [];
+    const results: Array<{ from: number; to: number }> = [];
+    let pos = 0;
+    while (pos <= haystack.length - needle.length) {
+      const idx = haystack.indexOf(needle, pos);
+      if (idx === -1) break;
+      results.push({ from: idx, to: idx + needle.length });
+      pos = idx + Math.max(1, needle.length);
+      if (results.length >= 2000) break;
+    }
+    return results;
+  }, [findOpen, findQuery, findCaseSensitive, value]);
+
+  const safeActiveMatchIdx =
+    searchMatches.length === 0 ? 0 : Math.min(activeMatchIdx, searchMatches.length - 1);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!findOpen || searchMatches.length === 0) {
+      view.dispatch({ effects: setSearchMatchesEffect.of(null) });
+      return;
+    }
+    view.dispatch({
+      effects: setSearchMatchesEffect.of({
+        matches: searchMatches,
+        activeIndex: safeActiveMatchIdx,
+      }),
+    });
+  }, [findOpen, searchMatches, safeActiveMatchIdx]);
+
+  const jumpToSearchMatch = useCallback(
+    (nextIndex: number) => {
+      if (searchMatches.length === 0) return;
+      const wrapped = ((nextIndex % searchMatches.length) + searchMatches.length) % searchMatches.length;
+      setActiveMatchIdx(wrapped);
+      const target = searchMatches[wrapped];
+      const view = viewRef.current;
+      if (target && view) {
+        view.dispatch({
+          selection: { anchor: target.from, head: target.to },
+          effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+        });
+      }
+    },
+    [searchMatches],
+  );
+
+  const handleReplaceCurrentMatch = useCallback(() => {
+    const view = viewRef.current;
+    const target = searchMatches[safeActiveMatchIdx];
+    if (!view || !target) return;
+    view.dispatch({
+      changes: { from: target.from, to: target.to, insert: replaceText },
+      selection: { anchor: target.from + replaceText.length },
+      effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+    });
+  }, [searchMatches, safeActiveMatchIdx, replaceText]);
+
+  const handleReplaceAllMatches = useCallback(() => {
+    const view = viewRef.current;
+    if (!view || searchMatches.length === 0) return;
+    const changes = searchMatches.map((m) => ({
+      from: m.from,
+      to: m.to,
+      insert: replaceText,
+    }));
+    view.dispatch({ changes });
+    setActiveMatchIdx(0);
+  }, [searchMatches, replaceText]);
 
   useImperativeHandle(
     ref,
@@ -533,11 +679,14 @@ export const NovelCodeMirrorEditor = forwardRef<
       openCmdK() {
         openCmdKFromEditor();
       },
+      openFindReplace(showReplace = false) {
+        openFindReplaceFromEditor(showReplace);
+      },
       focus() {
         viewRef.current?.focus();
       },
     }),
-    [openCmdKFromEditor],
+    [openCmdKFromEditor, openFindReplaceFromEditor],
   );
 
   const handleMentionCurrentSelection = () => {
@@ -607,6 +756,15 @@ export const NovelCodeMirrorEditor = forwardRef<
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openFindReplaceFromEditor(false)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-medium transition hover:border-amber-400 hover:bg-amber-500/10 ${palette.border}`}
+            title="章内查找与替换（⌘F 查找 / ⌘H 替换）"
+          >
+            <Search className="h-3 w-3 text-amber-600" />
+            <span>查找替换</span>
+          </button>
           {chapterNumber && (
             <button
               type="button"
@@ -655,6 +813,35 @@ export const NovelCodeMirrorEditor = forwardRef<
         <div className="border-b border-rose-300/70 bg-rose-500/10 px-3 py-1 text-[11px] text-rose-700">
           行内续写失败：{ghostError}
         </div>
+      )}
+
+      {/* In-Chapter Find & Replace Bar (Cmd+F / Cmd+H) */}
+      {findOpen && (
+        <FindReplaceBar
+          query={findQuery}
+          replaceText={replaceText}
+          caseSensitive={findCaseSensitive}
+          showReplace={findShowReplace}
+          matchCount={searchMatches.length}
+          activeMatchIndex={safeActiveMatchIdx}
+          palette={palette}
+          findInputRef={findInputRef}
+          onChangeQuery={(val) => {
+            setFindQuery(val);
+            setActiveMatchIdx(0);
+          }}
+          onChangeReplaceText={setReplaceText}
+          onToggleCaseSensitive={() => setFindCaseSensitive((v) => !v)}
+          onToggleShowReplace={() => setFindShowReplace((v) => !v)}
+          onPrevMatch={() => jumpToSearchMatch(safeActiveMatchIdx - 1)}
+          onNextMatch={() => jumpToSearchMatch(safeActiveMatchIdx + 1)}
+          onReplaceOne={handleReplaceCurrentMatch}
+          onReplaceAll={handleReplaceAllMatches}
+          onClose={() => {
+            setFindOpen(false);
+            viewRef.current?.focus();
+          }}
+        />
       )}
 
       {/* Cmd+K Floating Inline Rewrite Command Bar */}

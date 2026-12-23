@@ -37,6 +37,8 @@ function summarizeArgs(raw: string): string {
     for (const [k, v] of Object.entries(parsed)) {
       if (k === "hunks" && Array.isArray(v)) {
         parts.push(`hunks: ${v.length} 处`);
+      } else if (k === "edits" && Array.isArray(v)) {
+        parts.push(`edits: ${v.length} 章`);
       } else if (k === "afterText" && typeof v === "string") {
         parts.push(`afterText: ${v.length} 字`);
       } else {
@@ -180,7 +182,8 @@ function buildModeSystemInstruction(mode: ChatMode): string {
 - 提交提案后，用简洁明了的中文概括改了哪几处、为何这样改，提醒作家点击「应用」确认落盘。`;
   }
   return `当前模式：【Agent · 全书协作】
-- 你可以综合调用只读查书工具与写提案工具（propose_chapter_edit / propose_beats_update / propose_memory_update / propose_bible_edit），一次协作完成查前文 + 改正文 + 同步细纲/角色/伏笔/硬事实/导演指令。
+- 你可以综合调用只读查书工具与写提案工具（propose_chapter_edit / propose_multi_chapter_edit / propose_beats_update / propose_memory_update / propose_bible_edit），一次协作完成查前文 + 改正文（单章或跨多章联动）+ 同步细纲/角色/伏笔/硬事实/导演指令。
+- 需要跨多章统一修改人名、称呼、道具或伏笔前后呼应时，优先调用 propose_multi_chapter_edit 一次性提交多章 Diff 队列（支持作家统一审批与整批撤销）。
 - 所有写入类工具均会生成待审批 Diff 提案，绝不会静默覆盖作家手稿。
 - 动手改稿前务必先查证相关章节与设定档案，避免吃书、物品错位或违背人物认知边界。`;
 }

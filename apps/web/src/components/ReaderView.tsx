@@ -46,6 +46,7 @@ import { NewChapterComposer } from "./reader/NewChapterComposer";
 import { ChapterProseContent } from "./reader/ChapterProseContent";
 import { OfflineUncachedNotice } from "./reader/OfflineUncachedNotice";
 import { IdeRightCopilotDock } from "./reader/IdeRightCopilotDock";
+import { IdeSplitReferencePane } from "./reader/IdeSplitReferencePane";
 import { ReaderModalsHost } from "./reader/ReaderModalsHost";
 import { useReadingProgressTracker } from "./reader/useReadingProgressTracker";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
@@ -126,6 +127,25 @@ export function ReaderView({
     }
   });
   const [rightPaneTab, setRightPaneTab] = useState<"chat" | "state">("chat");
+  const [splitPaneOpen, setSplitPaneOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const preFocusLayoutRef = useRef<{ toc: boolean; right: boolean } | null>(null);
+  const [leftTocWidth, setLeftTocWidth] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem("sf_toc_width"));
+      return Number.isFinite(v) && v >= 200 && v <= 420 ? v : 256;
+    } catch {
+      return 256;
+    }
+  });
+  const [rightDockWidth, setRightDockWidth] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem("sf_ide_right_width"));
+      return Number.isFinite(v) && v >= 300 && v <= 560 ? v : 390;
+    } catch {
+      return 390;
+    }
+  });
   const [stateSidebarNonce, setStateSidebarNonce] = useState(0);
   const [docRefreshNonce, setDocRefreshNonce] = useState(0);
   const [chatInjection, setChatInjection] = useState<IncomingChatInjection | null>(null);
@@ -329,6 +349,7 @@ export function ReaderView({
 
   const toggleRightPane = useCallback(
     (preferredTab?: "chat" | "state") => {
+      if (focusMode) setFocusMode(false);
       setRightPaneOpen((prev) => {
         if (preferredTab && prev && rightPaneTab !== preferredTab) {
           setRightPaneTab(preferredTab);
@@ -346,8 +367,98 @@ export function ReaderView({
         return next;
       });
     },
-    [rightPaneTab],
+    [rightPaneTab, focusMode],
   );
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      if (!prev) {
+        preFocusLayoutRef.current = { toc: showTocDesktop, right: rightPaneOpen };
+        setShowTocDesktop(false);
+        setRightPaneOpen(false);
+        return true;
+      }
+      const saved = preFocusLayoutRef.current;
+      if (saved) {
+        setShowTocDesktop(saved.toc);
+        setRightPaneOpen(saved.right);
+      } else {
+        setShowTocDesktop(true);
+      }
+      return false;
+    });
+  }, [showTocDesktop, rightPaneOpen]);
+
+  const startResizeLeftToc = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = leftTocWidth;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
+        setLeftTocWidth(next);
+      };
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        const finalW = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
+        try {
+          localStorage.setItem("sf_toc_width", String(Math.round(finalW)));
+        } catch {
+          // ignore
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [leftTocWidth],
+  );
+
+  const startResizeRightDock = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = rightDockWidth;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.max(300, Math.min(560, startW + (startX - ev.clientX)));
+        setRightDockWidth(next);
+      };
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        const finalW = Math.max(300, Math.min(560, startW + (startX - ev.clientX)));
+        try {
+          localStorage.setItem("sf_ide_right_width", String(Math.round(finalW)));
+        } catch {
+          // ignore
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [rightDockWidth],
+  );
+
+  // Warn before closing tab if there are unsaved chapter or project doc edits
+  useEffect(() => {
+    if (!isEditDirty && dirtyTabIds.size === 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isEditDirty, dirtyTabIds.size]);
 
   // Keep workspace tabs synced with selected chapter & novel switch
   useEffect(() => {
@@ -516,12 +627,20 @@ export function ReaderView({
     [selectedChapter, onSelectChapter],
   );
 
-  // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel
+  // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel, Cmd+Shift+F Focus Mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowSearchModal(true);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f"
+      ) {
+        e.preventDefault();
+        if (!isOffline) toggleFocusMode();
       } else if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -546,7 +665,7 @@ export function ReaderView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleTocDesktop, toggleRightPane, isOffline]);
+  }, [toggleTocDesktop, toggleRightPane, toggleFocusMode, isOffline]);
 
   const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
   const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] ?? null : null;
@@ -927,6 +1046,7 @@ export function ReaderView({
         selectedChapter={selectedChapter}
         maxChapterRead={maxChapterRead}
         showTocDesktop={showTocDesktop}
+        widthPx={leftTocWidth}
         isOffline={isOffline}
         cachedChapterSet={cachedChapterSet}
         palette={palette}
@@ -939,6 +1059,15 @@ export function ReaderView({
           navigateToChapter(num, chTitle);
         }}
         onCreateChapter={openNewChapterComposer}
+        onResizeStart={startResizeLeftToc}
+        onResetWidth={() => {
+          setLeftTocWidth(256);
+          try {
+            localStorage.setItem("sf_toc_width", "256");
+          } catch {
+            // ignore
+          }
+        }}
       />
 
       {/* Main Reading Area */}
@@ -961,6 +1090,8 @@ export function ReaderView({
           theme={theme}
           rightPaneOpen={rightPaneOpen}
           rightPaneTab={rightPaneTab}
+          splitPaneOpen={splitPaneOpen}
+          focusMode={focusMode}
           showReviseBox={showReviseBox}
           showInspector={showInspector}
           consistencyChecking={consistencyChecking}
@@ -976,6 +1107,8 @@ export function ReaderView({
           onThemeChange={onThemeChange}
           onOpenBriefing={onOpenBriefing}
           onToggleRightPane={toggleRightPane}
+          onToggleSplitPane={() => setSplitPaneOpen((v) => !v)}
+          onToggleFocusMode={toggleFocusMode}
           onToggleReviseBox={() => setShowReviseBox((v) => !v)}
           onToggleEditing={() => {
             setCreatingChapter(false);
@@ -1023,11 +1156,23 @@ export function ReaderView({
             />
           </div>
         ) : (
-          <article
-            className={`mx-auto w-full flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
-              editing ? "max-w-4xl" : "max-w-[72ch]"
-            } ${showAudioBar ? "pb-36" : ""}`}
-          >
+          <div className="flex min-w-0 flex-1 flex-col xl:flex-row">
+            {splitPaneOpen && !isOffline && (
+              <IdeSplitReferencePane
+                slug={slug}
+                chapters={chapters}
+                activeChapterNumber={selectedChapter}
+                palette={palette}
+                refreshNonce={docRefreshNonce}
+                onClose={() => setSplitPaneOpen(false)}
+                onMentionToChat={(ref) => injectToChat({ ref, mode: "edit" })}
+              />
+            )}
+            <article
+              className={`mx-auto w-full min-w-0 flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
+                editing ? "max-w-4xl" : "max-w-[72ch]"
+              } ${showAudioBar ? "pb-36" : ""}`}
+            >
             <ChapterStatusBanners
               palette={palette}
               highlightQuery={highlightQuery}
@@ -1206,7 +1351,8 @@ export function ReaderView({
                 onSelectCachedChapter={(num) => navigateToChapter(num)}
               />
             )}
-          </article>
+            </article>
+          </div>
         )}
 
         {/* Collapsible Bottom 0-Token IDE Diagnostics Bar */}
@@ -1280,12 +1426,22 @@ export function ReaderView({
         showAudioBar={showAudioBar}
         rightPaneOpen={rightPaneOpen}
         rightPaneTab={rightPaneTab}
+        widthPx={rightDockWidth}
         stateSidebarNonce={stateSidebarNonce}
         chatInjection={chatInjection}
         palette={palette}
         chatPanelRef={chatPanelRef}
         onSelectTab={setRightPaneTab}
         onToggleRightPane={toggleRightPane}
+        onResizeStart={startResizeRightDock}
+        onResetWidth={() => {
+          setRightDockWidth(390);
+          try {
+            localStorage.setItem("sf_ide_right_width", "390");
+          } catch {
+            // ignore
+          }
+        }}
         onPendingProposalsChange={handlePendingProposalsChange}
         onInspectProposalInEditor={handleInspectProposalInEditor}
         onAppendContinuation={(text) => {
@@ -1320,6 +1476,28 @@ export function ReaderView({
             } else {
               reloadChapter();
             }
+            setDocRefreshNonce((n) => n + 1);
+            onChapterEdited();
+          } else if (applied.target === "multi_chapter") {
+            const list = applied.updatedChapters ?? [];
+            const activeUpdated = list.find((u) => u.chapterNumber === selectedChapter);
+            if (activeUpdated && detail) {
+              setDetail({
+                ...detail,
+                title: activeUpdated.title,
+                body: activeUpdated.body,
+                hasDiff: true,
+              });
+              setEditTitle(activeUpdated.title);
+              setEditBody(activeUpdated.body);
+              setJustManualSaved(true);
+            } else {
+              reloadChapter();
+            }
+            setDocRefreshNonce((n) => n + 1);
+            setSaveMessage(
+              `已批量应用跨章联动修改（共 ${list.length} 章），可随时在对话卡片中整批一键撤销。`,
+            );
             onChapterEdited();
           } else if (
             applied.target === "world_bible" ||
@@ -1346,7 +1524,28 @@ export function ReaderView({
             } else {
               reloadChapter();
             }
+            setDocRefreshNonce((n) => n + 1);
             setSaveMessage("已从检查点撤销上次 AI 修改，正文与全文索引已恢复。");
+            onChapterEdited();
+          } else if (ckpt.target === "multi_chapter") {
+            const snap = ckpt.multiChapterSnapshots?.find(
+              (s) => s.chapterNumber === selectedChapter,
+            );
+            if (snap && detail) {
+              setDetail({
+                ...detail,
+                title: snap.beforeTitle,
+                body: snap.beforeContent,
+              });
+              setEditTitle(snap.beforeTitle);
+              setEditBody(snap.beforeContent);
+            } else {
+              reloadChapter();
+            }
+            setDocRefreshNonce((n) => n + 1);
+            setSaveMessage(
+              `已整批撤销跨章联动修改（恢复 ${ckpt.multiChapterSnapshots?.length ?? 0} 章正文与全文索引）。`,
+            );
             onChapterEdited();
           } else if (
             ckpt.target === "world_bible" ||

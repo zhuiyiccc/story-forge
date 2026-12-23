@@ -1,0 +1,416 @@
+import {
+  CriticReviewSchema,
+  type BookOutline,
+  type CanonicalFact,
+  type ChapterBeats,
+  type ChapterSummary,
+  type CharacterState,
+  type CriticReview,
+  type EngineEvent,
+  type ForeshadowingItem,
+  type NovelConfig,
+  type NumericResourceEntry,
+  type RunStage,
+  type SagaSummary,
+  type StyleLintReport,
+  type StyleReferenceProfile,
+  type TimelineState,
+  type VolumeOutline,
+  type VolumeSummary,
+  type WorldLedger,
+} from "../../schemas/index.js";
+import type { LLMGateway } from "../../llm/gateway.js";
+import type { NovelRepository } from "../../storage/novel-repository.js";
+import { draftChapter, reviseChapter } from "../../agents/writer.js";
+import { reviewChapter } from "../../agents/critic.js";
+import { lintChapter } from "../../quality/style-linter.js";
+import { countChineseWords } from "../../quality/text-utils.js";
+import type { VolumeClosingContext } from "../closing-mode.js";
+import { STAGE_ORDER, computeCompositeScore } from "./helpers.js";
+
+export interface DraftCriticStageResult {
+  draftBody: string;
+  lintReport: StyleLintReport;
+  criticReview: CriticReview;
+  attemptsUsed: number;
+  warnings: string[];
+}
+
+export async function runDraftLintCriticStage(params: {
+  repo: NovelRepository;
+  gateway: LLMGateway;
+  emit: (event: EngineEvent) => void;
+  persistStage: (
+    chapterNumber: number,
+    stage: RunStage,
+    completedChapters: number,
+    rewriteAttempt?: number,
+  ) => Promise<void>;
+  config: NovelConfig;
+  chapterNumber: number;
+  completedChapters: number;
+  minStageOrder: number;
+  resumeRewriteAttempt?: number;
+  worldBible: string;
+  styleGuide: string;
+  styleReference: StyleReferenceProfile | null;
+  bookOutline: BookOutline;
+  volumeOutline: VolumeOutline;
+  volumeSummaries: VolumeSummary[];
+  sagaSummaries: SagaSummary[];
+  worldLedger: WorldLedger | null | undefined;
+  beats: ChapterBeats;
+  timeline: TimelineState;
+  characters: CharacterState[];
+  featuredNamesOrIdsOverride: string[];
+  relevantForeshadowing: ForeshadowingItem[];
+  canonicalFacts: CanonicalFact[];
+  recentSummaries: ChapterSummary[];
+  previousChapterTail?: string;
+  historyHits: Awaited<ReturnType<NovelRepository["searchHistory"]>>;
+  rollingBanlist: string[];
+  whitelist: string[];
+  recentChapterObjs: Array<{ chapterNumber: number; body: string }>;
+  recentChapterEndings: Array<{ chapterNumber: number; tail: string }>;
+  ledgerBeforeResources: NumericResourceEntry[];
+  ledgerAfterResources: NumericResourceEntry[];
+  closingContext: VolumeClosingContext;
+  directorDirectivesText?: string;
+}): Promise<DraftCriticStageResult> {
+  const {
+    repo,
+    gateway,
+    emit,
+    persistStage,
+    config,
+    chapterNumber,
+    completedChapters,
+    minStageOrder,
+    resumeRewriteAttempt,
+    worldBible,
+    styleGuide,
+    styleReference,
+    bookOutline,
+    volumeOutline,
+    volumeSummaries,
+    sagaSummaries,
+    worldLedger,
+    beats,
+    timeline,
+    characters,
+    featuredNamesOrIdsOverride,
+    relevantForeshadowing,
+    canonicalFacts,
+    recentSummaries,
+    previousChapterTail,
+    historyHits,
+    rollingBanlist,
+    whitelist,
+    recentChapterObjs,
+    recentChapterEndings,
+    ledgerBeforeResources,
+    ledgerAfterResources,
+    closingContext,
+    directorDirectivesText,
+  } = params;
+
+  const warnings: string[] = [];
+  const maxRewrites = config.limits.maxRewritesPerChapter;
+  let draftBody = "";
+  let lintReport!: StyleLintReport;
+  let criticReview!: CriticReview;
+  let attemptsUsed = 0;
+
+  const runLint = (body: string) =>
+    lintChapter({
+      body,
+      styleConfig: config.style,
+      beatCount: beats.beats.length,
+      whitelistEntities: whitelist,
+      rollingBanlist,
+      recentChapters: recentChapterObjs,
+      recentChapterEndings,
+      ledgerBeforeResources,
+      ledgerAfterResources,
+    });
+
+  const cachedDraft = await repo.readTempFile(chapterNumber, "draft.md");
+  const cachedCritic = await repo.readTempFile(chapterNumber, "critic.json");
+
+  if (cachedDraft && cachedCritic && minStageOrder >= STAGE_ORDER.POLISH) {
+    draftBody = cachedDraft;
+    criticReview = CriticReviewSchema.parse(JSON.parse(cachedCritic));
+    lintReport = runLint(draftBody);
+    return { draftBody, lintReport, criticReview, attemptsUsed: 1, warnings };
+  }
+
+  let bestCandidate:
+    | { body: string; lint: StyleLintReport; critic?: CriticReview; score: number }
+    | undefined;
+
+  const requestedResumeAttempt = Math.max(0, Math.min(maxRewrites, resumeRewriteAttempt ?? 0));
+  let startAttempt = 0;
+  if (requestedResumeAttempt > 0 && cachedDraft) {
+    draftBody = cachedDraft;
+    lintReport = runLint(draftBody);
+    if (cachedCritic) {
+      criticReview = CriticReviewSchema.parse(JSON.parse(cachedCritic));
+    }
+    bestCandidate = {
+      body: draftBody,
+      lint: lintReport,
+      critic: criticReview,
+      score: computeCompositeScore(lintReport, criticReview),
+    };
+    startAttempt = requestedResumeAttempt;
+  }
+
+  for (let attempt = startAttempt; attempt <= maxRewrites; attempt++) {
+    attemptsUsed = attempt + 1;
+    await persistStage(chapterNumber, "DRAFT", completedChapters, attempt);
+    emit({ type: "stage_started", chapterNumber, stage: "DRAFT", attempt: attemptsUsed });
+
+    if (attempt === 0 && cachedDraft && minStageOrder > STAGE_ORDER.DRAFT) {
+      draftBody = cachedDraft;
+    } else if (attempt === 0) {
+      let streamedChars = 0;
+      emit({
+        type: "text_stream_start",
+        chapterNumber,
+        stage: "DRAFT",
+        attempt: attemptsUsed,
+        label: `第 ${chapterNumber} 章《${beats.title}》初稿撰稿中`,
+      });
+      try {
+        const drafted = await draftChapter({
+          gateway,
+          worldBible,
+          styleGuide,
+          styleReference,
+          bookOutline,
+          volumeOutline,
+          volumeSummaries,
+          sagaSummaries,
+          worldLedger,
+          beats,
+          timeline,
+          characters,
+          featuredNamesOrIdsOverride,
+          relevantForeshadowing,
+          canonicalFacts,
+          recentSummaries,
+          previousChapterTail,
+          historyHits,
+          rollingBanlist,
+          narrativeMode: config.style.narrativeMode,
+          closingContext,
+          directorDirectivesText,
+          onStreamDelta: (delta, accumulated) => {
+            streamedChars = accumulated.length;
+            emit({
+              type: "text_stream_delta",
+              chapterNumber,
+              stage: "DRAFT",
+              delta,
+              accumulatedChars: accumulated.length,
+            });
+          },
+        });
+        if (drafted.reasoning) {
+          await repo.writeReasoningLog(`writer-ch-${chapterNumber}-a1`, drafted.reasoning);
+        }
+        draftBody = drafted.body;
+      } finally {
+        emit({
+          type: "text_stream_end",
+          chapterNumber,
+          stage: "DRAFT",
+          totalChars: streamedChars,
+        });
+      }
+    } else {
+      let streamedChars = 0;
+      emit({
+        type: "text_stream_start",
+        chapterNumber,
+        stage: "DRAFT",
+        attempt: attemptsUsed,
+        label: `第 ${chapterNumber} 章《${beats.title}》返工重写中 (第 ${attemptsUsed} 稿)`,
+      });
+      try {
+        const revised = await reviseChapter({
+          gateway,
+          worldBible,
+          styleGuide,
+          styleReference,
+          bookOutline,
+          volumeOutline,
+          volumeSummaries,
+          sagaSummaries,
+          worldLedger,
+          beats,
+          timeline,
+          characters,
+          featuredNamesOrIdsOverride,
+          relevantForeshadowing,
+          canonicalFacts,
+          recentSummaries,
+          previousChapterTail,
+          historyHits,
+          rollingBanlist,
+          previousDraft: draftBody,
+          lintReport,
+          criticReview,
+          narrativeMode: config.style.narrativeMode,
+          closingContext,
+          directorDirectivesText,
+          onStreamDelta: (delta, accumulated) => {
+            streamedChars = accumulated.length;
+            emit({
+              type: "text_stream_delta",
+              chapterNumber,
+              stage: "DRAFT",
+              delta,
+              accumulatedChars: accumulated.length,
+            });
+          },
+        });
+        if (revised.reasoning) {
+          await repo.writeReasoningLog(
+            `writer-revise-ch-${chapterNumber}-a${attemptsUsed}`,
+            revised.reasoning,
+          );
+        }
+        draftBody = revised.body;
+      } finally {
+        emit({
+          type: "text_stream_end",
+          chapterNumber,
+          stage: "DRAFT",
+          totalChars: streamedChars,
+        });
+      }
+    }
+
+    await repo.writeTempFile(chapterNumber, "draft.md", draftBody);
+    emit({
+      type: "stage_completed",
+      chapterNumber,
+      stage: "DRAFT",
+      detail: `${countChineseWords(draftBody)} 字 (attempt ${attemptsUsed})`,
+    });
+
+    // 4. 0-Token Bidirectional StyleLinter
+    await persistStage(chapterNumber, "LINT", completedChapters, attempt);
+    emit({ type: "stage_started", chapterNumber, stage: "LINT", attempt: attemptsUsed });
+    lintReport = runLint(draftBody);
+    emit({
+      type: "lint_completed",
+      chapterNumber,
+      phase: "draft",
+      report: lintReport,
+    });
+
+    if (lintReport.verdict === "HARD_FAIL" && attempt < maxRewrites) {
+      const candidateScore = computeCompositeScore(lintReport);
+      if (!bestCandidate || candidateScore > bestCandidate.score) {
+        bestCandidate = { body: draftBody, lint: lintReport, score: candidateScore };
+      }
+      continue;
+    }
+
+    // 5. Critic LLM Review
+    await persistStage(chapterNumber, "CRITIC", completedChapters, attempt);
+    emit({ type: "stage_started", chapterNumber, stage: "CRITIC", attempt: attemptsUsed });
+    const reviewed = await reviewChapter({
+      gateway,
+      worldBible,
+      styleGuide,
+      styleReference,
+      bookOutline,
+      volumeOutline,
+      volumeSummaries,
+      sagaSummaries,
+      worldLedger,
+      beats,
+      timeline,
+      characters,
+      featuredNamesOrIdsOverride,
+      relevantForeshadowing,
+      canonicalFacts,
+      recentSummaries,
+      previousChapterTail,
+      historyHits,
+      draftBody,
+      lintReport,
+      narrativeMode: config.style.narrativeMode,
+      closingContext,
+      directorDirectivesText,
+    });
+    if (reviewed.reasoning) {
+      await repo.writeReasoningLog(
+        `critic-ch-${chapterNumber}-a${attemptsUsed}`,
+        reviewed.reasoning,
+      );
+    }
+    criticReview = reviewed.review;
+    await repo.writeTempFile(chapterNumber, "critic.json", JSON.stringify(criticReview, null, 2));
+    emit({ type: "critic_completed", chapterNumber, review: criticReview });
+
+    const composite = computeCompositeScore(lintReport, criticReview);
+    if (!bestCandidate || composite >= bestCandidate.score) {
+      bestCandidate = {
+        body: draftBody,
+        lint: lintReport,
+        critic: criticReview,
+        score: composite,
+      };
+    }
+
+    const criticalErrors = criticReview.continuityErrors.filter((e) => e.severity === "critical");
+    const jumpOrRiddleCount = (criticReview.engagementIssues ?? []).filter(
+      (e) => e.type === "unexplained_jump" || e.type === "riddle_speak",
+    ).length;
+    const hasSevereReadabilityFailure =
+      (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 75) ||
+      (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < 70) ||
+      (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam") ||
+      jumpOrRiddleCount >= 2;
+
+    const canRouteLocalCriticalToLineEditor =
+      !criticReview.pass &&
+      !hasSevereReadabilityFailure &&
+      lintReport.verdict !== "HARD_FAIL" &&
+      criticReview.beatCoverage.missingBeats.length === 0 &&
+      criticReview.overallScore >= 82 &&
+      criticalErrors.length <= 1 &&
+      criticReview.oocIssues.length <= 2 &&
+      /不必整章重写|不做整章重写|不必回炉重写|留给\s*LineEditor|定点(?:手术|返工)/.test(
+        criticReview.revisionInstructions,
+      );
+
+    const hasCriticalLogicError =
+      !criticReview.pass ||
+      criticalErrors.length > 0 ||
+      criticReview.beatCoverage.missingBeats.length > 0 ||
+      hasSevereReadabilityFailure;
+
+    if (
+      (!hasCriticalLogicError && lintReport.verdict !== "HARD_FAIL") ||
+      canRouteLocalCriticalToLineEditor
+    ) {
+      break;
+    }
+
+    if (attempt === maxRewrites && bestCandidate) {
+      draftBody = bestCandidate.body;
+      lintReport = bestCandidate.lint;
+      if (bestCandidate.critic) criticReview = bestCandidate.critic;
+      const warnMsg = `第 ${chapterNumber} 章达到最大重写上限 (${maxRewrites + 1} 次)，已择优放行（Linter=${lintReport.score}, Critic=${criticReview.overallScore}, Naturalness=${criticReview.naturalnessScore}）`;
+      warnings.push(warnMsg);
+      emit({ type: "warning", chapterNumber, message: warnMsg });
+    }
+  }
+
+  return { draftBody, lintReport, criticReview, attemptsUsed, warnings };
+}

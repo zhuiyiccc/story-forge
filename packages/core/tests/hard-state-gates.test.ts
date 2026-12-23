@@ -580,6 +580,93 @@ describe("Hard Fact & State-Machine Gates", () => {
     );
     expect(cleanLiquidationPass.success).toBe(true);
 
+    // 5b. Prompt-suggested exit words (溃败 / 逐出 / 撤换 / 斩杀 / 落幕) & action-level exit all PASS!
+    for (const exitPhrase of [
+      "哈尔兰全线溃败",
+      "哈尔兰被逐出灰炉镇",
+      "哈尔兰被大执事当场撤换",
+      "卢卡正面斩杀哈尔兰",
+      "哈尔兰彻底落幕",
+    ]) {
+      const promptWordPass = gateSchema.safeParse(
+        makeBaseBeats({
+          resolutionType: "force_suppression",
+          featuredCharacters: ["char_luka", "char_harlan"],
+          retiredAntagonistIds: ["char_harlan"],
+          payoffPoint: exitPhrase,
+        }),
+      );
+      expect(promptWordPass.success, `should pass for "${exitPhrase}"`).toBe(true);
+    }
+
+    // 5c. Removing `must_retire` villain from featuredCharacters & beats[].characters passes even if mentioned as background context in coreConflict/action!
+    const offstageMentionPass = gateSchema.safeParse(
+      makeBaseBeats({
+        resolutionType: "tactical_trap",
+        featuredCharacters: ["char_luka"],
+        coreConflict: "卢卡绕开哈尔兰留下的旧部眼线，直取城东新据点",
+        beats: [
+          {
+            order: 1,
+            sceneLocation: "城东旧巷",
+            characters: ["卢卡"],
+            action: "清点哈尔兰此前留下的暗哨布防图并转向新目标",
+            delta: "拿到进入王都商会的线索",
+          },
+          {
+            order: 2,
+            sceneLocation: "商会外院",
+            characters: ["卢卡"],
+            action: "设局截停新任管事的马车",
+            delta: "切入更高层级的新矛盾",
+          },
+          {
+            order: 3,
+            sceneLocation: "夜巷",
+            characters: ["卢卡"],
+            action: "与线人汇合确认下一步路线",
+            delta: "据点转移完成",
+          },
+        ],
+      }),
+    );
+    expect(offstageMentionPass.success).toBe(true);
+
+    // 5d. Villain still listed in beats[].characters without retiredAntagonistIds -> rejected with pinpointed message!
+    const beatCharLeakFail = gateSchema.safeParse(
+      makeBaseBeats({
+        resolutionType: "force_suppression",
+        featuredCharacters: ["char_luka"],
+        beats: [
+          {
+            order: 1,
+            sceneLocation: "镇口大路",
+            characters: ["卢卡", "哈尔兰"],
+            action: "双方在镇口当街正面交锋",
+            delta: "逼退对方夺回主动权",
+          },
+          {
+            order: 2,
+            sceneLocation: "镇口大路",
+            characters: ["卢卡"],
+            action: "迅速清扫战场并回收铁炉",
+            delta: "夺回铁炉并稳住局势",
+          },
+          {
+            order: 3,
+            sceneLocation: "铁匠铺内",
+            characters: ["卢卡"],
+            action: "清点伤员并加固铁匠铺防线",
+            delta: "稳住铁匠铺外围防线",
+          },
+        ],
+      }),
+    );
+    expect(beatCharLeakFail.success).toBe(false);
+    if (!beatCharLeakFail.success) {
+      expect(beatCharLeakFail.error.issues[0]?.message).toContain("beats[].characters");
+    }
+
     // 6. Explicit user DirectorNote override unlocks cooldown & villain retirement gate cleanly
     const overrideSchema = buildOutlinerGateSchema({
       cooldownLockedResolutionTypes: locked,

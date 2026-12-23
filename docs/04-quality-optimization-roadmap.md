@@ -134,3 +134,8 @@
      - **CodeMirror 6 内核与行内 Copilot 体验**：升级正文编辑为 CodeMirror 6，提供 `P1..Pn` 段落号槽、中文 IME 保护、650ms 防抖 0-Token 实时波浪线与悬停「AI 修复」、正文内 Inline Diff 逐块审批、`⌘K` 光标行内改写、`Alt+\` / `Tab` 灰色续写（Ghost Text）及对话框 `/` 斜杠命令联动 7-Agent 流水线。
 12. **v0.12.1（已完成）**：
    - **彻底清理 Architect / 工具描述与全栈 UI 残留诱导术语**：将 Architect 开书 Schema 字段 `initialWorldLedger` 升级为中性的 `initialWorldState`（后端向后兼容旧键），清理提案/分卷指令及全部 IDE Agent 工具描述中的账本/账目/代价/清算措辞并纳入防回退单测；全栈前端/服务端/CLI 文案统一升级为贴合作家直觉的术语（`设定与档案`、`活世界与势力格局`、`核心数值资源状态`、`硬事实档案`、`伏笔追踪`、`设定冲突`）。
+13. **v0.13.0（已完成）**：
+   - **架构模块化重构**：拆分 `orchestrator.ts`、`chat-tools.ts`、`ReaderView.tsx`、`IdeChatPanel.tsx`、`ModelSettingsModal.tsx`、`RunConsoleView.tsx` 与 `NovelCodeMirrorEditor.tsx` 职责边界，降低超大文件维护复杂度；
+   - **Novel IDE Phase 4 专业写作体验**：新增 CodeMirror 6 章内查找与批量替换（`⌘F / ⌘H`）、双栏分屏对照、专注写作模式（`⌘⇧F`）、左右栏拖拽调宽与持久化、未保存草稿 `beforeunload` 保护，以及支持多章批量审批与原子检查点回滚的 `propose_multi_chapter_edit` 跨章联动改稿工具；
+   - **出版与网文投稿导出（`.docx` + `webnovel`）**：纯 Node 零依赖 OOXML `.docx` 生成器（中文宋体、首行缩进、分卷分页、XML 安全转义与 Markdown 清理）及网文投稿 TXT 排版，打通 Core / CLI / Server / Web 阅读器目录一键导出；
+   - **可视化分卷剧情板、伏笔生命周期时间轴与 Eval 2.0**：扩展 0-Token `evaluateNovelRepository` 增加角色对白声线区分度评分（0–100）、单角声线画像与全书戏份出场分布分析，并在「设定与档案」落地「剧情板与伏笔轴」一站式可视化视图。

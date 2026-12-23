@@ -6,16 +6,21 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.12.1 质量、超长篇架构、状态机硬门禁、全链路模式解耦、作家中心共创台与 AI 原生小说 IDE 演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.13.0 质量、超长篇架构、状态机硬门禁、全链路模式解耦、作家中心共创台、AI 原生小说 IDE 与出版/剧情板/Eval 2.0 演进记录）
 
 ---
 
-## 核心能力（v0.12.1）
+## 核心能力（v0.13.0）
 
-- **AI 原生三栏小说 IDE（Novel IDE · v0.12.0–v0.12.1）**：
-  - **三栏写作工作区 & 多标签文档**：左栏升级为项目文档树（`world.md`、`style-guide.md`、单章细纲 + 卷章折叠目录），中栏支持多标签页同时切换多章正文与设定文档，底部内置可折叠 **0-Token 实时诊断栏（StyleLinter + 设定一致性冲突合并体检）**，右栏合并为常驻可折叠的 **`AI 对话 | 实时态势`** 双切页副驾驶面板（`⌘J / Ctrl+J` 快捷键；移动端/窄屏提供右下角悬浮「AI 副驾驶」抽屉入口）。
-  - **流式 Tool Calling AI 对话 & 全提案审批回滚**：支持 `Ask（只读查书）/ Edit（精修提案）/ Agent（全书协作）` 三模式、对话栏顶部快捷模型切换（兼容旧项目零迁移配置，不支持 Function Calling 的节点自动平滑降级）、`@` 智能提及挂载章节/选区/人物/势力/伏笔/硬事实/大纲，AI 可主动调用 SQLite FTS5 与设定档案工具查证前文防吃书；所有正文与设定修改全部走**红绿 Diff 提案审批**（支持正文多块部分勾选），落盘前自动建检查点（`ChatCheckpoint`）支持一键无损撤销。
-  - **CodeMirror 6 编辑器内核 · 实时波浪线 · 正文内 Inline Diff · `⌘K` 行内改写 · `Tab` 灰色续写**：正文编辑全面升级为 CodeMirror 6，提供 `P1..Pn` 段落号槽、中文 IME 保护、650ms 防抖 **0-Token 红/黄波浪线与悬停一键「AI 修复」**、正文内 Cursor 风格红删绿增 **Inline Diff 逐块 `接受此块 / 拒绝`**、`⌘K` 光标行内改写浮层（支持未保存草稿）、以及 `Alt+\` 触发 / `Tab` 采纳的光标处灰色续写（Ghost Text）。
+- **出版级导出、可视化剧情板与 Eval 2.0（v0.13.0 新增）**：
+  - **纯 Node 零依赖 Word（`.docx`）与网文平台投稿导出（`webnovel`）**：支持一键导出符合中文出版排版的 OOXML `.docx` 手稿（宋体、首行缩进、封面简介、分卷/分章分页与 Markdown 清理）及符合起点/番茄/晋江规范的投稿 TXT（中文弯引号配对、全角首行缩进 `　　`），全链路覆盖 CLI、服务端与阅读器目录（`EPUB / DOCX / 投稿 / MD`）。
+  - **可视化分卷剧情板与伏笔生命周期时间轴**：「设定与档案」新增「剧情板与伏笔轴」视图，按卷卡片化展示各章情绪节奏（支持按 `buildup / payoff / reversal / breather / climax_closure` 筛选）、关键事件、未决线索并一键跳入阅读器；横向时间轴直观呈现每条伏笔从埋设到回收的跨章生命周期与悬置告警。
+  - **0-Token 质量评测 Eval 2.0（角色声线区分度与戏份分布）**：在全书评测与「剧情板与伏笔轴」体检面板中新增角色对白归属、0–100 声线区分度评分、单角句均字数/疑问感叹比/词汇多样度画像与全书角色出场率/提及次数/跨章区间统计，自动诊断声线趋同与核心角色零出场风险。
+
+- **AI 原生三栏小说 IDE（Novel IDE · v0.12.0–v0.13.0）**：
+  - **三栏写作工作区、多标签文档、双栏分屏与专注模式**：左栏升级为项目文档树（`world.md`、`style-guide.md`、单章细纲 + 卷章折叠目录），中栏支持多标签页、**双栏分屏对照**（主稿旁同时对照任意前章/世界观/文风/细纲）与 **`⌘⇧F` 专注写作模式**，左右栏支持**拖拽调节宽度并持久化**，离开含未保存草稿页面前自动弹出保护提醒；底部内置可折叠 **0-Token 实时诊断栏（StyleLinter + 设定一致性冲突合并体检）**，右栏合并为常驻可折叠的 **`AI 对话 | 实时态势`** 双切页副驾驶面板（`⌘J / Ctrl+J` 快捷键；移动端/窄屏提供右下角悬浮「AI 副驾驶」抽屉入口）。
+  - **流式 Tool Calling AI 对话、跨章联动改稿 & 整批检查点回滚**：支持 `Ask（只读查书）/ Edit（精修提案）/ Agent（全书协作）` 三模式、对话栏顶部快捷模型切换（兼容旧项目零迁移配置，不支持 Function Calling 的节点自动平滑降级）、`@` 智能提及挂载章节/选区/人物/势力/伏笔/硬事实/大纲，AI 可主动调用 SQLite FTS5 与设定档案工具查证前文防吃书；新增 **`propose_multi_chapter_edit` 跨章联动改稿**工具，所有单章/跨章正文与设定修改全部走**红绿 Diff 提案审批**（支持正文多块部分勾选），落盘前自动建原子检查点（`ChatCheckpoint`）支持单章或跨章整批一键无损撤销。
+  - **CodeMirror 6 编辑器内核 · `⌘F/⌘H` 查找替换 · 实时波浪线 · 正文内 Inline Diff · `⌘K` 行内改写 · `Tab` 灰色续写**：正文编辑全面升级为 CodeMirror 6，提供 `P1..Pn` 段落号槽、**`⌘F / ⌘H` 章内查找与批量替换**（支持大小写/正则）、中文 IME 保护、650ms 防抖 **0-Token 红/黄波浪线与悬停一键「AI 修复」**、正文内 Cursor 风格红删绿增 **Inline Diff 逐块 `接受此块 / 拒绝`**、`⌘K` 光标行内改写浮层（支持未保存草稿）、以及 `Alt+\` 触发 / `Tab` 采纳的光标处灰色续写（Ghost Text）。
   - **对话斜杠命令无缝联动 7-Agent 流水线**：在对话框输入 `/` 弹出快捷菜单，支持 `/check`（0-Token 体检）、`/eval`（全书质量评估）、`/continue [意图]`（续写并一键追加至章末）、`/outline`（启动二段式细纲任务）、`/resync`（幂等重建本章记忆档案）与 `/revise <意见>`（启动导演定点精修）。
   - **全链路中性叙事去偏置 & 三档默认模型路由（v0.11.2–v0.12.1）**：全面清理 8 角色 Prompt、Architect 开书 Schema（`initialWorldState`）与工具描述中的题材偏向与交易/记账诱导词并建立防回退单测；独立拆分**正文执笔（`Writer`）**三档默认模型路由，并在新书 0 章状态提供**开写前 30 秒核对卡**快速审校文风手册与初始人设。
 
@@ -118,7 +123,7 @@ npm start
 工作台内置四大视图：
 - **创作控制台**：启停连载、**实时写作直播（Token Streaming 稿纸预览）**、实时 SSE 流水线日志、**动态追加新卷/扩容（最高 2000 章）**、**叙事节奏模式热切换**、初始化完成后的下一步创作引导、**二段式细纲审阅/编辑（Outline-Gate，支持直接修改开局承接/核心冲突/中段转折/爽点兑现）** 与 **分层导演指令面板**。
 - **沉浸阅读器 / Novel IDE**：三栏写作与阅读工作区（左栏项目文档树、中栏多标签与 CodeMirror 6 编辑器内核、右栏 `AI 对话 | 实时态势` 常驻副驾驶）、**实时 0-Token 波浪线与正文内 Inline Diff**、**`⌘K` 行内改写 & `Alt+\` / `Tab` 灰色续写**、**划词 / 段落 AI 局部精修**、**一键离线缓存与断网追更/离线搜索**、**可收起目录栏（`⌘\`）**、**跨端阅读进度记忆与续读**、**多角色分声线 AI 神经语音听书（CosyVoice2 / Qwen3-TTS / OpenAI / 本地 Kokoro，旁白与角色对白自动切音色、逐段高亮/连播下章）**、**`⌘K` 全书跨章检索**、**LineEditor / 手改精修 Diff 视图**、**AI 章节插画**、审校与 Beat 详情检视、直接触发 **导演返工（精修/重写）** 与 **手改后记忆档案重同步**。
-- **设定与档案**：**作家态势总览与跨角色物品总表**、**全书质量仪表盘**（得分折线/字数情绪柱图/人物活跃度）、**可拖拽人物关系图谱**，以及角色档案（含 `coreFacts` 与归档物品）、活世界与势力格局、核心数值资源状态、**伏笔追踪**、**硬事实档案（Canonical Facts）**、时间线与卷中审计禁用套路。
+- **设定与档案**：**作家态势总览与跨角色物品总表**、**可视化分卷剧情板与伏笔生命周期时间轴（含 Eval 2.0 声线区分度与戏份分布体检）**、**全书质量仪表盘**（得分折线/字数情绪柱图/人物活跃度）、**可拖拽人物关系图谱**，以及角色档案（含 `coreFacts` 与归档物品）、活世界与势力格局、核心数值资源状态、**伏笔追踪**、**硬事实档案（Canonical Facts）**、时间线与卷中审计禁用套路。
 - **设定与多模型路由**：编辑世界观、文风指南、**样章文风克隆（Style Reference）**与各角色模型/思考开关/`maxTokens`。
 
 开发调试模式（前端热更新）：
@@ -237,8 +242,10 @@ npm run cli -- eval ./novels/fog-harbor --json
 # 安全回滚到指定章节快照（自动恢复人物/伏笔/硬事实/时间线等状态档案）
 npm run cli -- rollback ./novels/fog-harbor --to 1
 
-# 导出整本 EPUB 3 / TXT / Markdown（兼容 Apple Books / Kindle / 微信读书）
+# 导出整本 EPUB 3 / Word (.docx) / 网文投稿排版 / TXT / Markdown
 npm run cli -- export ./novels/fog-harbor --format epub
+npm run cli -- export ./novels/fog-harbor --format docx
+npm run cli -- export ./novels/fog-harbor --format webnovel
 npm run cli -- export ./novels/fog-harbor --format txt
 ```
 
@@ -256,7 +263,7 @@ apps/
   desktop/  # Electron 跨平台桌面客户端壳层（含自动更新与 SHA-512/Bundle 校验）
 scripts/    # 发版多处版本号与 Git Tag 一致性门禁、0-Token 质量评估脚本、E2E 前端产物自动刷新脚本
 e2e/        # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
-docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4–v0.12.1 演进路线图
+docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4–v0.13.0 演进路线图
 AGENTS.md   # 本仓库 AI 编程助手项目级上下文规范（研发/PR/CI/发版流程）
 novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录与快照）
 ```

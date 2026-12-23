@@ -117,6 +117,7 @@ export function ReaderView({
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [newChapterBody, setNewChapterBody] = useState("");
   const [creatingBusy, setCreatingBusy] = useState(false);
+  const preserveNoticeChapterRef = useRef<number | null>(null);
   const [writerIntent, setWriterIntent] = useState("");
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(() => {
     try {
@@ -299,8 +300,12 @@ export function ReaderView({
     let cancelled = false;
     setLoading(true);
     setEditing(false);
-    setEditLint(null);
-    setSaveMessage(null);
+    if (preserveNoticeChapterRef.current === selectedChapter) {
+      preserveNoticeChapterRef.current = null;
+    } else {
+      setEditLint(null);
+      setSaveMessage(null);
+    }
     setInlineTarget(null);
     setSelectionFloating(null);
 
@@ -942,6 +947,7 @@ export function ReaderView({
       setCreatingChapter(false);
       setEditLint(res.lintReport);
       setJustManualSaved(true);
+      preserveNoticeChapterRef.current = res.chapterNumber;
       setSaveMessage(
         `已创建第 ${res.chapterNumber} 章《${res.title}》（${res.wordCount} 字 · Linter ${res.lintReport.score}/100）。建议点击右侧按钮将本章人物/势力/物品变动同步至记忆档案。`,
       );

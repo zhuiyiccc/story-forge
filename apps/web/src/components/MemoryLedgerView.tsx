@@ -8,6 +8,7 @@ import {
   Globe2,
   History,
   Layers,
+  LayoutGrid,
   Network,
   Pin,
   Plus,
@@ -29,6 +30,7 @@ import { AnalyticsDashboard } from "./AnalyticsDashboard";
 import { ContextComposerPanel } from "./context/ContextComposerPanel";
 import { CharactersEditorPanel } from "./memory/CharactersEditorPanel";
 import { ForeshadowingEditorPanel } from "./memory/ForeshadowingEditorPanel";
+import { StoryboardView } from "./memory/StoryboardView";
 import { StoryTimelinePanel } from "./memory/StoryTimelinePanel";
 import { WorldLedgerEditor } from "./memory/WorldLedgerEditor";
 import { WriterBriefingPanel } from "./memory/WriterBriefingPanel";
@@ -44,6 +46,7 @@ interface MemoryLedgerViewProps {
 
 type SubTab =
   | "briefing"
+  | "storyboard"
   | "context"
   | "timeline"
   | "world"
@@ -253,6 +256,7 @@ export function MemoryLedgerView({
       <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
         {[
           { id: "briefing" as const, label: "态势总览", icon: Compass },
+          { id: "storyboard" as const, label: "剧情板与伏笔轴", icon: LayoutGrid },
           { id: "context" as const, label: "AI 上下文", icon: Layers },
           {
             id: "timeline" as const,
@@ -282,6 +286,7 @@ export function MemoryLedgerView({
             <button
               key={item.id}
               type="button"
+              data-testid={`memory-tab-${item.id}`}
               onClick={() => setTab(item.id)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 tab === item.id
@@ -304,6 +309,16 @@ export function MemoryLedgerView({
           onMemoryMutated={() => loadMemory(true)}
           onJumpToChapter={onJumpToChapter}
           onSwitchSubTab={(nextTab) => setTab(nextTab)}
+        />
+      )}
+
+      {tab === "storyboard" && (
+        <StoryboardView
+          slug={slug}
+          overview={overview}
+          memory={memory}
+          chapters={chapters}
+          onJumpToChapter={onJumpToChapter}
         />
       )}
 

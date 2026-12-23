@@ -1680,17 +1680,26 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     }
   });
 
-  // 16. Export TXT / Markdown / EPUB 3 download
+  // 16. Export TXT / WebNovel Submission / Markdown / Word (.docx) / EPUB 3 download
   app.get("/api/novels/:slug/export", async (c) => {
     const slug = c.req.param("slug");
     const rawFmt = c.req.query("format");
-    const format = rawFmt === "md" ? "md" : rawFmt === "epub" ? "epub" : "txt";
+    const format =
+      rawFmt === "md"
+        ? "md"
+        : rawFmt === "epub"
+          ? "epub"
+          : rawFmt === "docx"
+            ? "docx"
+            : rawFmt === "webnovel"
+              ? "webnovel"
+              : "txt";
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
     const config = await repo.readConfig();
-    const filename = encodeURIComponent(`${config.title}.${format}`);
 
     if (format === "epub") {
+      const filename = encodeURIComponent(`${config.title}.epub`);
       const epubBuf = await repo.exportEpub();
       return new Response(new Uint8Array(epubBuf), {
         status: 200,
@@ -1701,13 +1710,29 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       });
     }
 
+    if (format === "docx") {
+      const filename = encodeURIComponent(`${config.title}.docx`);
+      const docxBuf = await repo.exportDocx();
+      return new Response(new Uint8Array(docxBuf), {
+        status: 200,
+        headers: {
+          "Content-Type":
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "Content-Disposition": `attachment; filename="${config.slug}.docx"; filename*=UTF-8''${filename}`,
+        },
+      });
+    }
+
+    const ext = format === "md" ? "md" : "txt";
+    const fileLabel = format === "webnovel" ? `${config.title}_投稿排版.txt` : `${config.title}.${ext}`;
+    const filename = encodeURIComponent(fileLabel);
     const content = await repo.exportManuscript(format);
     return new Response(content, {
       status: 200,
       headers: {
         "Content-Type":
           format === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${config.slug}.${format}"; filename*=UTF-8''${filename}`,
+        "Content-Disposition": `attachment; filename="${config.slug}${format === "webnovel" ? "-submission" : ""}.${ext}"; filename*=UTF-8''${filename}`,
       },
     });
   });

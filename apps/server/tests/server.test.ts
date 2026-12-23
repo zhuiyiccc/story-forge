@@ -199,13 +199,42 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(exportRes.status).toBe(200);
     expect(await exportRes.text()).toContain("《测试书目》");
 
-    // 6b. EPUB 3 export
+    // 6b. EPUB 3, DOCX & Web-Novel submission export
     const epubRes = await app.request("/api/novels/demo-book/export?format=epub");
     expect(epubRes.status).toBe(200);
     expect(epubRes.headers.get("Content-Type")).toBe("application/epub+zip");
     const epubBytes = new Uint8Array(await epubRes.arrayBuffer());
     expect(epubBytes[0]).toBe(0x50);
     expect(epubBytes[1]).toBe(0x4b);
+
+    const docxRes = await app.request("/api/novels/demo-book/export?format=docx");
+    expect(docxRes.status).toBe(200);
+    expect(docxRes.headers.get("Content-Type")).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    const docxBytes = new Uint8Array(await docxRes.arrayBuffer());
+    expect(docxBytes[0]).toBe(0x50);
+    expect(docxBytes[1]).toBe(0x4b);
+
+    const webnovelRes = await app.request("/api/novels/demo-book/export?format=webnovel");
+    expect(webnovelRes.status).toBe(200);
+    const webnovelText = await webnovelRes.text();
+    expect(webnovelText).toContain("《测试书目》");
+    expect(webnovelText).toContain("　　");
+
+    // 6b-2. Eval 2.0 endpoint returns voiceDistinctiveness & characterPresence
+    const evalRes = await app.request("/api/novels/demo-book/eval");
+    expect(evalRes.status).toBe(200);
+    const evalData = (await evalRes.json()) as {
+      report: {
+        voiceDistinctiveness: { score: number; totalDialogueLines: number };
+        characterPresence: Array<{ name: string }>;
+      };
+      markdown: string;
+    };
+    expect(typeof evalData.report.voiceDistinctiveness.score).toBe("number");
+    expect(Array.isArray(evalData.report.characterPresence)).toBe(true);
+    expect(evalData.markdown).toContain("Eval 2.0");
 
     // 6c. Multi-provider presets & visual per-role model routing update
     const presetsRes = await app.request("/api/providers/presets");

@@ -42,6 +42,7 @@ import type {
   ModelRouteItem,
   NarrativeMode,
   NetworkQrInfo,
+  NovelEvalReportData,
   NovelListItem,
   NovelOverview,
   ProviderConfigItem,
@@ -729,7 +730,7 @@ export const api = {
     ),
 
   getNovelEval: (slug: string) =>
-    requestJson<{ report: Record<string, unknown>; markdown: string }>(
+    requestJson<{ report: NovelEvalReportData; markdown: string }>(
       `/api/novels/${encodeURIComponent(slug)}/eval`,
     ),
 
@@ -924,7 +925,7 @@ export const api = {
       hits: Array<{ chapterNumber: number; title: string; excerpt: string; score: number }>;
     }>(`/api/novels/${slug}/search?q=${encodeURIComponent(q)}`),
 
-  exportUrl: (slug: string, format: "txt" | "md" | "epub") =>
+  exportUrl: (slug: string, format: "txt" | "webnovel" | "md" | "docx" | "epub") =>
     `/api/novels/${slug}/export?format=${format}`,
 
   openStream: (

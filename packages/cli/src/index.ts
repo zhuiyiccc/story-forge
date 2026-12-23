@@ -406,13 +406,13 @@ program
 
 program
   .command("export")
-  .description("将已提交章节导出为整本 TXT、Markdown 或 EPUB 3 电子书")
+  .description("将已提交章节导出为整本 TXT、网文投稿排版、Markdown、Word (.docx) 或 EPUB 3 电子书")
   .argument("<projectDir>", "小说项目目录路径")
-  .option("--format <fmt>", "导出格式（txt | md | epub）", "txt")
+  .option("--format <fmt>", "导出格式（txt | webnovel | md | docx | epub）", "txt")
   .option("--out <filePath>", "输出文件路径")
   .action(async (projectDirArg: string, opts) => {
     const projectDir = path.resolve(projectDirArg);
-    const fmt = parseEnumArg(opts.format, "--format", ["txt", "md", "epub"] as const);
+    const fmt = parseEnumArg(opts.format, "--format", ["txt", "webnovel", "md", "docx", "epub"] as const);
     const repo = new FileSystemNovelRepository(projectDir);
     if (!(await repo.exists())) {
       console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
@@ -420,10 +420,14 @@ program
       return;
     }
     const config = await repo.readConfig();
-    const outPath = path.resolve(opts.out ?? path.join(projectDir, `${config.slug}.${fmt}`));
+    const defaultExt = fmt === "webnovel" ? "submission.txt" : fmt;
+    const outPath = path.resolve(opts.out ?? path.join(projectDir, `${config.slug}.${defaultExt}`));
     await fs.mkdir(path.dirname(outPath), { recursive: true });
     if (fmt === "epub") {
       const buf = await repo.exportEpub();
+      await fs.writeFile(outPath, buf);
+    } else if (fmt === "docx") {
+      const buf = await repo.exportDocx();
       await fs.writeFile(outPath, buf);
     } else {
       const content = await repo.exportManuscript(fmt);

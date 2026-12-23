@@ -197,6 +197,25 @@ describe("Automated Quality Eval Harness", () => {
         relationships: {},
         lastAppearedChapter: 2,
       },
+      {
+        id: "char_wen",
+        name: "温雨棠",
+        aliases: ["温姐"],
+        gender: "female",
+        role: "major",
+        status: "alive",
+        activityState: "active",
+        personalityCore: "敏锐善问",
+        speechStyle: "多反问与长句推演",
+        voiceSamples: ["你真以为断电十五分钟只是设备老化造成的巧合吗？"],
+        location: "三号泊位",
+        currentGoal: "核实冷链异常流向",
+        inventory: ["温度记录仪"],
+        coreFacts: ["港务冷链核查员"],
+        knownFacts: [],
+        relationships: {},
+        lastAppearedChapter: 2,
+      },
     ]);
     await repo.writeForeshadowing([
       {
@@ -234,12 +253,12 @@ describe("Automated Quality Eval Harness", () => {
     await repo.writeChapterText(
       1,
       "雨夜封箱",
-      "暴雨砸在三号泊位的铁皮屋顶上，林彻蹲在集装箱阴影里，手电光扫过被撬开的铜锁。\n\n“把箱单拿出来。”他抬手扣住仓管员的手腕，语气里没有半分商量余地。",
+      "暴雨砸在三号泊位的铁皮屋顶上，林彻蹲在集装箱阴影里，手电光扫过被撬开的铜锁。\n\n林彻抬手扣住仓管员的手腕，冷声道：“箱单拿来。”\n\n温雨棠撑着黑伞走近，盯着湿透的铅封问：“你真以为这批冷链箱只是普通海鲜，连港务局值班表都被人悄悄改过吗？”\n\n林彻看了一眼编号：“少废话，先封库。”",
     );
     await repo.writeChapterText(
       2,
       "暗账底单",
-      "清晨的码头弥漫着柴油与海腥味，林彻将缺角的红章底单平铺在铁桌上，逐行比对冷链温度曲线。\n\n“昨晚十一点断电的那十五分钟，正是这批货被掉包的时间。”他合上文件夹，直接拨通了缉私科的专线。",
+      "清晨的码头弥漫着柴油与海腥味，林彻将缺角的红章底单平铺在铁桌上，逐行比对冷链温度曲线。\n\n温雨棠指着凌晨曲线追问：“昨晚十一点断电整整十五分钟，如果没有内线提前关掉备用电源，谁能把整柜货悄无声息换掉呢？”\n\n林彻合上文件夹：“足够抓人了！”",
     );
     await repo.writeChapterSummaries([
       {
@@ -278,9 +297,30 @@ describe("Automated Quality Eval Harness", () => {
     expect(report.pacing.maxConsecutiveBuildup).toBe(1);
     expect(report.cost.promptCacheHitRate).toBe(0.6);
 
+    // Eval 2.0: voice distinctiveness & character presence
+    expect(report.voiceDistinctiveness.totalDialogueLines).toBeGreaterThanOrEqual(5);
+    expect(report.voiceDistinctiveness.attributedDialogueLines).toBeGreaterThanOrEqual(4);
+    expect(report.voiceDistinctiveness.score).toBeGreaterThanOrEqual(65);
+    const linVoice = report.voiceDistinctiveness.speakers.find((s) => s.name === "林彻");
+    const wenVoice = report.voiceDistinctiveness.speakers.find((s) => s.name === "温雨棠");
+    expect(linVoice?.dialogueLines).toBeGreaterThanOrEqual(2);
+    expect(wenVoice?.dialogueLines).toBeGreaterThanOrEqual(2);
+    expect((wenVoice?.avgUtteranceChars ?? 0)).toBeGreaterThan(linVoice?.avgUtteranceChars ?? 0);
+    expect(wenVoice?.questionRatio).toBe(1);
+
+    const linPresence = report.characterPresence.find((c) => c.name === "林彻");
+    const wenPresence = report.characterPresence.find((c) => c.name === "温雨棠");
+    expect(linPresence?.chaptersAppeared).toBe(2);
+    expect(linPresence?.appearanceRate).toBe(1);
+    expect(linPresence?.firstChapter).toBe(1);
+    expect(linPresence?.lastChapter).toBe(2);
+    expect(wenPresence?.chaptersAppeared).toBe(2);
+
     const md = formatNovelEvalMarkdown(report);
     expect(md).toContain("评测雾港");
     expect(md).toContain("缓存命中率 60%");
+    expect(md).toContain("角色声线区分度与戏份分布（Eval 2.0）");
+    expect(md).toContain("温雨棠");
 
     const cmp = formatMultiNovelComparisonMarkdown([report]);
     expect(cmp).toContain("多书横向质量评测对比");

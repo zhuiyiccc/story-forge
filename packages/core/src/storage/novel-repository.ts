@@ -51,6 +51,7 @@ import { createDefaultContextPinConfig } from "../core/context-composer.js";
 import { createEmptyStyleReferenceProfile } from "../core/style-reference.js";
 import { createEmptyWorldLedger } from "../core/world-ledger.js";
 import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
+import { buildDocxBuffer, buildWebNovelSubmissionText } from "../export/docx.js";
 
 export interface MediaAssetEntry {
   file: string;
@@ -224,8 +225,9 @@ export interface NovelRepository {
   listChatCheckpoints(sessionId: string): Promise<ChatCheckpoint[]>;
 
   // Export manuscript
-  exportManuscript(format: "txt" | "md"): Promise<string>;
+  exportManuscript(format: "txt" | "md" | "webnovel"): Promise<string>;
   exportEpub(): Promise<Buffer>;
+  exportDocx(): Promise<Buffer>;
 }
 
 function pad3(n: number): string {
@@ -620,6 +622,17 @@ export class FileSystemNovelRepository implements NovelRepository {
       return lines.slice(1).join("\n").trim();
     }
     return raw.trim();
+  }
+
+  private async readChapterHeadingTitle(chapterNumber: number): Promise<string | null> {
+    const filePath = this.p("chapters", `ch-${pad3(chapterNumber)}.md`);
+    if (!(await fileExists(filePath))) return null;
+    const raw = await fs.readFile(filePath, "utf8");
+    const firstLine = raw.split("\n")[0]?.trim() ?? "";
+    if (!firstLine.startsWith("# ")) return null;
+    const stripped = firstLine.slice(2).trim();
+    const withoutPrefix = stripped.replace(/^第\s*\d+\s*章[\s：:.-]*/u, "").trim();
+    return withoutPrefix || stripped || null;
   }
 
   async writeChapterText(chapterNumber: number, title: string, body: string): Promise<void> {
@@ -1424,11 +1437,40 @@ export class FileSystemNovelRepository implements NovelRepository {
     return hits.sort((a, b) => b.score - a.score).slice(0, limit);
   }
 
-  async exportManuscript(format: "txt" | "md"): Promise<string> {
+  async exportManuscript(format: "txt" | "md" | "webnovel"): Promise<string> {
     const config = await this.readConfig();
     const summaries = await this.readChapterSummaries();
-    const titleByChapter = new Map(summaries.map((s) => [s.chapterNumber, s.title]));
+    const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
     const chapterNums = await this.listChapterNumbers();
+
+    if (format === "webnovel") {
+      const bookOutline = await this.readBookOutline().catch(() => null);
+      const volTitleMap = new Map(
+        (bookOutline?.volumes ?? []).map((v) => [v.volumeNumber, v.title]),
+      );
+      const chapters = [];
+      for (const num of chapterNums) {
+        const body = (await this.readChapterText(num)) ?? "";
+        const sum = summaryMap.get(num);
+        const volumeNumber =
+          sum?.volumeNumber ?? Math.floor((num - 1) / config.chaptersPerVolume) + 1;
+        const resolvedTitle =
+          sum?.title ?? (await this.readChapterHeadingTitle(num)) ?? `第${num}章`;
+        chapters.push({
+          chapterNumber: num,
+          volumeNumber,
+          volumeTitle: volTitleMap.get(volumeNumber),
+          title: resolvedTitle,
+          body,
+        });
+      }
+      return buildWebNovelSubmissionText({
+        title: config.title,
+        genre: config.genre,
+        premise: config.premise,
+        chapters,
+      });
+    }
 
     const parts: string[] = [];
     if (format === "md") {
@@ -1439,7 +1481,8 @@ export class FileSystemNovelRepository implements NovelRepository {
 
     for (const num of chapterNums) {
       const body = (await this.readChapterText(num)) ?? "";
-      const title = titleByChapter.get(num) ?? `第${num}章`;
+      const title =
+        summaryMap.get(num)?.title ?? (await this.readChapterHeadingTitle(num)) ?? `第${num}章`;
       if (format === "md") {
         parts.push(`\n## 第${num}章 ${title}\n\n${body}\n`);
       } else {
@@ -1590,11 +1633,13 @@ export class FileSystemNovelRepository implements NovelRepository {
       const volumeNumber =
         sum?.volumeNumber ?? Math.floor((num - 1) / config.chaptersPerVolume) + 1;
       const illustration = await loadImageAsset(media.chapterImages[String(num)]);
+      const resolvedTitle =
+        sum?.title ?? (await this.readChapterHeadingTitle(num)) ?? `第${num}章`;
       chapters.push({
         chapterNumber: num,
         volumeNumber,
         volumeTitle: volTitleMap.get(volumeNumber),
-        title: sum?.title ?? `第${num}章`,
+        title: resolvedTitle,
         body,
         illustration,
       });
@@ -1606,6 +1651,43 @@ export class FileSystemNovelRepository implements NovelRepository {
       premise: config.premise,
       slug: config.slug,
       coverImage,
+      chapters,
+    });
+  }
+
+  async exportDocx(): Promise<Buffer> {
+    const [config, bookOutline, summaries, chapterNums] = await Promise.all([
+      this.readConfig(),
+      this.readBookOutline().catch(() => null),
+      this.readChapterSummaries(),
+      this.listChapterNumbers(),
+    ]);
+    const summaryMap = new Map(summaries.map((s) => [s.chapterNumber, s]));
+    const volTitleMap = new Map(
+      (bookOutline?.volumes ?? []).map((v) => [v.volumeNumber, v.title]),
+    );
+
+    const chapters = [];
+    for (const num of chapterNums) {
+      const body = (await this.readChapterText(num)) ?? "";
+      const sum = summaryMap.get(num);
+      const volumeNumber =
+        sum?.volumeNumber ?? Math.floor((num - 1) / config.chaptersPerVolume) + 1;
+      const resolvedTitle =
+        sum?.title ?? (await this.readChapterHeadingTitle(num)) ?? `第${num}章`;
+      chapters.push({
+        chapterNumber: num,
+        volumeNumber,
+        volumeTitle: volTitleMap.get(volumeNumber),
+        title: resolvedTitle,
+        body,
+      });
+    }
+
+    return buildDocxBuffer({
+      title: config.title,
+      genre: config.genre,
+      premise: config.premise,
       chapters,
     });
   }

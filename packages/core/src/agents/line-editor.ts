@@ -1,11 +1,12 @@
-import type {
-  ChapterBeats,
-  CharacterState,
-  CriticReview,
-  NarrativeMode,
-  StyleLintReport,
-  StyleReferenceProfile,
-  WorldLedger,
+import {
+  ELEVATION_ENGAGEMENT_ISSUE_TYPES,
+  type ChapterBeats,
+  type CharacterState,
+  type CriticReview,
+  type NarrativeMode,
+  type StyleLintReport,
+  type StyleReferenceProfile,
+  type WorldLedger,
 } from "../schemas/index.js";
 import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { formatFeaturedCharacters } from "../core/context-assembler.js";
@@ -77,7 +78,13 @@ export async function polishChapter(
   for (const eng of input.criticReview.engagementIssues ?? []) {
     const pLoc = eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}` : "局部";
     const quotePart = eng.quote ? `原句：「${eng.quote}」→ ` : "";
-    surgeryList.push(`- [清晰度与爽感/${eng.type}] (${pLoc}) ${quotePart}${eng.fixAdvice}`);
+    if (ELEVATION_ENGAGEMENT_ISSUE_TYPES.has(eng.type)) {
+      surgeryList.push(
+        `- [追读升华/${eng.type}] (${pLoc}) ${quotePart}${eng.fixAdvice}（请在该局部适度放慢镜头、写透情绪张力/焦点画面或钩子落点，切勿简单删字敷衍）`,
+      );
+    } else {
+      surgeryList.push(`- [清晰度与爽感/${eng.type}] (${pLoc}) ${quotePart}${eng.fixAdvice}`);
+    }
   }
   for (const n of input.criticReview.naturalnessIssues) {
     surgeryList.push(
@@ -114,7 +121,9 @@ export async function polishChapter(
   const userPrompt = [
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
+    ...(input.beats.emotionalArc ? [`本章情绪流向参考：${input.beats.emotionalArc}`] : []),
     ...(input.beats.payoffPoint ? [`核心爽点/情绪兑现底线：${input.beats.payoffPoint}`] : []),
+    ...(input.beats.chapterHook ? [`章末钩子落点参考：${input.beats.chapterHook}`] : []),
     ...(ledgerCue ? ["", ledgerCue] : []),
     "",
     formatNarrativeModeSystemDirective(input.narrativeMode),

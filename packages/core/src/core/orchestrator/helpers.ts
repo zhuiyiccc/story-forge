@@ -1,11 +1,12 @@
-import type {
-  ArcAuditReport,
-  CharacterState,
-  CriticReview,
-  EngineEventListener,
-  ForeshadowingItem,
-  RunStage,
-  StyleLintReport,
+import {
+  hasElevationTargets,
+  type ArcAuditReport,
+  type CharacterState,
+  type CriticReview,
+  type EngineEventListener,
+  type ForeshadowingItem,
+  type RunStage,
+  type StyleLintReport,
 } from "../../schemas/index.js";
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
@@ -85,6 +86,20 @@ export const STAGE_ORDER: Record<RunStage, number> = {
 
 export function computeCompositeScore(lint: StyleLintReport, critic?: CriticReview): number {
   if (!critic) return lint.score;
+  if (
+    typeof critic.clarityScore === "number" &&
+    typeof critic.engagementScore === "number" &&
+    typeof critic.hookPullScore === "number"
+  ) {
+    return Math.round(
+      lint.score * 0.2 +
+        critic.overallScore * 0.22 +
+        critic.naturalnessScore * 0.14 +
+        critic.clarityScore * 0.16 +
+        critic.engagementScore * 0.14 +
+        critic.hookPullScore * 0.14,
+    );
+  }
   if (typeof critic.clarityScore === "number" && typeof critic.engagementScore === "number") {
     return Math.round(
       lint.score * 0.25 +
@@ -95,6 +110,17 @@ export function computeCompositeScore(lint: StyleLintReport, critic?: CriticRevi
     );
   }
   return Math.round(lint.score * 0.35 + critic.overallScore * 0.4 + critic.naturalnessScore * 0.25);
+}
+
+/**
+ * Allows extra safe expansion headroom when LineEditor is asked to deepen a flat spotlight,
+ * emotional pulse, or chapter hook rather than only trimming bloat.
+ */
+export function resolveEffectiveMaxExpandRatio(
+  baseMaxSafeExpandRatio: number,
+  critic?: CriticReview,
+): number {
+  return hasElevationTargets(critic) ? Math.max(baseMaxSafeExpandRatio, 0.22) : baseMaxSafeExpandRatio;
 }
 
 export interface LineEditorGuardInput {

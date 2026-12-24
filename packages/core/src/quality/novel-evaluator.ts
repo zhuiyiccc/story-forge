@@ -25,6 +25,7 @@ export interface ChapterEvalRow {
   naturalnessScore: number | null;
   clarityScore: number | null;
   engagementScore: number | null;
+  hookPullScore: number | null;
   tier1Count: number;
   tier2Count: number;
   microTicCount: number;
@@ -80,6 +81,7 @@ export interface NovelEvalReport {
     avgNaturalness: number | null;
     avgClarity: number | null;
     avgEngagement: number | null;
+    avgHookPull: number | null;
     lineEditorAppliedRate: number;
     avgLineEditorLintGain: number | null;
     per10kWords: {
@@ -236,6 +238,7 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
   const naturalnessScores: number[] = [];
   const clarityScores: number[] = [];
   const engagementScores: number[] = [];
+  const hookPullScores: number[] = [];
   const polishGains: number[] = [];
   let lineEditorAppliedCount = 0;
   let reviewLogCount = 0;
@@ -297,6 +300,7 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       body,
       styleConfig: config.style,
       beatCount: beats?.beats.length ?? 4,
+      beatWeights: beats?.beats.map((b) => b.weight ?? "normal"),
       whitelistEntities: whitelist,
       rollingBanlist,
       recentChapters: recentTexts.slice(-banWindow),
@@ -325,6 +329,9 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       if (typeof review.criticReview.engagementScore === "number") {
         engagementScores.push(review.criticReview.engagementScore);
       }
+      if (typeof review.criticReview.hookPullScore === "number") {
+        hookPullScores.push(review.criticReview.hookPullScore);
+      }
       if (review.lineEditorApplied) {
         lineEditorAppliedCount += 1;
         if (review.postPolishLint) {
@@ -344,6 +351,7 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       naturalnessScore: review?.criticReview.naturalnessScore ?? null,
       clarityScore: review?.criticReview.clarityScore ?? null,
       engagementScore: review?.criticReview.engagementScore ?? null,
+      hookPullScore: review?.criticReview.hookPullScore ?? null,
       tier1Count: freshLint.metrics.tier1Count,
       tier2Count: freshLint.metrics.tier2Count,
       microTicCount: freshLint.metrics.microTicCount ?? 0,
@@ -617,6 +625,7 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       avgNaturalness: avgOrNull(naturalnessScores),
       avgClarity: avgOrNull(clarityScores),
       avgEngagement: avgOrNull(engagementScores),
+      avgHookPull: avgOrNull(hookPullScores),
       lineEditorAppliedRate:
         reviewLogCount > 0 ? round2(lineEditorAppliedCount / reviewLogCount) : 0,
       avgLineEditorLintGain: avgOrNull(polishGains),

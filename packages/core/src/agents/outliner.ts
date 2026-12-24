@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ChapterBeatsSchema,
+  HOOK_TYPE_LABELS,
   RESOLUTION_TYPE_LABELS,
   ResolutionTypeSchema,
   type ArcAuditReport,
@@ -10,6 +11,7 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
+  type HookType,
   type NarrativeMode,
   type NovelConfig,
   type NumericResourceEntry,
@@ -318,6 +320,9 @@ function buildChapterBeatsHint(
   "openingType": "action | dialogue | detail | consequence | tension",
   "endingType": "hook_dialogue | freeze_action | reveal | reversal | quiet_aftermath",
   "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
+  "emotionalArc": "可选：一句话勾勒本章人物的情绪流向与心理落差（如：侥幸松气→察觉异常的冷意→针锋相对→险胜后的隐忧）",
+  "premiseEcho": "可选：仅当剧情自然触及时，轻点一笔呼应全书核心卖点或主角深层执念（切忌生硬喊口号；无自然切入点直接省略）",
+  "hookType": "cognitive_twist | reward_tease | relational_shift | dilemma | escalation | lingering_aftermath（可选：章末追读钩子风味）",
   "resolutionType": "${resolutionUnion}",
   "conflictPattern": "本章核心冲突模式简述",
   "openingBridge": "第1拍如何直接承接上一章末尾的未完动作、对白、局面或约定（第1章写如何迅速切入核心卖点与眼前矛盾）",
@@ -332,9 +337,10 @@ function buildChapterBeatsHint(
 ${plannedLedgerField}  "beats": [
     {
       "order": 1,
+      "weight": "brief | normal | spotlight（可选，鼓励有详有略：过渡/铺垫标 brief 快切，本章最有戏的碰撞、情感爆发或揭示标 spotlight 重点写透，其余 normal；按剧情自然分配，不强求固定配比）",
       "sceneLocation": "具体地点（保持单章叙事连贯，避免无过渡碎切跳场；若人物较上章换了地点，必须交代转移过程）",
       "characters": ["人物A", "人物B"],
-      "action": "本节拍发生的具体动作或交锋（首次提及后台旧怨/关键物件/新危机时，顺带向读者讲清来路）",
+      "action": "本节拍的戏剧目标与关键碰撞（简明写出核心事件，勿替执笔写满逐步骤微操，把微观动作与对话呼吸留给正文发挥）",
       "obstacle": "对手反制、环境限制或人情阻力(至少核心节拍必须填写)",
       "turn": "本节拍内的意外转折、反杀或信息差揭露(全章至少2拍要有清晰turn)",
       "subtext": "${subtextDesc}",
@@ -501,6 +507,9 @@ export async function generateChapterBeats(
   const bannedOpenings = Array.from(new Set(last3.slice(-2).map((s) => s.openingType)));
   const bannedEndings = Array.from(new Set(last3.slice(-2).map((s) => s.endingType)));
   const recentPatterns = last5.map((s) => s.conflictPattern);
+  const recentHookTypes = last3
+    .map((s) => s.hookType)
+    .filter((h): h is HookType => Boolean(h));
   const recentClosingMotifs = input.recentSummaries
     .slice(-6)
     .map((s) => s.closingScenePattern)
@@ -604,6 +613,14 @@ export async function generateChapterBeats(
   if (recentClosingMotifs.length > 0) {
     directives.push(
       `【收尾意象硬避让】近 6 章收尾空间/动作已使用：${recentClosingMotifs.join(" ｜ ")}。请在 forbiddenClosingMotifs 中列出须避开的意象，并为本章设计完全不同空间与动作落点的 chapterHook。`,
+    );
+  }
+  if (recentHookTypes.length > 0) {
+    const hookHistory = recentHookTypes
+      .map((h) => `${h}(${HOOK_TYPE_LABELS[h]})`)
+      .join(" → ");
+    directives.push(
+      `【章末钩子风味提示（弹性引导）】近 ${recentHookTypes.length} 章钩子类型：${hookHistory}。若剧情允许，可尝试换用不同的悬念来源（如认知反转、收获/破局临门一脚、人物关系异动、两难抉择、余韵留白等），避免连续多章仅靠同类套路收尾；若当前剧情确实需要顺延升级，也可自然延续。`,
     );
   }
 

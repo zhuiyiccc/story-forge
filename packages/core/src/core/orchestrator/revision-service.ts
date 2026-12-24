@@ -314,10 +314,13 @@ export async function executeReviseCommittedChapter(
     chapterNumber,
   ).resources;
 
+  const beatWeights = beats.beats.map((b) => b.weight ?? "normal");
+
   const preLint = lintChapter({
     body: existingBody,
     styleConfig: config.style,
     beatCount: beats.beats.length,
+    beatWeights,
     whitelistEntities: whitelist,
     rollingBanlist,
     recentChapters: recentChapterObjs,
@@ -460,6 +463,7 @@ export async function executeReviseCommittedChapter(
         body: updatedBody,
         styleConfig: config.style,
         beatCount: beats.beats.length,
+        beatWeights,
         whitelistEntities: whitelist,
         rollingBanlist,
         recentChapters: recentChapterObjs,
@@ -503,6 +507,7 @@ export async function executeReviseCommittedChapter(
     body: updatedBody,
     styleConfig: config.style,
     beatCount: beats.beats.length,
+    beatWeights,
     whitelistEntities: whitelist,
     rollingBanlist,
     recentChapters: recentChapterObjs,

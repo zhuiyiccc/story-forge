@@ -93,6 +93,7 @@ export async function runPolishStage(params: {
       body,
       styleConfig: config.style,
       beatCount: beats.beats.length,
+      beatWeights: beats.beats.map((b) => b.weight ?? "normal"),
       whitelistEntities: whitelist,
       rollingBanlist,
       recentChapters: recentChapterObjs,

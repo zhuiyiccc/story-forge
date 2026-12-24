@@ -96,6 +96,7 @@ export async function draftChapter(
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
     worldLedger: input.worldLedger,
+    focusChapterNumber: input.beats.chapterNumber,
   });
 
   const dynamicCtx = formatDynamicChapterContext({
@@ -112,6 +113,7 @@ export async function draftChapter(
     worldLedger: input.worldLedger,
     rollingBanlist: input.rollingBanlist,
     directorDirectivesText: input.directorDirectivesText,
+    audience: "writer",
   });
 
   const closingDirective = input.closingContext
@@ -160,6 +162,7 @@ export async function reviseChapter(
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
     worldLedger: input.worldLedger,
+    focusChapterNumber: input.beats.chapterNumber,
   });
 
   const dynamicCtx = formatDynamicChapterContext({
@@ -176,6 +179,7 @@ export async function reviseChapter(
     worldLedger: input.worldLedger,
     rollingBanlist: input.rollingBanlist,
     directorDirectivesText: input.directorDirectivesText,
+    audience: "writer",
   });
 
   const problemLines: string[] = [];

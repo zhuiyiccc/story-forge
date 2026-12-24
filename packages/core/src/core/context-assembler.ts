@@ -1,4 +1,6 @@
 import {
+  BEAT_WEIGHT_LABELS,
+  HOOK_TYPE_LABELS,
   RESOLUTION_TYPE_LABELS,
   type BookOutline,
   type CanonicalFact,
@@ -88,6 +90,8 @@ export function buildVolumeContextMessage(input: {
   volumeSummaries: VolumeSummary[];
   sagaSummaries?: SagaSummary[];
   worldLedger?: WorldLedger | null;
+  /** When set (e.g. for Writer), trims the full-volume sketch list to a local ±1 chapter window to reduce prompt crowding. */
+  focusChapterNumber?: number;
 }): string {
   const parts: string[] = [];
 
@@ -142,9 +146,16 @@ export function buildVolumeContextMessage(input: {
     "（后台蓝图提示：普通读者从未读过以下卷纲！凡尚未在已发布章节正文中向读者交代过的人物来头、事件前因或人物纠葛，首次写进正文时必须用直白人话把来龙去脉讲清楚，严禁默认读者已知而跳步甩暗号。）",
   );
   parts.push(`核心矛盾：${input.volumeOutline.mainConflict}`);
-  if (input.volumeOutline.milestones.length > 0) {
-    parts.push("关键里程碑：");
-    for (const m of input.volumeOutline.milestones) {
+  const focusChapter = input.focusChapterNumber;
+  const visibleMilestones =
+    focusChapter !== undefined
+      ? input.volumeOutline.milestones.filter(
+          (m) => m.targetChapter >= focusChapter - 1 && m.targetChapter <= focusChapter + 4,
+        )
+      : input.volumeOutline.milestones;
+  if (visibleMilestones.length > 0) {
+    parts.push(focusChapter !== undefined ? "近期关键里程碑：" : "关键里程碑：");
+    for (const m of visibleMilestones) {
       const fsText =
         m.mustResolveForeshadowing.length > 0
           ? `（需回收伏笔：${m.mustResolveForeshadowing.join(", ")}）`
@@ -152,11 +163,19 @@ export function buildVolumeContextMessage(input: {
       parts.push(`- 约第${m.targetChapter}章：${m.event}${fsText}`);
     }
   }
-  parts.push("分章简纲：");
-  for (const sk of input.volumeOutline.chapterSketches) {
-    parts.push(
-      `- 第${sk.chapterNumber}章《${sk.workingTitle}》[${sk.conflictPattern}]：${sk.summary}`,
-    );
+  const visibleSketches =
+    focusChapter !== undefined
+      ? input.volumeOutline.chapterSketches.filter(
+          (sk) => sk.chapterNumber >= focusChapter - 1 && sk.chapterNumber <= focusChapter + 1,
+        )
+      : input.volumeOutline.chapterSketches;
+  if (visibleSketches.length > 0) {
+    parts.push(focusChapter !== undefined ? "相邻章节简纲（聚焦当下，避免远期干扰）：" : "分章简纲：");
+    for (const sk of visibleSketches) {
+      parts.push(
+        `- 第${sk.chapterNumber}章《${sk.workingTitle}》[${sk.conflictPattern}]：${sk.summary}`,
+      );
+    }
   }
 
   return parts.join("\n");
@@ -240,7 +259,10 @@ export function formatDynamicChapterContext(input: {
   worldLedger?: WorldLedger | null;
   rollingBanlist?: string[];
   directorDirectivesText?: string;
+  /** Optional role hint; "writer" produces a leaner, less crowded creative briefing focused on the current chapter. */
+  audience?: "outliner" | "writer" | "critic";
 }): string {
+  const isWriter = input.audience === "writer";
   const sections: string[] = [];
 
   if (input.directorDirectivesText?.trim()) {
@@ -275,11 +297,13 @@ export function formatDynamicChapterContext(input: {
   const selectedCanonical = selectRelevantCanonicalFacts({
     facts: input.canonicalFacts ?? [],
     queryTexts: factQueryTexts,
-    maxTotal: 40,
+    maxTotal: isWriter ? 18 : 40,
   });
   if (selectedCanonical.length > 0) {
     sections.push(
-      "【全书不可变硬事实档案（永驻核心铁律 + 本章关联硬事实，严禁前后打架）】\n" +
+      (isWriter
+        ? "【本章关联硬事实（保持一致，切勿前后矛盾）】\n"
+        : "【全书不可变硬事实档案（永驻核心铁律 + 本章关联硬事实，严禁前后打架）】\n") +
         selectedCanonical
           .map(
             (f) =>
@@ -311,12 +335,17 @@ export function formatDynamicChapterContext(input: {
   if (input.recentSummaries.length > 0) {
     sections.push("【最近章节紧凑摘要】");
     for (const s of input.recentSummaries) {
-      const closingTag = s.closingScenePattern ? `/尾场:${s.closingScenePattern}` : "";
-      const emoTag = s.emotionalBeat ? `/情绪:${s.emotionalBeat}` : "";
       const endStateTag = s.endingState ? `｜章末现场：${s.endingState}` : "";
-      sections.push(
-        `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}${emoTag}${closingTag}/桥段:${s.conflictPattern}]：${s.summary}${endStateTag}`,
-      );
+      if (isWriter) {
+        sections.push(`- 第${s.chapterNumber}章《${s.title}》：${s.summary}${endStateTag}`);
+      } else {
+        const closingTag = s.closingScenePattern ? `/尾场:${s.closingScenePattern}` : "";
+        const emoTag = s.emotionalBeat ? `/情绪:${s.emotionalBeat}` : "";
+        const hookTag = s.hookType ? `/钩子:${s.hookType}` : "";
+        sections.push(
+          `- 第${s.chapterNumber}章《${s.title}》[开篇:${s.openingType}/收尾:${s.endingType}${emoTag}${hookTag}${closingTag}/桥段:${s.conflictPattern}]：${s.summary}${endStateTag}`,
+        );
+      }
     }
 
     const recentClosings = input.recentSummaries
@@ -350,12 +379,24 @@ export function formatDynamicChapterContext(input: {
 
   if (input.beats) {
     sections.push(`【本章 L3 细纲：第${input.beats.chapterNumber}章《${input.beats.title}》】`);
-    const resLabel = input.beats.resolutionType
-      ? ` | 破局机制：${RESOLUTION_TYPE_LABELS[input.beats.resolutionType]} (${input.beats.resolutionType})`
-      : "";
-    sections.push(
-      `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat}${resLabel} | 核心桥段：${input.beats.conflictPattern}`,
-    );
+    if (isWriter) {
+      sections.push(
+        `视角人物：${input.beats.povCharacter} | 开篇切入：${input.beats.openingType} | 结尾落点：${input.beats.endingType} | 本章基调：${input.beats.emotionalBeat}`,
+      );
+    } else {
+      const resLabel = input.beats.resolutionType
+        ? ` | 破局机制：${RESOLUTION_TYPE_LABELS[input.beats.resolutionType]} (${input.beats.resolutionType})`
+        : "";
+      sections.push(
+        `视角人物：${input.beats.povCharacter} | 开篇方式：${input.beats.openingType} | 收尾方式：${input.beats.endingType} | 情绪节拍：${input.beats.emotionalBeat}${resLabel} | 核心桥段：${input.beats.conflictPattern}`,
+      );
+    }
+    if (input.beats.emotionalArc) {
+      sections.push(`本章情绪流向（供人物心理与氛围自然起伏）：${input.beats.emotionalArc}`);
+    }
+    if (input.beats.premiseEcho) {
+      sections.push(`主线母题自然呼应（点到即止，切忌生硬喊口号）：${input.beats.premiseEcho}`);
+    }
     if (input.beats.retiredAntagonistIds && input.beats.retiredAntagonistIds.length > 0) {
       sections.push(
         `【本章强制落幕出局的阶段性对手（硬门禁：必须在本章正文中让其彻底落幕出局，贴合本书题材如溃败/驱逐/撤换/破产/收押/身死等，严禁留尾巴拖延拉扯）】：${input.beats.retiredAntagonistIds.join("、")}`,
@@ -377,20 +418,24 @@ export function formatDynamicChapterContext(input: {
       sections.push(`本章爽点/情绪兑现点（正面写透、给足回报）：${input.beats.payoffPoint}`);
     }
     if (input.beats.chapterHook) {
-      sections.push(`本章章末钩子/下章驱动力：${input.beats.chapterHook}`);
+      const hookFlavor = input.beats.hookType
+        ? `（钩子风味：${HOOK_TYPE_LABELS[input.beats.hookType]}）`
+        : "";
+      sections.push(`本章章末钩子/下章驱动力${hookFlavor}：${input.beats.chapterHook}`);
     }
     if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {
       sections.push(`本章禁用收尾意象：${input.beats.forbiddenClosingMotifs.join("、")}`);
     }
-    sections.push(`弹性字数参考：${input.beats.targetWordRange[0]}–${input.beats.targetWordRange[1]} 字（以把节拍写透、写活为准，既不凑字注水也不压成提纲）`);
+    sections.push(`弹性字数参考：${input.beats.targetWordRange[0]}–${input.beats.targetWordRange[1]} 字（有详有略，以把重点戏写透、写活为准，既不凑字注水也不压成提纲）`);
     if (input.beats.contextGrounding && input.beats.contextGrounding.length > 0) {
       sections.push(
         `【本章来龙去脉白话铺垫清单（纯读者视角必讲前因，正文中必须用 1–3 句白话自然讲透，严禁省略跳步）】：\n` +
           input.beats.contextGrounding.map((g) => `  - ${g}`).join("\n"),
       );
     }
-    sections.push("核心节拍（按顺序展开，确保每个阻力、转折、潜台词与 delta 清晰落地）：");
+    sections.push("核心节拍（按顺序展开，顺着镜头轻重自然变速，确保每个阻力、转折、潜台词与 delta 清晰落地）：");
     for (const beat of input.beats.beats) {
+      const weightTag = beat.weight ? `[${BEAT_WEIGHT_LABELS[beat.weight]}]` : "";
       const extras = [
         beat.obstacle ? `阻力/反制：${beat.obstacle}` : "",
         beat.turn ? `本拍转折：${beat.turn}` : "",
@@ -399,7 +444,7 @@ export function formatDynamicChapterContext(input: {
         .filter(Boolean)
         .join("｜");
       sections.push(
-        `  ${beat.order}. [${beat.sceneLocation}] 人物：${beat.characters.join("、")}｜行动：${beat.action}${extras ? `｜${extras}` : ""}｜必须达成的变化(delta)：${beat.delta}`,
+        `  ${beat.order}. ${weightTag}[${beat.sceneLocation}] 人物：${beat.characters.join("、")}｜目标与碰撞：${beat.action}${extras ? `｜${extras}` : ""}｜必须达成的变化(delta)：${beat.delta}`,
       );
     }
     sections.push(`严禁复述/科普清单（读者已知，直接跳过）：${input.beats.doNotRecap.join("；")}`);

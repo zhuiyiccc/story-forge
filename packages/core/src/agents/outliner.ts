@@ -45,7 +45,10 @@ import {
   formatNarrativeModeRoleDirective,
   getNarrativeModePreset,
 } from "../core/narrative-mode.js";
-import { validatePlannedLedgerDeltas } from "../core/numeric-ledger.js";
+import {
+  parseChineseOrArabicNumber,
+  validatePlannedLedgerDeltas,
+} from "../core/numeric-ledger.js";
 import { formatReaderPromisesForPrompt } from "../core/reader-promises.js";
 import {
   selectActiveCharactersForContext,
@@ -120,8 +123,121 @@ const PERMANENT_RETIRE_OUTCOME_REGEX =
   /(?:击杀|斩杀|诛杀|灭杀|毙命|身死|陨落|伏诛|自尽|自裁|同归于尽|重残|废去|废黜|被废|免职|撤职|撤换|革职|罢免|卸任|开除|除名|收押|押走|押入|关押|羁押|入狱|逮捕|被捕|擒获|生擒|拿下|伏法|认罪|落网|驱逐|逐出|赶出|滚出|流放|放逐|调离|外放|逃亡|逃遁|逃窜|远遁|遁走|败逃|败走|溃败|溃逃|惨败|覆灭|瓦解|解散|失势|彻底下台|下台|倒台|交出权柄|换任|破产|封杀|解约|退学|辞职|投降|归降|臣服|落幕|出局|退场|下线|永久退出|退出舞台|永久离场)/;
 const RUBBER_BAND_STALL_REGEX = /(?:退半步|暂缓执行|改日再核|待回执再定|待大执事回执|下次再算)/;
 
+const TITLE_QUANTIFIED_ITEM_REGEX =
+  /(?!第)([一二两三四五六七八九十\d]+)(道|枚|块|颗|把|件|重|层)([\u4e00-\u9fff]{2,5})/g;
+const IGNORED_TITLE_NOUN_REGEX =
+  /^(?:山河|江山|天地|人间|风云|沧海|霜雪|星辰|日月|风雨|重围|阴影|迷雾|门户|光影|身影|人影)$/;
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Detects concrete numeric contradictions between a chapter's title (e.g. 《三道烙印》)
+ * and the explicit counts stated in its beats/payoff/hook (e.g. only reaching "一道烙印").
+ * Returns a Chinese diagnostic message on contradiction, or null when aligned / non-quantified.
+ */
+export function detectTitleBeatsNumericConflict(
+  beats: Pick<ChapterBeats, "title" | "coreConflict" | "payoffPoint" | "chapterHook" | "beats">,
+): string | null {
+  const title = beats.title.trim();
+  if (!title) return null;
+
+  const beatsCorpus = [
+    beats.coreConflict ?? "",
+    beats.payoffPoint ?? "",
+    beats.chapterHook ?? "",
+    ...beats.beats.map((b) => `${b.action} ${b.obstacle ?? ""} ${b.turn ?? ""} ${b.delta}`),
+  ].join("；");
+  if (!beatsCorpus.trim()) return null;
+
+  TITLE_QUANTIFIED_ITEM_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TITLE_QUANTIFIED_ITEM_REGEX.exec(title)) !== null) {
+    const rawNum = match[1];
+    const unit = match[2];
+    const noun = match[3];
+    if (!rawNum || !unit || !noun) continue;
+    if (IGNORED_TITLE_NOUN_REGEX.test(noun)) continue;
+    const titleCount = parseChineseOrArabicNumber(rawNum);
+    if (titleCount === null || titleCount < 1 || titleCount > 20) continue;
+
+    const unitEsc = escapeRegExp(unit);
+    const nounEsc = escapeRegExp(noun);
+    const directRe = new RegExp(
+      `([一二两三四五六七八九十\\d]+)${unitEsc}[\\u4e00-\\u9fff]{0,4}${nounEsc}`,
+      "g",
+    );
+    const reverseRe = new RegExp(
+      `${nounEsc}[^。；\\n]{0,10}(?:增至|涨至|涨到|升至|降至|减至|只有|仅剩|变为|成了|达到|共有|已有|共计|累计)([一二两三四五六七八九十\\d]+)${unitEsc}`,
+      "g",
+    );
+
+    const observedCounts = new Set<number>();
+    let m: RegExpExecArray | null;
+    while ((m = directRe.exec(beatsCorpus)) !== null) {
+      const n = m[1] ? parseChineseOrArabicNumber(m[1]) : null;
+      if (n !== null && n >= 1 && n <= 99) observedCounts.add(n);
+    }
+    while ((m = reverseRe.exec(beatsCorpus)) !== null) {
+      const n = m[1] ? parseChineseOrArabicNumber(m[1]) : null;
+      if (n !== null && n >= 1 && n <= 99) observedCounts.add(n);
+    }
+
+    if (observedCounts.size > 0 && !observedCounts.has(titleCount)) {
+      const observedList = Array.from(observedCounts)
+        .sort((a, b) => a - b)
+        .map((n) => `${n}${unit}`)
+        .join(" / ");
+      return `章节标题《${title}》中的量化表述「${rawNum}${unit}${noun}」与本章细纲实际数量（${observedList}${noun}）不一致！请修改 title 使其严格对齐细纲实际进展，或核对细纲中的数量描写。`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds deterministic guardrails that keep Outliner (and its two-angle bake-off)
+ * from dropping the current sketch's core causal deliverables/props or prematurely
+ * pulling future-milestone boss threats/reveals into an early chapter.
+ */
+export function buildSketchAndMilestoneGuard(
+  volumeOutline: VolumeOutline,
+  chapterNumber: number,
+): string {
+  const lines: string[] = [];
+  const sketch = volumeOutline.chapterSketches.find((sk) => sk.chapterNumber === chapterNumber);
+  if (sketch) {
+    lines.push(
+      `【本章卷纲核心战果底线（不可跳过）】无论采用常规方案还是高张力变奏，都可以在博弈切入点、心理拉扯与章末钩子上大胆创新，但必须完整落实本章卷纲简纲的核心因果结果与关键物件/线索获取（《${sketch.workingTitle}》：${sketch.summary}），严禁跳过本应完成的击杀、破局或取物步骤，导致后续章节出现物证凭空冒出。`,
+    );
+  }
+
+  const futureMilestones = (volumeOutline.milestones ?? [])
+    .filter((m) => m.targetChapter > chapterNumber + 1)
+    .sort((a, b) => a.targetChapter - b.targetChapter)
+    .slice(0, 4);
+  if (futureMilestones.length > 0) {
+    lines.push(
+      `【后续里程碑首秀禁越界（防提前透支大高潮）】以下属于后续高章号里程碑节点，严禁为了制造眼前刺激而在第 ${chapterNumber} 章提前让其核心大敌、终极威胁或核心揭示正面登场（最多留极轻微的远期异象传闻，不可抢跑）：`,
+      ...futureMilestones.map((m) => `  - 第 ${m.targetChapter} 章里程碑：${m.event}`),
+    );
+  }
+
+  return lines.join("\n");
+}
+
 export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
   return ChapterBeatsSchema.superRefine((beats, ctx) => {
+    // 0. Enforce concrete title-vs-beats numeric consistency
+    const titleConflict = detectTitleBeatsNumericConflict(beats);
+    if (titleConflict) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["title"],
+        message: titleConflict,
+      });
+    }
+
     // 1. Always enforce Numeric Ledger arithmetic & non-negative pool invariants
     const ledgerErrors = validatePlannedLedgerDeltas(
       options.ledgerResources,
@@ -322,7 +438,7 @@ function buildChapterBeatsHint(
   return `{
   "chapterNumber": 1,
   "volumeNumber": 1,
-  "title": "精炼有画面感的章节名",
+  "title": "精炼有画面感的章节名（若含具体数量词，必须与本章实际达成的计数严格一致）",
   "povCharacter": "本章唯一主视角人物姓名（默认单视角一气呵成）",
   "openingType": "action | dialogue | detail | consequence | tension",
   "endingType": "hook_dialogue | freeze_action | reveal | reversal | quiet_aftermath",
@@ -523,7 +639,7 @@ export function formatSelectedBakeoffDirective(bakeoff: ChapterAngleBakeoff): st
     `- 焦点名场面构想：${chosen.spotlightIdea}`,
     `- 情绪流向：${chosen.emotionalShift}`,
     `- 章末钩子落点：${chosen.endingHookIdea}`,
-    "请以该胜出构思为主干展开本章正式 L3 细纲，同时严格遵守所有连续性、时间线、认知边界与门禁约束。",
+    "请以该胜出构思为主干展开本章正式 L3 细纲，同时严格落实本章卷纲核心战果/关键道具获取，不提前透支后续里程碑大敌，并遵守所有连续性、时间线、认知边界与门禁约束。",
   ].join("\n");
 }
 
@@ -714,6 +830,14 @@ export async function generateChapterBeats(
     }
   }
 
+  const sketchAndMilestoneGuard = buildSketchAndMilestoneGuard(
+    input.volumeOutline,
+    input.chapterNumber,
+  );
+  if (sketchAndMilestoneGuard) {
+    directives.push("", sketchAndMilestoneGuard);
+  }
+
   const hasTrackedResources = (input.worldLedger?.resources?.length ?? 0) > 0;
 
   // Low-cost two-angle plot bake-off (reuses identical staticPrefix + volumeMsg disk prefix cache)
@@ -731,8 +855,10 @@ export async function generateChapterBeats(
       sketch
         ? `卷纲参考简纲：《${sketch.workingTitle}》[${sketch.conflictPattern}] — ${sketch.summary}`
         : `承接上一章推进本卷核心矛盾「${input.volumeOutline.mainConflict}」。`,
+      ...(sketchAndMilestoneGuard ? ["", sketchAndMilestoneGuard] : []),
+      "",
       "在正式展开 L3 细纲前，请先构思 2 个**真正拉开戏剧差异**的本章推进方案（方案A：稳健扎实推进；方案B：出人意料却合情合理的高张力变奏、信息反差或人物关系碰撞），并站在普通读者视角择优选出追读拉力更强的一版。",
-      "要求：两个方案都必须严格承接上一章结尾与既定人物设定，禁止脱离前文硬造悬念。请严格按以下紧凑 JSON 输出：",
+      "要求：两个方案都必须严格承接上一章结尾、既定人物设定与本章核心战果/物件来路，禁止为博眼球跳过本应完成的击杀/取物环节或提前拉入后续里程碑大敌。请严格按以下紧凑 JSON 输出：",
       CHAPTER_ANGLE_BAKEOFF_HINT,
     ].join("\n");
 

@@ -31,6 +31,54 @@ export interface PolishStageResult {
   warnings: string[];
 }
 
+const CLEANUP_ACTIONABLE_LINT_CODES = new Set([
+  "intra_ngram_repeat",
+  "rolling_ban_hit",
+  "micro_tic_over_budget",
+  "tier1_cliche",
+  "tier2_cliche",
+  "cross_chapter_echo",
+  "ending_motif_echo",
+]);
+
+/**
+ * Determines whether a fast, Linter-only 2nd cleanup pass should run after primary LineEditor polish.
+ * Catches three concrete failure modes without wasting tokens on clean chapters:
+ * 1. Severe regression or HARD_FAIL after polish.
+ * 2. Residual multi-issue style repeats/clichés left behind when LineEditor focused on Critic fixes/elevation (score < 92 with >= 2 actionable issues).
+ * 3. Brand-new intra-chapter repeats or rolling-ban hits introduced by LineEditor itself (e.g. single-phrase substitution trap) while score failed to improve (< 95).
+ */
+export function shouldRunPolishLintCleanup(
+  beforeLint: StyleLintReport,
+  candidateLint: StyleLintReport,
+): boolean {
+  if (candidateLint.verdict === "HARD_FAIL") return true;
+  if (candidateLint.score < beforeLint.score - 8) return true;
+
+  const actionableCandidateIssues = candidateLint.issues.filter((i) =>
+    CLEANUP_ACTIONABLE_LINT_CODES.has(i.code),
+  );
+  if (candidateLint.score < 92 && actionableCandidateIssues.length >= 2) {
+    return true;
+  }
+
+  if (candidateLint.score < 95 && candidateLint.score <= beforeLint.score) {
+    const beforeRepeatKeys = new Set(
+      beforeLint.issues
+        .filter((i) => i.code === "intra_ngram_repeat" || i.code === "rolling_ban_hit")
+        .map((i) => `${i.code}:${i.snippet}`),
+    );
+    const introducedNewRepeat = candidateLint.issues.some(
+      (i) =>
+        (i.code === "intra_ngram_repeat" || i.code === "rolling_ban_hit") &&
+        !beforeRepeatKeys.has(`${i.code}:${i.snippet}`),
+    );
+    if (introducedNewRepeat) return true;
+  }
+
+  return false;
+}
+
 export async function runPolishStage(params: {
   repo: NovelRepository;
   gateway: LLMGateway;
@@ -258,8 +306,7 @@ export async function runPolishStage(params: {
   );
   const initialOverExpanded =
     expandRatio > effectiveMaxSafeExpandRatio && candidateWords > safeExpandedCap;
-  const initialNeedsCleanup =
-    candidateLint.score < lintReport.score - 8 || candidateLint.verdict === "HARD_FAIL";
+  const initialNeedsCleanup = shouldRunPolishLintCleanup(lintReport, candidateLint);
 
   if (!initialTruncated && !initialOverTrimmed && !initialOverExpanded && initialNeedsCleanup) {
     const cleanupCritic: CriticReview = {
@@ -295,6 +342,8 @@ export async function runPolishStage(params: {
         narrativeMode: config.style.narrativeMode,
         styleReference,
         worldLedger,
+        directorInstruction:
+          "【二轮去复读微调】保留当前稿件已修好的逻辑连续性、高光场景与章末钩子，只针对下方 Linter 残余复读短语/禁词/微动作癖做分散轮换替换（严禁把原词全量替换成另一个单一短语），其余段落尽量原封不动保留。",
         onStreamDelta: (delta, accumulated) => {
           cleanupStreamChars = accumulated.length;
           emit({

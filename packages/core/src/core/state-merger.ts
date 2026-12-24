@@ -185,6 +185,83 @@ function inferGenderFromName(name: string, current: CharacterGender): CharacterG
 }
 
 const ITEM_ORDINAL_REGEX = /(?:第?[一二三四五六七八九十百零\d]+[号栋层室库仓门联份卷本箱袋把枚张]|[A-Za-z]\d*号?)/g;
+const QUANTIFIED_STACK_ITEM_REGEX =
+  /^(?!第)([一二两三四五六七八九十百零\d]+)(道|枚|块|颗|根|条|张|把|件|副|份|瓶|两|斤|串|层|重)([\u4e00-\u9fff]{2,12})$/;
+
+export interface QuantifiedInventoryStem {
+  rawNum: string;
+  count: number;
+  unit: string;
+  stem: string;
+}
+
+/**
+ * Extracts a countable stack identity (e.g. "三道轮回烙印（手臂）" -> { count: 3, unit: "道", stem: "轮回烙印" })
+ * while deliberately excluding ordinal/identifier items like "1号钥匙" or "第一层令牌".
+ */
+export function extractQuantifiedInventoryStem(raw: string): QuantifiedInventoryStem | null {
+  const normalized = stripItemPossessivePrefix(normalizeInventoryName(raw));
+  const m = normalized.match(QUANTIFIED_STACK_ITEM_REGEX);
+  if (!m?.[1] || !m[2] || !m[3]) return null;
+  const count = parseChineseOrArabicNumber(m[1]);
+  if (count === null || count < 0 || count > 999) return null;
+  return {
+    rawNum: m[1],
+    count,
+    unit: m[2],
+    stem: m[3],
+  };
+}
+
+function replaceLeadingInventoryCount(rawItem: string, newNumText: string, unit: string): string {
+  const re = new RegExp(`^([一二两三四五六七八九十百零\\d]+)(${escapeRegExp(unit)})`);
+  if (re.test(rawItem.trim())) {
+    return rawItem.trim().replace(re, `${newNumText}$2`);
+  }
+  return rawItem;
+}
+
+function extractFactUpdatedCountForStem(
+  factText: string,
+  unit: string,
+  stem: string,
+): { rawNum: string; count: number } | null {
+  const unitEsc = escapeRegExp(unit);
+  const stemEsc = escapeRegExp(stem);
+  const stateVerb =
+    "(?:增至|涨至|涨到|升至|降至|减至|变为|变成|成了|达到|现为|现有|已有|共有|共计|累计(?:达|至|为)?|仅剩|只剩|只有|剩余|还剩)";
+
+  // Pattern A: "...轮回烙印从一道增至四道" / "...轮回烙印现为四道"
+  const afterStemRe = new RegExp(
+    `${stemEsc}[^。；\\n]{0,16}${stateVerb}\\s*([一二两三四五六七八九十\\d]+)\\s*${unitEsc}`,
+  );
+  const mAfter = factText.match(afterStemRe);
+  if (mAfter?.[1]) {
+    const n = parseChineseOrArabicNumber(mAfter[1]);
+    if (n !== null && n >= 1 && n <= 99) return { rawNum: mAfter[1], count: n };
+  }
+
+  // Pattern B: "...共有四道轮回烙印" / "...已有四道暗红轮回烙印"
+  const beforeStemRe = new RegExp(
+    `${stateVerb}\\s*([一二两三四五六七八九十\\d]+)\\s*${unitEsc}[\\u4e00-\\u9fff]{0,4}${stemEsc}`,
+  );
+  const mBefore = factText.match(beforeStemRe);
+  if (mBefore?.[1]) {
+    const n = parseChineseOrArabicNumber(mBefore[1]);
+    if (n !== null && n >= 1 && n <= 99) return { rawNum: mBefore[1], count: n };
+  }
+
+  return null;
+}
+
+function formatCountInStyle(rawOldNum: string, newCount: number): string {
+  if (/^\d+$/.test(rawOldNum)) return String(newCount);
+  const cnDigits = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+  if (newCount === 2 && rawOldNum === "两") return "两";
+  if (newCount >= 0 && newCount <= 10) return cnDigits[newCount] ?? String(newCount);
+  if (newCount > 10 && newCount < 20) return `十${cnDigits[newCount - 10] ?? ""}`;
+  return String(newCount);
+}
 
 function hasConflictingItemQualifier(na: string, nb: string): boolean {
   const qa = na.match(ITEM_ORDINAL_REGEX);
@@ -250,7 +327,7 @@ function computeTimelineFactExpiry(
 
 function extractMetricSlotPrefix(factText: string): string | null {
   const m = factText.match(
-    /^([\u4e00-\u9fff·]{2,10}?(?:源质上限|源质|圣辉配额|配额|灵石|兵力|资金|积分|寿命))/,
+    /^([\u4e00-\u9fff·]{2,12}?(?:源质上限|源质|圣辉配额|配额|轮回烙印|烙印|印记|符文|碎片|令牌|灵石|兵力|资金|积分|寿命))/,
   );
   return m?.[1] ?? null;
 }
@@ -347,8 +424,18 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
           overflowFactsFromInventory.push(trimmed);
           continue;
         }
-        // Deduplicate by normalized item identity (including possessive prefixes & core suffix match)
-        const dupIdx = nextInv.findIndex((x) => matchesInventoryRemoval(x, trimmed));
+        // Deduplicate by normalized item identity OR same quantified stack (e.g. "三道轮回烙印" -> "四道轮回烙印")
+        const addedQuant = extractQuantifiedInventoryStem(trimmed);
+        const dupIdx = nextInv.findIndex((x) => {
+          if (matchesInventoryRemoval(x, trimmed)) return true;
+          if (!addedQuant) return false;
+          const existingQuant = extractQuantifiedInventoryStem(x);
+          return (
+            existingQuant !== null &&
+            existingQuant.unit === addedQuant.unit &&
+            existingQuant.stem === addedQuant.stem
+          );
+        });
         if (dupIdx >= 0) {
           nextInv[dupIdx] = trimmed;
         } else {
@@ -756,6 +843,66 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     nextCanonicalFacts.push(item);
     cfById.set(id, item);
     activeFactTexts.add(factText);
+  }
+
+  // Sync stale quantified inventory tallies (e.g. "三道轮回烙印（手臂）") when this chapter's
+  // Numeric Ledger or newly recorded canonical facts establish an updated count ("四道").
+  const newlyAddedFacts = (input.diff.canonicalFactsAdd ?? []).filter(
+    (f) => f.category === "number" || f.category === "item_custody",
+  );
+  for (const char of nextCharacters) {
+    if (char.inventory.length === 0) continue;
+    const charNames = [char.name, ...char.aliases].filter(Boolean);
+    for (let idx = 0; idx < char.inventory.length; idx++) {
+      const rawItem = char.inventory[idx];
+      if (!rawItem) continue;
+      const quant = extractQuantifiedInventoryStem(rawItem);
+      if (!quant) continue;
+
+      // 1. Prefer exact Numeric Ledger resource match for this character
+      const matchingRes = (baseLedger.resources ?? []).find((r) => {
+        if (r.lastUpdatedChapter !== input.chapterNumber) return false;
+        if (r.unit !== quant.unit) return false;
+        if (r.owner && !charNames.some((n) => r.owner === n)) return false;
+        return (
+          r.label === quant.stem ||
+          r.label.endsWith(quant.stem) ||
+          quant.stem.endsWith(r.label) ||
+          (r.aliases ?? []).some((a) => a === quant.stem)
+        );
+      });
+      if (matchingRes && matchingRes.current >= 1 && matchingRes.current !== quant.count) {
+        const nextNumText = formatCountInStyle(quant.rawNum, matchingRes.current);
+        const updatedItem = replaceLeadingInventoryCount(rawItem, nextNumText, quant.unit);
+        if (updatedItem !== rawItem) {
+          char.inventory[idx] = updatedItem;
+          warnings.push(
+            `Inventory numeric sync (ch.${input.chapterNumber}): ${char.name} "${rawItem}" → "${updatedItem}" (from ledger ${matchingRes.key}).`,
+          );
+          continue;
+        }
+      }
+
+      // 2. Fallback to newly extracted number/item_custody canonical facts naming this character
+      for (const cf of newlyAddedFacts) {
+        const factText = cf.fact.trim();
+        const mentionsChar =
+          charNames.some((n) => factText.includes(n)) ||
+          (cf.entities ?? []).some((e) => charNames.includes(e));
+        if (!mentionsChar) continue;
+        const parsed = extractFactUpdatedCountForStem(factText, quant.unit, quant.stem);
+        if (parsed && parsed.count !== quant.count) {
+          const updatedItem = replaceLeadingInventoryCount(rawItem, parsed.rawNum, quant.unit);
+          if (updatedItem !== rawItem) {
+            char.inventory[idx] = updatedItem;
+            warnings.push(
+              `Inventory numeric sync (ch.${input.chapterNumber}): ${char.name} "${rawItem}" → "${updatedItem}" (from canonicalFact).`,
+            );
+            break;
+          }
+        }
+      }
+    }
   }
 
   // Also supersede stale free-text `number` canonicalFacts when NumericLedger updated that resource

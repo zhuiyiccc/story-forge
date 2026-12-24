@@ -66,13 +66,14 @@ import {
   type IngestExistingChaptersResult,
 } from "./orchestrator/ingest-service.js";
 import { runDraftLintCriticStage } from "./orchestrator/draft-critic-loop.js";
-import { runPolishStage } from "./orchestrator/polish-stage.js";
+import { runPolishStage, shouldRunPolishLintCleanup } from "./orchestrator/polish-stage.js";
 import { runExtractAndCommitStage } from "./orchestrator/commit-stage.js";
 
 export {
   computeCompositeScore,
   evaluateLineEditorGuard,
   resolveEffectiveMaxExpandRatio,
+  shouldRunPolishLintCleanup,
   type ExtendNovelOptions,
   type ExtendNovelResult,
   type IngestExistingChaptersOptions,

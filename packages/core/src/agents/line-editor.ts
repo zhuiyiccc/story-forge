@@ -118,6 +118,13 @@ export async function polishChapter(
     input.beats.chapterNumber,
   );
 
+  const hasRepeatOrBanLint = input.lintReport.issues.some(
+    (iss) =>
+      iss.code === "intra_ngram_repeat" ||
+      iss.code === "rolling_ban_hit" ||
+      iss.code === "micro_tic_over_budget",
+  );
+
   const userPrompt = [
     `【不可删改的本章核心事件底线（第${input.beats.chapterNumber}章《${input.beats.title}》）】`,
     coreFacts,
@@ -141,6 +148,12 @@ export async function polishChapter(
     input.rollingBanlist.length > 0
       ? `【旁白近期禁词（替换套话时避免踩入）】${input.rollingBanlist.join("、")}\n`
       : "",
+    ...(hasRepeatOrBanLint
+      ? [
+          "【去复读操作警告】替换下方高频重复短语/近期禁词时，严禁把原词全量替换成另一个单一短语（例如把 7 次「瘦高修士」全改成 5 次「瘦高个儿」仍然超标），请用「他/那人」、省略主语及不同现场特征分散轮换，确保任何新替换短语全章同样不超过 2 次。",
+          "",
+        ]
+      : []),
     "【本次定点手术病灶清单（请逐项彻底修复以下标出的段落/句段，尤其不可漏掉逻辑硬伤与 OOC；其余自然段落原封不动保留）】",
     surgeryList.length > 0 ? surgeryList.join("\n") : "无明确硬伤，仅做极轻度的语感顺滑。",
     "",

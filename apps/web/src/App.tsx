@@ -16,6 +16,7 @@ import { BibleEditorView } from "./components/BibleEditorView";
 import { BookshelfView } from "./components/BookshelfView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MemoryLedgerView } from "./components/MemoryLedgerView";
+import { THEME_CLASSES } from "./components/reader/readerTheme";
 import { ReaderView } from "./components/ReaderView";
 import { RunConsoleView } from "./components/RunConsoleView";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -40,7 +41,9 @@ import type {
   LiveStreamPreview,
   NovelListItem,
   NovelOverview,
+  ReadingLeading,
   ReadingTheme,
+  ReadingWidth,
   StreamBufferedEvent,
 } from "./types";
 
@@ -92,6 +95,14 @@ export function App() {
     const saved = localStorage.getItem("sf_font");
     return saved === "sm" || saved === "lg" ? saved : "md";
   });
+  const [readingWidth, setReadingWidth] = useState<ReadingWidth>(() => {
+    const saved = localStorage.getItem("sf_width");
+    return saved === "narrow" || saved === "wide" ? saved : "standard";
+  });
+  const [readingLeading, setReadingLeading] = useState<ReadingLeading>(() => {
+    const saved = localStorage.getItem("sf_leading");
+    return saved === "compact" || saved === "relaxed" ? saved : "comfortable";
+  });
 
   const handleThemeChange = (t: ReadingTheme) => {
     setReadingTheme(t);
@@ -102,6 +113,27 @@ export function App() {
     setFontSize(f);
     localStorage.setItem("sf_font", f);
   };
+
+  const handleReadingWidthChange = (w: ReadingWidth) => {
+    setReadingWidth(w);
+    localStorage.setItem("sf_width", w);
+  };
+
+  const handleReadingLeadingChange = (l: ReadingLeading) => {
+    setReadingLeading(l);
+    localStorage.setItem("sf_leading", l);
+  };
+
+  // Sync browser/PWA theme-color bar with active studio theme
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) return;
+    if (selectedSlug && activeTab === "reader") {
+      meta.content = THEME_CLASSES[readingTheme].themeColorHex;
+    } else {
+      meta.content = "#faf8f4";
+    }
+  }, [selectedSlug, activeTab, readingTheme]);
 
   const refreshLibrary = useCallback(async () => {
     setLoadingList(true);
@@ -494,9 +526,14 @@ export function App() {
     { id: "bible", label: "设定大纲", icon: BookMarked },
     { id: "memory", label: "设定与档案", icon: Database },
   ];
+  const shellPalette = activeTab === "reader" ? THEME_CLASSES[readingTheme] : THEME_CLASSES.light;
+  const isDarkShell = activeTab === "reader" && readingTheme === "dark";
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-16 sm:pb-0">
+    <div
+      data-studio-theme={activeTab === "reader" ? readingTheme : "light"}
+      className={`min-h-screen pb-16 transition-colors duration-200 sm:pb-0 ${shellPalette.bg} ${shellPalette.text}`}
+    >
       <UpdateBanner updater={updater} />
       {isOffline && (
         <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950">
@@ -521,8 +558,11 @@ export function App() {
         </div>
       )}
       {/* Studio Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">
+      <header
+        data-testid="studio-header"
+        className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors duration-200 ${shellPalette.border} ${shellPalette.header}`}
+      >
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -531,25 +571,33 @@ export function App() {
                 setSelectedSlug(null);
                 void refreshLibrary();
               }}
-              className="rounded-lg p-1.5 text-stone-600 hover:bg-stone-100"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-medium transition ${shellPalette.muted} ${shellPalette.hover}`}
               title="返回书架"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4" />
+              <span className="hidden md:inline">书架</span>
             </button>
+            <div className={`hidden h-4 w-px sm:block ${isDarkShell ? "bg-stone-800" : "bg-stone-300/70"}`} />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="truncate text-sm font-bold text-stone-900 sm:text-base">
+                <h1 className="reader-serif truncate text-sm font-bold tracking-tight sm:text-base">
                   {overview ? `《${overview.config.title}》` : selectedSlug}
                 </h1>
                 {isRunning && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200">
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
+                      isDarkShell
+                        ? "bg-amber-500/15 text-amber-300 ring-amber-400/30"
+                        : "bg-amber-50 text-amber-700 ring-amber-200"
+                    }`}
+                  >
                     <Loader2 className="h-3 w-3 animate-spin" />
                     运行中
                   </span>
                 )}
               </div>
               {overview && (
-                <p className="hidden text-[11px] text-stone-500 sm:block">
+                <p className={`hidden text-[11px] sm:block ${shellPalette.muted}`}>
                   {overview.config.genre} · {overview.runState.completedChapters}/
                   {overview.config.targetTotalChapters} 章 ·{" "}
                   {(overview.stats.totalWords / 10000).toFixed(2)} 万字
@@ -558,8 +606,11 @@ export function App() {
             </div>
           </div>
 
-          {/* Desktop Tabs */}
-          <nav className="hidden items-center gap-1 sm:flex">
+          {/* Desktop Segmented Tabs */}
+          <nav
+            aria-label="工作台视图切换"
+            className={`hidden items-center gap-0.5 rounded-xl border p-1 sm:flex ${shellPalette.border} ${shellPalette.surface}`}
+          >
             {tabs.map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -575,8 +626,8 @@ export function App() {
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
-                      ? "bg-stone-900 text-white"
-                      : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                      ? shellPalette.activeTab
+                      : `${shellPalette.muted} ${shellPalette.hover}`
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -626,6 +677,10 @@ export function App() {
             onThemeChange={handleThemeChange}
             fontSize={fontSize}
             onFontSizeChange={handleFontSizeChange}
+            readingWidth={readingWidth}
+            onReadingWidthChange={handleReadingWidthChange}
+            readingLeading={readingLeading}
+            onReadingLeadingChange={handleReadingLeadingChange}
             onChapterEdited={() => void refreshOverview(selectedSlug)}
             onOpenBriefing={() => setActiveTab("memory")}
             onOpenBible={() => setActiveTab("bible")}
@@ -692,8 +747,10 @@ export function App() {
         </ErrorBoundary>
       )}
 
-      {/* Mobile Bottom Tab Bar (PWA Native Feel) */}
-      <nav className="safe-pb fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-stone-200 bg-white/95 pt-1.5 backdrop-blur sm:hidden">
+      {/* Mobile Bottom Tab Bar (PWA Native Feel, Theme-Linked) */}
+      <nav
+        className={`safe-pb fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t pt-1.5 backdrop-blur-md transition-colors duration-200 sm:hidden ${shellPalette.border} ${shellPalette.header}`}
+      >
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -707,8 +764,8 @@ export function App() {
                 }
                 setActiveTab(t.id);
               }}
-              className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium ${
-                active ? "text-amber-600" : "text-stone-500"
+              className={`flex flex-col items-center gap-0.5 rounded-lg px-3 py-1 text-[11px] font-medium transition ${
+                active ? shellPalette.accentText : shellPalette.muted
               }`}
             >
               <Icon className="h-5 w-5" />

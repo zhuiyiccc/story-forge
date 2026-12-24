@@ -251,55 +251,117 @@ export function MemoryLedgerView({
     return <div className="py-16 text-center text-sm text-stone-500">正在加载设定档案...</div>;
   }
 
+  const navGroups: Array<{
+    groupLabel: string;
+    items: Array<{ id: SubTab; label: string; count?: number; icon: typeof Compass }>;
+  }> = [
+    {
+      groupLabel: "创作编排",
+      items: [
+        { id: "briefing", label: "态势总览", icon: Compass },
+        { id: "storyboard", label: "剧情板与伏笔轴", icon: LayoutGrid },
+        { id: "context", label: "AI 上下文", icon: Layers },
+      ],
+    },
+    {
+      groupLabel: "世界设定",
+      items: [
+        { id: "characters", label: "人物与物品", count: memory.characters.length, icon: Users },
+        {
+          id: "world",
+          label: "活世界与篇章",
+          count:
+            (memory.worldLedger?.factions.length ?? 0) +
+            (memory.worldLedger?.regions.length ?? 0) +
+            (memory.sagaSummaries?.length ?? 0),
+          icon: Globe2,
+        },
+        {
+          id: "facts",
+          label: "硬事实档案",
+          count: (memory.canonicalFacts ?? []).filter((f) => f.status === "active").length,
+          icon: ShieldAlert,
+        },
+        { id: "foreshadowing", label: "伏笔追踪", count: memory.foreshadowing.length, icon: GitBranch },
+        { id: "graph", label: "关系图谱", icon: Network },
+      ],
+    },
+    {
+      groupLabel: "脉络复盘",
+      items: [
+        {
+          id: "timeline",
+          label: "前情脉络",
+          count: (memory.chapterSummaries ?? chapters).length,
+          icon: BookOpen,
+        },
+        { id: "dashboard", label: "质量仪表盘", icon: BarChart3 },
+        { id: "audits", label: "时间线与审计", count: memory.audits.length, icon: Clock },
+      ],
+    },
+    {
+      groupLabel: "检索与安全",
+      items: [
+        { id: "search", label: "全文检索", icon: Search },
+        { id: "rollback", label: "快照回滚", icon: History },
+      ],
+    },
+  ];
+
   return (
-    <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
-        {[
-          { id: "briefing" as const, label: "态势总览", icon: Compass },
-          { id: "storyboard" as const, label: "剧情板与伏笔轴", icon: LayoutGrid },
-          { id: "context" as const, label: "AI 上下文", icon: Layers },
-          {
-            id: "timeline" as const,
-            label: `前情脉络 (${(memory.chapterSummaries ?? chapters).length})`,
-            icon: BookOpen,
-          },
-          {
-            id: "world" as const,
-            label: `活世界与篇章 (${(memory.worldLedger?.factions.length ?? 0) + (memory.worldLedger?.regions.length ?? 0) + (memory.sagaSummaries?.length ?? 0)})`,
-            icon: Globe2,
-          },
-          { id: "characters" as const, label: `人物与物品 (${memory.characters.length})`, icon: Users },
-          {
-            id: "facts" as const,
-            label: `硬事实档案 (${(memory.canonicalFacts ?? []).filter((f) => f.status === "active").length})`,
-            icon: ShieldAlert,
-          },
-          { id: "foreshadowing" as const, label: `伏笔追踪 (${memory.foreshadowing.length})`, icon: GitBranch },
-          { id: "graph" as const, label: "关系图谱", icon: Network },
-          { id: "dashboard" as const, label: "质量仪表盘", icon: BarChart3 },
-          { id: "audits" as const, label: `时间线与审计 (${memory.audits.length})`, icon: Clock },
-          { id: "search" as const, label: "全文检索", icon: Search },
-          { id: "rollback" as const, label: "快照回滚", icon: History },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`memory-tab-${item.id}`}
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                tab === item.id
-                  ? "bg-stone-900 text-white"
-                  : "text-stone-600 hover:bg-stone-100"
+    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        {/* Grouped Left Sidebar (Desktop) / Horizontal Scroll Strip (Mobile) */}
+        <nav
+          aria-label="设定与档案分类导航"
+          data-testid="memory-sidebar-nav"
+          className="flex gap-2 overflow-x-auto rounded-2xl border border-stone-200/90 bg-white p-2 shadow-xs lg:sticky lg:top-20 lg:w-56 lg:shrink-0 lg:flex-col lg:gap-4 lg:overflow-visible lg:p-3"
+        >
+          {navGroups.map((group, gIdx) => (
+            <div
+              key={group.groupLabel}
+              className={`flex shrink-0 items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5 ${
+                gIdx > 0 ? "border-l border-stone-200/80 pl-2 lg:border-l-0 lg:border-t lg:pt-3 lg:pl-0" : ""
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+              <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 lg:block">
+                {group.groupLabel}
+              </div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`memory-tab-${item.id}`}
+                    onClick={() => setTab(item.id)}
+                    className={`inline-flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition lg:w-full ${
+                      active
+                        ? "bg-stone-900 text-amber-50 shadow-xs"
+                        : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          active ? "text-amber-300" : "text-stone-400"
+                        }`}
+                      />
+                      <span className="truncate">
+                        {item.label}
+                        {item.count !== undefined ? ` (${item.count})` : ""}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        {/* Main Panel Canvas */}
+        <div className="min-w-0 flex-1 space-y-5">
 
       {tab === "briefing" && (
         <WriterBriefingPanel
@@ -651,6 +713,8 @@ export function MemoryLedgerView({
           </div>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -573,10 +573,25 @@ export const NovelCodeMirrorEditor = forwardRef<
     return list;
   }, [cmdKPreview, cmdKBusy, chapterNumber, pendingProposals, value, proposalBusyId]);
 
+  const seenProposalKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.dispatch({ effects: setInlineDiffsEffect.of(inlineDiffEntries) });
+    const proposalEntries = inlineDiffEntries.filter((e) => e.source === "proposal");
+    const firstNewProposal = proposalEntries.find(
+      (e) => !seenProposalKeysRef.current.has(e.key),
+    );
+    seenProposalKeysRef.current = new Set(proposalEntries.map((e) => e.key));
+    const effects = [setInlineDiffsEffect.of(inlineDiffEntries)];
+    if (firstNewProposal) {
+      const targetPos = Math.max(0, Math.min(firstNewProposal.from, view.state.doc.length));
+      view.dispatch({
+        effects: [...effects, EditorView.scrollIntoView(targetPos, { y: "center" })],
+      });
+    } else {
+      view.dispatch({ effects });
+    }
   }, [inlineDiffEntries]);
 
   // Compute & highlight in-chapter Find & Replace matches

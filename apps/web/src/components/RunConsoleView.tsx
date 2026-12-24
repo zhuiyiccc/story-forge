@@ -325,7 +325,7 @@ export function RunConsoleView({
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
       {overview.runState.completedChapters === 0 && !isRunning && (
         <PreWriteReviewCard
           slug={slug}
@@ -335,26 +335,28 @@ export function RunConsoleView({
       )}
 
       {/* Control Card */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+      <section className="rounded-2xl border border-stone-200/90 bg-white p-5 shadow-xs sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-bold text-stone-900">
-              <Activity className="h-4 w-4 text-amber-600" />
-              全自动创作控制台（后台运行，手机锁屏不断线）
-            </h2>
-            <p className="mt-0.5 text-xs text-stone-500">
-              当前进度：{overview.runState.completedChapters} / {overview.config.targetTotalChapters} 章（已规划 {overview.bookOutline.volumes.length} 卷 ·{" "}
-              {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}） · 累计{" "}
-              {(overview.stats.totalWords / 10000).toFixed(2)} 万字 · 缓存命中 {cacheHitPct}% · 已用 $
-              {usage.estimatedCostUsd.toFixed(4)}
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 ring-1 ring-amber-200/80">
+              <Activity className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="reader-serif text-base font-bold text-stone-900 sm:text-lg">
+                全自动创作控制台
+              </h2>
+              <p className="text-xs text-stone-500">
+                后台持久化运行，手机锁屏与切换页面均不断线 · 已规划 {overview.bookOutline.volumes.length} 卷（
+                {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}）
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             {!isRunning && (
               <button
                 type="button"
                 onClick={() => setShowExtendPanel((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100"
               >
                 <Plus className="h-3.5 w-3.5 text-amber-600" />
                 {showExtendPanel ? "收起篇幅扩容" : "追加新卷 / 扩容"}
@@ -366,6 +368,68 @@ export function RunConsoleView({
                 {job.stopRequested ? "将在本章结束后安全暂停..." : "引擎运行中"}
               </span>
             )}
+          </div>
+        </div>
+
+        {/* Visual KPI Metrics Strip */}
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-stone-200/80 bg-[#faf8f4] p-3">
+            <div className="text-[11px] font-medium text-stone-500">章节进度</div>
+            <div className="mt-1 flex items-baseline gap-1">
+              <span className="text-lg font-bold text-stone-900">
+                {overview.runState.completedChapters}
+              </span>
+              <span className="text-xs text-stone-400">
+                / {overview.config.targetTotalChapters} 章
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200/80">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      (overview.runState.completedChapters /
+                        Math.max(1, overview.config.targetTotalChapters)) *
+                        100,
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+          <div className="rounded-xl border border-stone-200/80 bg-[#faf8f4] p-3">
+            <div className="text-[11px] font-medium text-stone-500">累计正文</div>
+            <div className="mt-1 flex items-baseline gap-1">
+              <span className="text-lg font-bold text-stone-900">
+                {(overview.stats.totalWords / 10000).toFixed(2)}
+              </span>
+              <span className="text-xs text-stone-500">万字</span>
+            </div>
+            <div className="mt-1.5 text-[11px] text-stone-400">
+              剩余 {remaining} 章待创作
+            </div>
+          </div>
+          <div className="rounded-xl border border-stone-200/80 bg-[#faf8f4] p-3">
+            <div className="text-[11px] font-medium text-stone-500">Prompt 缓存命中</div>
+            <div className="mt-1 flex items-baseline gap-1">
+              <span className="text-lg font-bold text-emerald-700">{cacheHitPct}%</span>
+            </div>
+            <div className="mt-1.5 text-[11px] text-stone-400">
+              稳定前缀自动省流降费
+            </div>
+          </div>
+          <div className="rounded-xl border border-stone-200/80 bg-[#faf8f4] p-3">
+            <div className="text-[11px] font-medium text-stone-500">累计预估消耗</div>
+            <div className="mt-1 flex items-baseline gap-1">
+              <span className="text-lg font-bold text-stone-900">
+                ${usage.estimatedCostUsd.toFixed(4)}
+              </span>
+            </div>
+            <div className="mt-1.5 text-[11px] text-stone-400">
+              预算上限 ${maxBudgetUsd}
+            </div>
           </div>
         </div>
 
@@ -637,18 +701,25 @@ export function RunConsoleView({
 
         {/* Stage Pipeline Strip */}
         <div className="mt-5 grid grid-cols-4 gap-1.5 sm:grid-cols-8">
-          {STAGES.map((st) => {
+          {STAGES.map((st, idx) => {
             const active = isRunning && activeStage === st;
             return (
               <div
                 key={st}
-                className={`rounded-lg border px-2 py-1.5 text-center text-[11px] font-medium transition ${
+                className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center text-[11px] font-medium transition ${
                   active
-                    ? "border-amber-400 bg-amber-50 text-amber-800 shadow-xs"
-                    : "border-stone-200 bg-stone-50 text-stone-500"
+                    ? "border-amber-400 bg-amber-50 text-amber-900 shadow-xs ring-1 ring-amber-300/60"
+                    : "border-stone-200/80 bg-[#faf8f4] text-stone-500"
                 }`}
               >
-                {st}
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    active ? "animate-pulse bg-amber-500" : "bg-stone-300"
+                  }`}
+                />
+                <span>
+                  {idx + 1}. {st}
+                </span>
               </div>
             );
           })}

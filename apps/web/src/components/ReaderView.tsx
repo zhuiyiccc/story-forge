@@ -18,12 +18,14 @@ import type {
   IdeDiagnosticItem,
   IdeWorkspaceTab,
   LintReport,
+  ReadingLeading,
   ReadingProgress,
   ReadingTheme,
+  ReadingWidth,
   VoiceCastCharacterHint,
   VoiceCastConfigData,
 } from "../types";
-import { THEME_CLASSES } from "./reader/readerTheme";
+import { READING_WIDTH_CLASS, THEME_CLASSES } from "./reader/readerTheme";
 import {
   ReaderTocDesktopSidebar,
   ReaderTocMobileDrawer,
@@ -48,6 +50,7 @@ import { OfflineUncachedNotice } from "./reader/OfflineUncachedNotice";
 import { IdeRightCopilotDock } from "./reader/IdeRightCopilotDock";
 import { IdeSplitReferencePane } from "./reader/IdeSplitReferencePane";
 import { ReaderModalsHost } from "./reader/ReaderModalsHost";
+import { ShortcutsHelpModal } from "./reader/ShortcutsHelpModal";
 import { useReadingProgressTracker } from "./reader/useReadingProgressTracker";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
 
@@ -66,6 +69,10 @@ interface ReaderViewProps {
   onThemeChange: (t: ReadingTheme) => void;
   fontSize: FontSize;
   onFontSizeChange: (f: FontSize) => void;
+  readingWidth?: ReadingWidth;
+  onReadingWidthChange?: (w: ReadingWidth) => void;
+  readingLeading?: ReadingLeading;
+  onReadingLeadingChange?: (l: ReadingLeading) => void;
   onChapterEdited: () => void;
   onOpenBriefing?: () => void;
   onOpenBible?: () => void;
@@ -86,6 +93,10 @@ export function ReaderView({
   onThemeChange,
   fontSize,
   onFontSizeChange,
+  readingWidth = "standard",
+  onReadingWidthChange,
+  readingLeading = "comfortable",
+  onReadingLeadingChange,
   onChapterEdited,
   onOpenBriefing,
   onOpenBible,
@@ -180,8 +191,9 @@ export function ReaderView({
     null,
   );
 
-  // Reader capabilities: search, diff, chapter illustrations, TTS audio mode
+  // Reader capabilities: search, diff, chapter illustrations, TTS audio mode, shortcuts help
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [highlightQuery, setHighlightQuery] = useState("");
   const [showDiffModal, setShowDiffModal] = useState(false);
   const [showMediaModal, setShowMediaModal] = useState(false);
@@ -632,8 +644,22 @@ export function ReaderView({
     [selectedChapter, onSelectChapter],
   );
 
-  // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel, Cmd+Shift+F Focus Mode
+  const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
+  const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] ?? null : null;
+  const nextCh =
+    currentIdx >= 0 && currentIdx < chapters.length - 1 ? chapters[currentIdx + 1] ?? null : null;
+
+  // Global shortcuts: Cmd+K search, Cmd+\ TOC sidebar, Cmd+J AI Chat panel, Cmd+Shift+F Focus Mode, Alt+←/→ chapter, ? help
   useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (target.isContentEditable) return true;
+      if (target.closest(".cm-editor")) return true;
+      return false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -666,16 +692,36 @@ export function ReaderView({
         } else {
           setShowTocMobile((v) => !v);
         }
+      } else if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        if (e.key === "ArrowLeft" && prevCh) {
+          e.preventDefault();
+          navigateToChapter(prevCh.chapterNumber, prevCh.title);
+        } else if (e.key === "ArrowRight" && nextCh) {
+          e.preventDefault();
+          navigateToChapter(nextCh.chapterNumber, nextCh.title);
+        }
+      } else if (
+        e.key === "?" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !isTypingTarget(e.target)
+      ) {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleTocDesktop, toggleRightPane, toggleFocusMode, isOffline]);
-
-  const currentIdx = chapters.findIndex((c) => c.chapterNumber === selectedChapter);
-  const prevCh = currentIdx > 0 ? chapters[currentIdx - 1] ?? null : null;
-  const nextCh =
-    currentIdx >= 0 && currentIdx < chapters.length - 1 ? chapters[currentIdx + 1] ?? null : null;
+  }, [
+    toggleTocDesktop,
+    toggleRightPane,
+    toggleFocusMode,
+    isOffline,
+    prevCh,
+    nextCh,
+    navigateToChapter,
+  ]);
 
   const handleProseSelectionCheck = useCallback(() => {
     if (isOffline || editing || showAudioBar || !detail) {
@@ -1094,6 +1140,8 @@ export function ReaderView({
           showAudioBar={showAudioBar}
           fontSize={fontSize}
           theme={theme}
+          readingWidth={readingWidth}
+          readingLeading={readingLeading}
           rightPaneOpen={rightPaneOpen}
           rightPaneTab={rightPaneTab}
           splitPaneOpen={splitPaneOpen}
@@ -1111,7 +1159,10 @@ export function ReaderView({
           onOpenDiffModal={() => setShowDiffModal(true)}
           onFontSizeChange={onFontSizeChange}
           onThemeChange={onThemeChange}
+          onReadingWidthChange={(w) => onReadingWidthChange?.(w)}
+          onReadingLeadingChange={(l) => onReadingLeadingChange?.(l)}
           onOpenBriefing={onOpenBriefing}
+          onOpenShortcuts={() => setShowShortcutsModal(true)}
           onToggleRightPane={toggleRightPane}
           onToggleSplitPane={() => setSplitPaneOpen((v) => !v)}
           onToggleFocusMode={toggleFocusMode}
@@ -1175,8 +1226,8 @@ export function ReaderView({
               />
             )}
             <article
-              className={`mx-auto w-full min-w-0 flex-1 px-5 py-8 sm:px-8 sm:py-10 ${
-                editing ? "max-w-4xl" : "max-w-[72ch]"
+              className={`mx-auto w-full min-w-0 flex-1 px-5 py-8 transition-[max-width] duration-200 sm:px-8 sm:py-10 ${
+                editing ? "max-w-4xl" : READING_WIDTH_CLASS[readingWidth]
               } ${showAudioBar ? "pb-36" : ""}`}
             >
             <ChapterStatusBanners
@@ -1327,6 +1378,7 @@ export function ReaderView({
                   detail={detail}
                   palette={palette}
                   fontSize={fontSize}
+                  readingLeading={readingLeading}
                   loadedFromOffline={loadedFromOffline}
                   isOffline={isOffline}
                   showAudioBar={showAudioBar}
@@ -1628,6 +1680,12 @@ export function ReaderView({
           }}
         />
       )}
+
+      <ShortcutsHelpModal
+        open={showShortcutsModal}
+        palette={palette}
+        onClose={() => setShowShortcutsModal(false)}
+      />
 
       <ReaderModalsHost
         slug={slug}

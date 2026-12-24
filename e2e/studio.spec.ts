@@ -278,11 +278,22 @@ test.describe("阅读器核心体验（目录折叠、主题字号、跨章检�
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
     await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
 
-    // Theme & font size switching
-    await page.getByTitle("护眼米黄").click();
-    await page.getByRole("button", { name: "大", exact: true }).click();
+    // Theme, font size, width & leading switching via Appearance Popover (Aa)
+    await page.getByTestId("toolbar-appearance-btn").click();
+    const appearancePopover = page.getByTestId("reader-appearance-popover");
+    await expect(appearancePopover).toBeVisible();
+    await appearancePopover.getByTitle("护眼米黄").click();
+    await appearancePopover.getByRole("button", { name: "大", exact: true }).click();
+    await appearancePopover.getByRole("button", { name: "宽幅", exact: true }).click();
+    await appearancePopover.getByRole("button", { name: "宽松", exact: true }).click();
     expect(await page.evaluate(() => localStorage.getItem("sf_theme"))).toBe("sepia");
     expect(await page.evaluate(() => localStorage.getItem("sf_font"))).toBe("lg");
+    expect(await page.evaluate(() => localStorage.getItem("sf_width"))).toBe("wide");
+    expect(await page.evaluate(() => localStorage.getItem("sf_leading"))).toBe("relaxed");
+    await expect(page.locator("[data-studio-theme='sepia']")).toBeVisible();
+    // Close appearance popover
+    await page.keyboard.press("Escape");
+    await expect(appearancePopover).toBeHidden();
 
     // Cross-chapter search -> verify 2-char Chinese body-only term ("塔吊") hits via hybrid FTS5, then jump to Chapter 3
     await page.getByTitle(/全书跨章检索/).click();
@@ -1134,6 +1145,61 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
     await page.getByRole("button", { name: "冲突体检" }).click();
     await expect(page.getByTestId("consistency-report-banner")).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test("UI/UX 体验优化：书架搜索筛选与更多菜单、全局主题联动、快捷键速查与分组档案导航", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Bookshelf search & status filter
+    const searchInput = page.getByTestId("bookshelf-search-input");
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill("雾港测试卷");
+    await expect(page.getByRole("heading", { name: "《雾港测试卷》" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "《星港回响》" })).toBeHidden();
+    await page.getByRole("button", { name: "清空书架搜索" }).click();
+    await expect(page.getByRole("heading", { name: "《星港回响》" })).toBeVisible();
+
+    // 2. Card overflow more menu exposes rename / backup / delete cleanly
+    await page.getByTestId("novel-more-e2e-harbor").click();
+    await expect(page.getByRole("menuitem", { name: "重命名书名" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "导出整书备份" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "删除项目" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 3. Enter Reader -> switch to dark theme and verify global Studio shell theme linkage
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+    await page.getByTestId("toolbar-appearance-btn").click();
+    await page.getByTestId("reader-appearance-popover").getByTitle("夜间暗黑").click();
+    await expect(page.locator("[data-studio-theme='dark']")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 4. Open keyboard shortcuts help modal via More Tools menu and close via Escape
+    await page.getByTestId("toolbar-more-btn").click();
+    await page.getByRole("menuitem", { name: /快捷键速查/ }).click();
+    await expect(page.getByTestId("shortcuts-help-modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("shortcuts-help-modal")).toBeHidden();
+
+    // 5. Open Shortcuts modal directly via '?' hotkey
+    await page.keyboard.press("?");
+    await expect(page.getByTestId("shortcuts-help-modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 6. Switch to 设定与档案 -> verify grouped sidebar navigation renders cleanly
+    await page.getByRole("button", { name: "设定与档案" }).click();
+    const sidebarNav = page.getByTestId("memory-sidebar-nav");
+    await expect(sidebarNav).toBeVisible();
+    await expect(sidebarNav.getByText("创作编排")).toBeVisible();
+    await expect(sidebarNav.getByText("世界设定")).toBeVisible();
+    await expect(sidebarNav.getByText("脉络复盘")).toBeVisible();
+    await expect(sidebarNav.getByText("检索与安全")).toBeVisible();
 
     expect(errors).toEqual([]);
   });

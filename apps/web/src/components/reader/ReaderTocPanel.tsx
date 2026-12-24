@@ -120,13 +120,13 @@ function ReaderTocList({
 
   return (
     <div className="space-y-1 p-2">
-      {chapters.length > 15 && (
+      {chapters.length > 6 && (
         <div className="px-1 pb-1.5">
           <input
             value={tocFilter}
             onChange={(e) => setTocFilter(e.target.value)}
             placeholder="快速定位章号或章名…"
-            className={`w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
+            className={`w-full rounded-xl border px-2.5 py-1.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
           />
         </div>
       )}
@@ -224,58 +224,26 @@ export function ReaderTocDesktopSidebar({
           : "invisible pointer-events-none border-r-0 opacity-0"
       } ${palette.card}`}
     >
-      <div className="flex h-full w-full flex-col overflow-y-auto">
+      <div className="flex h-full w-full flex-col overflow-hidden">
         <div
-          className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-1.5 border-b px-3 py-3 ${palette.border} ${palette.card}`}
+          className={`flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2.5 ${palette.border} ${palette.card}`}
         >
-          <span className={`truncate text-xs font-semibold uppercase tracking-wider ${palette.muted}`}>
-            目录（{chapters.length} 章）
+          <span className={`truncate text-xs font-semibold tracking-wide ${palette.muted}`}>
+            目录 · 共 {chapters.length} 章
           </span>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <a
-              href={api.exportUrl(slug, "epub")}
-              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/25"
-              title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
-            >
-              <Download className="h-3 w-3" />
-              EPUB
-            </a>
-            <a
-              href={api.exportUrl(slug, "docx")}
-              data-testid="export-docx-link"
-              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] font-medium hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出 Word 出版级书稿 (.docx，含封面简介、卷章分级标题与中文首行缩进)"
-            >
-              DOCX
-            </a>
-            <a
-              href={api.exportUrl(slug, "webnovel")}
-              data-testid="export-webnovel-link"
-              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出网文平台投稿排版 TXT（起点/番茄规范：中文全角缩进、双引号规整、去 Markdown）"
-            >
-              投稿
-            </a>
-            <a
-              href={api.exportUrl(slug, "md")}
-              className={`inline-flex items-center rounded px-1.5 py-1 text-[11px] hover:bg-stone-500/10 ${palette.muted}`}
-              title="导出整本 Markdown"
-            >
-              MD
-            </a>
-            <button
-              type="button"
-              onClick={onToggleTocDesktop}
-              aria-controls="reader-toc-sidebar"
-              aria-expanded={showTocDesktop}
-              aria-label="收起目录"
-              title="收起目录 (⌘\ / Ctrl+\)"
-              className={`ml-0.5 rounded-lg p-1 transition hover:bg-stone-500/10 ${palette.muted}`}
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onToggleTocDesktop}
+            aria-controls="reader-toc-sidebar"
+            aria-expanded={showTocDesktop}
+            aria-label="收起目录"
+            title="收起目录 (⌘\ / Ctrl+\)"
+            className={`rounded-lg p-1 transition ${palette.muted} ${palette.hover}`}
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
         </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
         {!isOffline && onOpenProjectDoc && (
           <div className={`border-b px-2.5 py-2 ${palette.border}`} data-testid="ide-project-docs">
             <div className={`mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider ${palette.muted}`}>
@@ -334,6 +302,46 @@ export function ReaderTocDesktopSidebar({
           palette={palette}
           onSelectChapter={onSelectChapter}
         />
+        </div>
+        {/* Dedicated Bottom Export Dock */}
+        <div className={`shrink-0 border-t px-3 py-2.5 ${palette.border} ${palette.bg}`}>
+          <div className={`mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider ${palette.muted}`}>
+            <Download className="h-3 w-3" />
+            导出书稿
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            <a
+              href={api.exportUrl(slug, "epub")}
+              className="flex items-center justify-center rounded-lg bg-amber-500/15 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-500/25"
+              title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
+            >
+              EPUB
+            </a>
+            <a
+              href={api.exportUrl(slug, "docx")}
+              data-testid="export-docx-link"
+              className={`flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium transition ${palette.border} ${palette.card} ${palette.hover}`}
+              title="导出 Word 出版级书稿 (.docx，含封面简介、卷章分级标题与中文首行缩进)"
+            >
+              DOCX
+            </a>
+            <a
+              href={api.exportUrl(slug, "webnovel")}
+              data-testid="export-webnovel-link"
+              className={`flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium transition ${palette.border} ${palette.card} ${palette.hover}`}
+              title="导出网文平台投稿排版 TXT（起点/番茄规范：中文全角缩进、双引号规整、去 Markdown）"
+            >
+              投稿
+            </a>
+            <a
+              href={api.exportUrl(slug, "md")}
+              className={`flex items-center justify-center rounded-lg border py-1 text-[11px] font-medium transition ${palette.border} ${palette.card} ${palette.hover}`}
+              title="导出整本 Markdown"
+            >
+              MD
+            </a>
+          </div>
+        </div>
       </div>
       {showTocDesktop && onResizeStart && (
         <div
@@ -457,18 +465,30 @@ export function ReaderTocMobileDrawer({
             onAfterSelect={onClose}
           />
         </div>
-        <div className={`flex items-center justify-around border-t p-3 text-xs ${palette.border}`}>
+        <div className={`grid grid-cols-4 gap-1.5 border-t p-3 text-xs ${palette.border} ${palette.bg}`}>
           <a
             href={api.exportUrl(slug, "epub")}
-            className="inline-flex items-center gap-1 font-semibold text-amber-700"
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500/15 py-1.5 font-semibold text-amber-700"
           >
-            <Download className="h-4 w-4" /> EPUB
+            EPUB
           </a>
-          <a href={api.exportUrl(slug, "txt")} className="inline-flex items-center gap-1 font-medium">
-            <Download className="h-4 w-4" /> TXT
+          <a
+            href={api.exportUrl(slug, "docx")}
+            className={`inline-flex items-center justify-center rounded-lg border py-1.5 font-medium ${palette.border} ${palette.card}`}
+          >
+            DOCX
           </a>
-          <a href={api.exportUrl(slug, "md")} className="inline-flex items-center gap-1 font-medium">
-            <Download className="h-4 w-4" /> MD
+          <a
+            href={api.exportUrl(slug, "webnovel")}
+            className={`inline-flex items-center justify-center rounded-lg border py-1.5 font-medium ${palette.border} ${palette.card}`}
+          >
+            投稿
+          </a>
+          <a
+            href={api.exportUrl(slug, "md")}
+            className={`inline-flex items-center justify-center rounded-lg border py-1.5 font-medium ${palette.border} ${palette.card}`}
+          >
+            MD
           </a>
         </div>
       </div>

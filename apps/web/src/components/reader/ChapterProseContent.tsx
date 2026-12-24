@@ -8,9 +8,16 @@ import {
   Volume2,
   WifiOff,
 } from "lucide-react";
-import type { ChapterDetail, ChapterListItem, ChatContextRef, FontSize } from "../../types";
+import type {
+  ChapterDetail,
+  ChapterListItem,
+  ChatContextRef,
+  FontSize,
+  ReadingLeading,
+} from "../../types";
 import {
   FONT_SIZE_CLASS,
+  READING_LEADING_CLASS,
   renderParagraphWithHighlight,
   type ReaderPalette,
 } from "./readerTheme";
@@ -19,6 +26,7 @@ export interface ChapterProseContentProps {
   detail: ChapterDetail;
   palette: ReaderPalette;
   fontSize: FontSize;
+  readingLeading?: ReadingLeading;
   loadedFromOffline: boolean;
   isOffline: boolean;
   showAudioBar: boolean;
@@ -49,6 +57,7 @@ export function ChapterProseContent({
   detail,
   palette,
   fontSize,
+  readingLeading = "comfortable",
   loadedFromOffline,
   isOffline,
   showAudioBar,
@@ -72,11 +81,24 @@ export function ChapterProseContent({
 }: ChapterProseContentProps) {
   return (
     <>
-      <header className={`mb-8 border-b pb-5 ${palette.border}`}>
-        <div className={`mb-1.5 flex flex-wrap items-center gap-2 text-xs ${palette.muted}`}>
+      <header className={`mb-9 border-b pb-5 ${palette.border}`}>
+        <div className={`mb-2 flex flex-wrap items-center gap-2 text-xs ${palette.muted}`}>
           <span>第 {detail.summary?.volumeNumber ?? 1} 卷</span>
           <span>·</span>
           <span>第 {detail.chapterNumber} 章</span>
+          {(() => {
+            const wc = detail.summary?.wordCount ?? detail.body.replace(/\s+/g, "").length;
+            if (!wc) return null;
+            const mins = Math.max(1, Math.round(wc / 480));
+            return (
+              <>
+                <span>·</span>
+                <span>{wc} 字</span>
+                <span>·</span>
+                <span>约 {mins} 分钟</span>
+              </>
+            );
+          })()}
           {loadedFromOffline && (
             <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
               <WifiOff className="h-3 w-3" />
@@ -86,7 +108,7 @@ export function ChapterProseContent({
           {detail.summary?.emotionalBeat && (
             <>
               <span>·</span>
-              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-700">
+              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700">
                 {detail.summary.emotionalBeat}
               </span>
             </>
@@ -98,7 +120,7 @@ export function ChapterProseContent({
             </>
           )}
         </div>
-        <h1 className="reader-serif text-2xl font-bold tracking-tight sm:text-3xl">
+        <h1 className="reader-serif text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-snug">
           第{detail.chapterNumber}章 {detail.title}
         </h1>
       </header>
@@ -142,7 +164,7 @@ export function ChapterProseContent({
         ref={proseContainerRef}
         onMouseUp={onProseSelectionCheck}
         onTouchEnd={onProseSelectionCheck}
-        className={`reader-serif reader-prose ${FONT_SIZE_CLASS[fontSize]}`}
+        className={`reader-serif reader-prose ${READING_LEADING_CLASS[readingLeading]} ${FONT_SIZE_CLASS[fontSize]}`}
       >
         {paragraphs.map((p, idx) => {
           const isSpoken = showAudioBar && speechActiveIndex === idx;

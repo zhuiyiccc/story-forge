@@ -75,6 +75,7 @@ export const CharacterStateSchema = z.object({
   aliases: z.array(z.string()).default([]),
   role: z.enum(["protagonist", "major", "supporting", "antagonist", "minor"]),
   status: CharacterStatusSchema.default("alive"),
+  statusChangedAtChapter: z.number().int().nonnegative().optional(),
   activityState: CharacterActivityStateSchema.optional(),
   antagonistTier: AntagonistTierSchema.optional(),
   confrontationCount: z.number().int().nonnegative().optional(),

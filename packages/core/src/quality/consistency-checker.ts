@@ -4,7 +4,9 @@ import type {
   ForeshadowingItem,
   WorldLedger,
 } from "../schemas/index.js";
+import type { NovelRepository } from "../storage/novel-repository.js";
 import { verifyProseAgainstLedger } from "../core/numeric-ledger.js";
+import { createEmptyWorldLedger } from "../core/world-ledger.js";
 import { normalizeInventoryName, splitParagraphs } from "./text-utils.js";
 
 export type ConsistencyIssueSeverity = "error" | "warn" | "info";
@@ -34,6 +36,16 @@ export interface ConsistencyCheckInput {
   worldLedger?: WorldLedger | null;
   canonicalFacts?: CanonicalFact[];
   foreshadowing?: ForeshadowingItem[];
+  /**
+   * The chapter timeline point that `characters` / `worldLedger` represent.
+   * When checking a historical chapter N against a newer ledger (stateAsOfChapter >= N),
+   * temporal guards prevent future deaths/captures/factions/resources from retroactively flagging chapter N.
+   */
+  stateAsOfChapter?: number;
+  /** Optional volume number of `chapterNumber` so future-volume fallen factions are not applied retroactively. */
+  chapterVolumeNumber?: number;
+  /** Whether the supplied state was loaded from an exact pre-chapter snapshot (ch-(N-1)). */
+  usedHistoricalSnapshot?: boolean;
 }
 
 export interface ConsistencyCheckReport {
@@ -41,6 +53,8 @@ export interface ConsistencyCheckReport {
   verdict: "CLEAN" | "WARNING" | "CONFLICT";
   score: number;
   issues: ConsistencyIssue[];
+  stateAsOfChapter?: number;
+  usedHistoricalSnapshot?: boolean;
   checkedStats: {
     paragraphCount: number;
     charactersChecked: number;
@@ -48,6 +62,70 @@ export interface ConsistencyCheckReport {
     archivedItemsChecked: number;
     factionsChecked: number;
     numericResourcesChecked: number;
+  };
+}
+
+export interface ResolvedConsistencyState {
+  characters: CharacterState[];
+  worldLedger: WorldLedger;
+  canonicalFacts: CanonicalFact[];
+  foreshadowing: ForeshadowingItem[];
+  stateAsOfChapter: number;
+  chapterVolumeNumber: number;
+  usedHistoricalSnapshot: boolean;
+}
+
+/**
+ * Loads the temporally accurate world state for auditing `chapterNumber`:
+ * - For already-committed chapters (N <= completedChapters), prefers the exact pre-chapter
+ *   snapshot `ch-(N-1)` so deaths, item transfers, fallen factions, and resource deltas from
+ *   later chapters never leak backward into chapter N.
+ * - Falls back cleanly to latest state with `stateAsOfChapter = completedChapters` when no
+ *   exact pre-chapter snapshot exists (e.g. pruned snapshots or imported drafts), allowing
+ *   `checkChapterConsistency`'s deterministic temporal guards to filter retroactive statuses.
+ */
+export async function resolveConsistencyStateForChapter(
+  repo: NovelRepository,
+  chapterNumber: number,
+  chaptersPerVolume?: number,
+): Promise<ResolvedConsistencyState> {
+  const [runState, config] = await Promise.all([
+    repo.readRunState(),
+    chaptersPerVolume === undefined ? repo.readConfig() : Promise.resolve(null),
+  ]);
+  const perVol = Math.max(1, chaptersPerVolume ?? config?.chaptersPerVolume ?? 20);
+  const chapterVolumeNumber = Math.floor((Math.max(1, chapterNumber) - 1) / perVol) + 1;
+
+  if (chapterNumber < runState.completedChapters && chapterNumber >= 1) {
+    const preChapterSnapshot = await repo.readSnapshotState(chapterNumber - 1);
+    if (preChapterSnapshot) {
+      return {
+        characters: preChapterSnapshot.characters,
+        worldLedger: preChapterSnapshot.worldLedger ?? createEmptyWorldLedger(),
+        canonicalFacts: preChapterSnapshot.canonicalFacts,
+        foreshadowing: preChapterSnapshot.foreshadowing,
+        stateAsOfChapter: chapterNumber - 1,
+        chapterVolumeNumber,
+        usedHistoricalSnapshot: true,
+      };
+    }
+  }
+
+  const [characters, worldLedger, canonicalFacts, foreshadowing] = await Promise.all([
+    repo.readCharacters(),
+    repo.readWorldLedger(),
+    repo.readCanonicalFacts(),
+    repo.readForeshadowing(),
+  ]);
+
+  return {
+    characters,
+    worldLedger,
+    canonicalFacts,
+    foreshadowing,
+    stateAsOfChapter: runState.completedChapters,
+    chapterVolumeNumber,
+    usedHistoricalSnapshot: false,
   };
 }
 
@@ -105,6 +183,27 @@ export function checkChapterConsistency(
     if (ch.status !== "dead" && ch.status !== "missing" && ch.status !== "captured") {
       continue;
     }
+    // Temporal guard: never apply a future (or same-chapter exit) death/capture/missing status retroactively.
+    if (
+      typeof ch.statusChangedAtChapter === "number" &&
+      input.chapterNumber <= ch.statusChangedAtChapter
+    ) {
+      continue;
+    }
+    // Legacy compatibility (when statusChangedAtChapter wasn't recorded yet):
+    // if the character still appeared in a later chapter, they were not dead/missing/captured before this chapter.
+    if (ch.lastAppearedChapter > input.chapterNumber) {
+      continue;
+    }
+    // When auditing a historical chapter where the character last appeared using a newer ledger
+    // (stateAsOfChapter > chapterNumber), speaking/acting earlier in that chapter before exiting is valid.
+    if (
+      ch.lastAppearedChapter === input.chapterNumber &&
+      typeof input.stateAsOfChapter === "number" &&
+      input.stateAsOfChapter > input.chapterNumber
+    ) {
+      continue;
+    }
     const name = ch.name.trim();
     if (name.length < 2) continue;
     const nameRe = new RegExp(escapeRegExp(name), "g");
@@ -125,8 +224,8 @@ export function checkChapterConsistency(
             paragraphIndex: pIdx,
             entityName: name,
             snippet: buildSnippet(para, m.index, name.length),
-            detail: `角色「${name}」在当前人物档案中的状态为【已故 (dead)】，但在第 ${pIdx + 1} 段似乎正以活人身份对话或行动。`,
-            suggestion: `若为回忆/幻觉请补明时间语境；若该角色实际未死，请先在「人物与物品」中将其状态改回存活。`,
+            detail: `角色「${name}」在本章之前的人物档案状态为【已故 (dead)】，但在第 ${pIdx + 1} 段似乎正以活人身份对话或行动。`,
+            suggestion: `若为回忆/幻觉请补明时间语境；若该角色实际系在后续章节才阵亡，请核对历史快照且切勿将最新档案改回存活，避免破坏后续剧情。`,
           });
         } else {
           const stLabel = ch.status === "captured" ? "被俘 (captured)" : "失踪 (missing)";
@@ -248,6 +347,12 @@ export function checkChapterConsistency(
   const factions = input.worldLedger?.factions ?? [];
   for (const fac of factions) {
     if (fac.stance !== "fallen") continue;
+    if (
+      typeof input.chapterVolumeNumber === "number" &&
+      fac.lastUpdatedVolume > input.chapterVolumeNumber
+    ) {
+      continue;
+    }
     const fname = fac.name.trim();
     if (fname.length < 2) continue;
     const facRe = new RegExp(escapeRegExp(fname), "g");
@@ -273,8 +378,10 @@ export function checkChapterConsistency(
     }
   }
 
-  // 5. Numeric resource ledger consistency check
-  const resources = input.worldLedger?.resources ?? [];
+  // 5. Numeric resource ledger consistency check (skip resources whose balance was updated in a later chapter)
+  const resources = (input.worldLedger?.resources ?? []).filter(
+    (res) => res.lastUpdatedChapter <= input.chapterNumber,
+  );
   if (resources.length > 0) {
     const mismatches = verifyProseAgainstLedger(paragraphs, resources, resources);
     for (const mm of mismatches) {
@@ -300,6 +407,12 @@ export function checkChapterConsistency(
     chapterNumber: input.chapterNumber,
     verdict,
     score,
+    ...(typeof input.stateAsOfChapter === "number"
+      ? { stateAsOfChapter: input.stateAsOfChapter }
+      : {}),
+    ...(typeof input.usedHistoricalSnapshot === "boolean"
+      ? { usedHistoricalSnapshot: input.usedHistoricalSnapshot }
+      : {}),
     issues: issues.sort((a, b) => {
       const sevRank = (s: ConsistencyIssueSeverity) => (s === "error" ? 0 : s === "warn" ? 1 : 2);
       const ds = sevRank(a.severity) - sevRank(b.severity);

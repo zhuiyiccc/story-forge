@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import type { ChatProposal } from "../../schemas/index.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
 import { buildWriterBriefingMarkdown } from "../../core/context-composer.js";
-import { checkChapterConsistency } from "../../quality/consistency-checker.js";
+import {
+  checkChapterConsistency,
+  resolveConsistencyStateForChapter,
+} from "../../quality/consistency-checker.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords, splitParagraphs } from "../../quality/text-utils.js";
 
@@ -216,28 +219,32 @@ export async function executeReadOnlyChatTool(
       if (body === null) {
         return { ok: false, resultText: `第 ${chNum} 章不存在。`, resultSummary: `第 ${chNum} 章不存在` };
       }
-      const [config, characters, worldLedger, canonicalFacts, foreshadowing, beats] =
-        await Promise.all([
-          repo.readConfig(),
-          repo.readCharacters(),
-          repo.readWorldLedger(),
-          repo.readCanonicalFacts(),
-          repo.readForeshadowing(),
-          repo.readChapterBeats(chNum),
-        ]);
+      const [config, beats] = await Promise.all([
+        repo.readConfig(),
+        repo.readChapterBeats(chNum),
+      ]);
+      const resolvedState = await resolveConsistencyStateForChapter(
+        repo,
+        chNum,
+        config.chaptersPerVolume,
+      );
       const lint = lintChapter({
         body,
         styleConfig: config.style,
         beatCount: beats?.beats.length,
-        whitelistEntities: characters.map((c) => c.name),
+        beatWeights: beats?.beats.map((b) => b.weight ?? "normal"),
+        whitelistEntities: resolvedState.characters.map((c) => c.name),
       });
       const consistency = checkChapterConsistency({
         chapterNumber: chNum,
         body,
-        characters,
-        worldLedger,
-        canonicalFacts,
-        foreshadowing,
+        characters: resolvedState.characters,
+        worldLedger: resolvedState.worldLedger,
+        canonicalFacts: resolvedState.canonicalFacts,
+        foreshadowing: resolvedState.foreshadowing,
+        stateAsOfChapter: resolvedState.stateAsOfChapter,
+        chapterVolumeNumber: resolvedState.chapterVolumeNumber,
+        usedHistoricalSnapshot: resolvedState.usedHistoricalSnapshot,
       });
       return {
         ok: true,

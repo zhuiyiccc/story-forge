@@ -14,6 +14,7 @@ import {
 import type { NovelRepository } from "../../storage/novel-repository.js";
 import {
   checkChapterConsistency,
+  resolveConsistencyStateForChapter,
   type ConsistencyCheckReport,
 } from "../../quality/consistency-checker.js";
 import { lintChapter } from "../../quality/style-linter.js";
@@ -103,28 +104,32 @@ export async function applyChatProposal(params: {
       recordedAt: now,
     });
 
-    const [config, characters, worldLedger, canonicalFacts, foreshadowing, beats] =
-      await Promise.all([
-        repo.readConfig(),
-        repo.readCharacters(),
-        repo.readWorldLedger(),
-        repo.readCanonicalFacts(),
-        repo.readForeshadowing(),
-        repo.readChapterBeats(payload.chapterNumber),
-      ]);
+    const [config, beats] = await Promise.all([
+      repo.readConfig(),
+      repo.readChapterBeats(payload.chapterNumber),
+    ]);
+    const resolvedState = await resolveConsistencyStateForChapter(
+      repo,
+      payload.chapterNumber,
+      config.chaptersPerVolume,
+    );
     const lintReport = lintChapter({
       body: nextBody,
       styleConfig: config.style,
       beatCount: beats?.beats.length,
-      whitelistEntities: characters.map((c) => c.name),
+      beatWeights: beats?.beats.map((b) => b.weight ?? "normal"),
+      whitelistEntities: resolvedState.characters.map((c) => c.name),
     });
     const consistencyReport = checkChapterConsistency({
       chapterNumber: payload.chapterNumber,
       body: nextBody,
-      characters,
-      worldLedger,
-      canonicalFacts,
-      foreshadowing,
+      characters: resolvedState.characters,
+      worldLedger: resolvedState.worldLedger,
+      canonicalFacts: resolvedState.canonicalFacts,
+      foreshadowing: resolvedState.foreshadowing,
+      stateAsOfChapter: resolvedState.stateAsOfChapter,
+      chapterVolumeNumber: resolvedState.chapterVolumeNumber,
+      usedHistoricalSnapshot: resolvedState.usedHistoricalSnapshot,
     });
 
     const updatedProposal: ChatProposal = {

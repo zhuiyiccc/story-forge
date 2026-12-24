@@ -17,6 +17,7 @@ import {
   checkChapterConsistency,
   lintChapter,
   resolveActiveDirectorNotes,
+  resolveConsistencyStateForChapter,
 } from "@story-forge/core";
 import type { BufferedEvent } from "../job-manager.js";
 import { validateSlug, type ServerRouteContext } from "./context.js";
@@ -270,12 +271,9 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const [savedBody, characters, worldLedger, canonicalFacts, foreshadowing] = await Promise.all([
+    const [savedBody, resolvedState] = await Promise.all([
       repo.readChapterText(num),
-      repo.readCharacters(),
-      repo.readWorldLedger(),
-      repo.readCanonicalFacts(),
-      repo.readForeshadowing(),
+      resolveConsistencyStateForChapter(repo, num),
     ]);
 
     const bodyToCheck =
@@ -287,10 +285,13 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     const report = checkChapterConsistency({
       chapterNumber: num,
       body: bodyToCheck,
-      characters,
-      worldLedger,
-      canonicalFacts,
-      foreshadowing,
+      characters: resolvedState.characters,
+      worldLedger: resolvedState.worldLedger,
+      canonicalFacts: resolvedState.canonicalFacts,
+      foreshadowing: resolvedState.foreshadowing,
+      stateAsOfChapter: resolvedState.stateAsOfChapter,
+      chapterVolumeNumber: resolvedState.chapterVolumeNumber,
+      usedHistoricalSnapshot: resolvedState.usedHistoricalSnapshot,
     });
 
     return c.json({ ok: true, report });
@@ -310,23 +311,16 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const [
-      config,
-      savedBody,
-      characters,
-      worldLedger,
-      canonicalFacts,
-      foreshadowing,
-      beats,
-    ] = await Promise.all([
+    const [config, savedBody, beats] = await Promise.all([
       repo.readConfig(),
       repo.readChapterText(num),
-      repo.readCharacters(),
-      repo.readWorldLedger(),
-      repo.readCanonicalFacts(),
-      repo.readForeshadowing(),
       repo.readChapterBeats(num),
     ]);
+    const resolvedState = await resolveConsistencyStateForChapter(
+      repo,
+      num,
+      config.chaptersPerVolume,
+    );
 
     const bodyToCheck =
       parsed.data.body !== undefined ? parsed.data.body : (savedBody ?? "");
@@ -344,15 +338,19 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       body: bodyToCheck,
       styleConfig: config.style,
       beatCount: beats?.beats.length,
-      whitelistEntities: characters.map((ch) => ch.name),
+      beatWeights: beats?.beats.map((b) => b.weight ?? "normal"),
+      whitelistEntities: resolvedState.characters.map((ch) => ch.name),
     });
     const consistencyReport = checkChapterConsistency({
       chapterNumber: num,
       body: bodyToCheck,
-      characters,
-      worldLedger,
-      canonicalFacts,
-      foreshadowing,
+      characters: resolvedState.characters,
+      worldLedger: resolvedState.worldLedger,
+      canonicalFacts: resolvedState.canonicalFacts,
+      foreshadowing: resolvedState.foreshadowing,
+      stateAsOfChapter: resolvedState.stateAsOfChapter,
+      chapterVolumeNumber: resolvedState.chapterVolumeNumber,
+      usedHistoricalSnapshot: resolvedState.usedHistoricalSnapshot,
     });
 
     const items = [

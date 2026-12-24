@@ -298,7 +298,12 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     if (upd.gender && upd.gender !== "unknown" && target.gender === "unknown") {
       target.gender = upd.gender;
     }
-    if (upd.status) target.status = upd.status;
+    if (upd.status) {
+      if (upd.status !== target.status) {
+        target.statusChangedAtChapter = input.chapterNumber;
+      }
+      target.status = upd.status;
+    }
     if (upd.activityState) target.activityState = upd.activityState;
     if (upd.faction?.trim()) target.faction = upd.faction.trim();
     if (upd.location) target.location = upd.location;

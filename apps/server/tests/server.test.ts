@@ -2461,4 +2461,115 @@ describe("Story Forge HTTP/SSE Server API", () => {
       expect.arrayContaining(["dead_character_acting", "archived_item_used"]),
     );
   });
+
+  it("persists craft strategy (outlinerBakeoff & keyChapterWriterUpgrade), optional writerKeyChapter route, and readerPromises", async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-craft-ui-"));
+    tempDirs.push(tmpRoot);
+    await seedTestNovel(tmpRoot, "craft-ui-book");
+
+    const app = createServerApp({ novelsRootDir: tmpRoot });
+
+    // 1. Update craft strategy via PUT /style
+    const styleRes = await app.request("/api/novels/craft-ui-book/style", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        craft: {
+          outlinerBakeoff: "always",
+          keyChapterWriterUpgrade: "auto_pro",
+        },
+      }),
+    });
+    expect(styleRes.status).toBe(200);
+    const styleData = (await styleRes.json()) as {
+      ok: boolean;
+      style: { craft: { outlinerBakeoff: string; keyChapterWriterUpgrade: string } };
+    };
+    expect(styleData.style.craft.outlinerBakeoff).toBe("always");
+    expect(styleData.style.craft.keyChapterWriterUpgrade).toBe("auto_pro");
+
+    // 2. Enable and then clear optional writerKeyChapter via PUT /models
+    const bibleRes = await app.request("/api/novels/craft-ui-book/bible");
+    const bible = (await bibleRes.json()) as {
+      config: {
+        providers: Record<string, unknown>;
+        models: Record<string, { provider: string; model: string; thinking: boolean; maxTokens: number }>;
+      };
+    };
+
+    const enableRouteRes = await app.request("/api/novels/craft-ui-book/models", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        providers: bible.config.providers,
+        models: {
+          ...bible.config.models,
+          writerKeyChapter: {
+            provider: "deepseek",
+            model: "deepseek-reasoner",
+            thinking: true,
+            maxTokens: 16384,
+          },
+        },
+      }),
+    });
+    expect(enableRouteRes.status).toBe(200);
+    const enabledBody = (await enableRouteRes.json()) as {
+      ok: boolean;
+      config: { models: { writerKeyChapter?: { model: string } } };
+    };
+    expect(enabledBody.config.models.writerKeyChapter?.model).toBe("deepseek-reasoner");
+
+    const clearRouteRes = await app.request("/api/novels/craft-ui-book/models", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        providers: bible.config.providers,
+        models: {
+          ...bible.config.models,
+          writerKeyChapter: null,
+        },
+      }),
+    });
+    expect(clearRouteRes.status).toBe(200);
+    const clearedBody = (await clearRouteRes.json()) as {
+      ok: boolean;
+      config: { models: { writerKeyChapter?: { model: string } } };
+    };
+    expect(clearedBody.config.models.writerKeyChapter).toBeUndefined();
+
+    // 3. Persist readerPromises via PUT /world-ledger
+    const ledgerRes = await app.request("/api/novels/craft-ui-book/world-ledger", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        worldLedger: {
+          currentStage: "雾港三号码头",
+          protagonistTier: "调查员",
+          powerLadderSummary: "",
+          factions: [],
+          regions: [],
+          resources: [],
+          readerPromises: [
+            {
+              id: "rp_001",
+              category: "mystery",
+              promise: "揭开第四箱失踪轴承的幕后买家",
+              createdChapter: 1,
+              lastAdvancedChapter: 1,
+              targetWithinChapters: 4,
+              status: "active",
+            },
+          ],
+          updatedAtVolume: 1,
+        },
+      }),
+    });
+    expect(ledgerRes.status).toBe(200);
+    const memAfter = (await (await app.request("/api/novels/craft-ui-book/memory")).json()) as {
+      worldLedger: { readerPromises?: Array<{ id: string; promise: string }> };
+    };
+    expect(memAfter.worldLedger.readerPromises?.[0]?.id).toBe("rp_001");
+    expect(memAfter.worldLedger.readerPromises?.[0]?.promise).toContain("第四箱失踪轴承");
+  });
 });

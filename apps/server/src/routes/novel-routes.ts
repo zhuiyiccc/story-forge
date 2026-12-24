@@ -7,9 +7,11 @@ import {
   ContinueWritingModeSchema,
   FileSystemNovelRepository,
   InlineRewriteActionSchema,
+  KeyChapterWriterUpgradeSchema,
   ModelRouteSchema,
   NarrativeModeSchema,
   NovelConfigSchema,
+  OutlinerBakeoffModeSchema,
   ProviderConfigSchema,
   StoryOrchestrator,
   StoryProposalSchema,
@@ -110,6 +112,12 @@ const RenameNovelBodySchema = z.object({
 const UpdateStyleBodySchema = z.object({
   narrativeMode: NarrativeModeSchema.optional(),
   pov: z.enum(["third_limited", "first_person"]).optional(),
+  craft: z
+    .object({
+      outlinerBakeoff: OutlinerBakeoffModeSchema.optional(),
+      keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.optional(),
+    })
+    .optional(),
 });
 
 const ReshapeStyleGuideBodySchema = z.object({
@@ -224,6 +232,7 @@ const UpdateModelsBodySchema = z.object({
     architect: ModelRouteSchema,
     outliner: ModelRouteSchema,
     writer: ModelRouteSchema,
+    writerKeyChapter: ModelRouteSchema.nullable().optional(),
     critic: ModelRouteSchema,
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
@@ -661,6 +670,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         naturalnessScore: review?.criticReview.naturalnessScore ?? null,
         clarityScore: review?.criticReview.clarityScore ?? null,
         engagementScore: review?.criticReview.engagementScore ?? null,
+        hookPullScore: review?.criticReview.hookPullScore ?? null,
         lineEditorDecision: review?.lineEditorDecision ?? null,
       };
     });
@@ -1364,20 +1374,23 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     const existing = await repo.readConfig();
 
     // Ensure every referenced provider exists in providers map
+    const normalizedModels: Record<string, unknown> = {};
     for (const [role, route] of Object.entries(parsed.data.models)) {
+      if (!route) continue;
       if (!parsed.data.providers[route.provider]) {
         return c.json(
           { error: `角色 "${role}" 引用了未定义的 Provider "${route.provider}"` },
           400,
         );
       }
+      normalizedModels[role] = route;
     }
 
     try {
       const nextConfig = NovelConfigSchema.parse({
         ...existing,
         providers: parsed.data.providers,
-        models: parsed.data.models,
+        models: normalizedModels,
       });
       const safeConfig = await settingsStore.validateOrSanitizeNovelProviders(
         nextConfig,
@@ -1409,6 +1422,19 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         ...existing.style,
         ...(parsed.data.narrativeMode ? { narrativeMode: parsed.data.narrativeMode } : {}),
         ...(parsed.data.pov ? { pov: parsed.data.pov } : {}),
+        ...(parsed.data.craft
+          ? {
+              craft: {
+                ...existing.style.craft,
+                ...(parsed.data.craft.outlinerBakeoff
+                  ? { outlinerBakeoff: parsed.data.craft.outlinerBakeoff }
+                  : {}),
+                ...(parsed.data.craft.keyChapterWriterUpgrade
+                  ? { keyChapterWriterUpgrade: parsed.data.craft.keyChapterWriterUpgrade }
+                  : {}),
+              },
+            }
+          : {}),
       },
     });
     await repo.writeConfig(nextConfig);

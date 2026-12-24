@@ -37,6 +37,7 @@ export function AnalyticsDashboard({
   const scoredChapters = chapters.filter((c) => typeof c.finalScore === "number");
   const lintChapters = chapters.filter((c) => typeof c.linterScore === "number");
   const natChapters = chapters.filter((c) => typeof c.naturalnessScore === "number");
+  const hookPullChapters = chapters.filter((c) => typeof c.hookPullScore === "number");
   const avgFinal =
     scoredChapters.length > 0
       ? (
@@ -53,6 +54,13 @@ export function AnalyticsDashboard({
     natChapters.length > 0
       ? (
           natChapters.reduce((sum, c) => sum + (c.naturalnessScore ?? 0), 0) / natChapters.length
+        ).toFixed(1)
+      : "—";
+  const avgHookPull =
+    hookPullChapters.length > 0
+      ? (
+          hookPullChapters.reduce((sum, c) => sum + (c.hookPullScore ?? 0), 0) /
+          hookPullChapters.length
         ).toFixed(1)
       : "—";
 
@@ -160,10 +168,14 @@ export function AnalyticsDashboard({
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
             <Sparkles className="h-3.5 w-3.5 text-violet-600" />
-            人味自然度
+            人味 / 追读拉力
           </div>
           <div className="mt-1 text-lg font-bold text-stone-900">{avgNat}</div>
-          <div className="text-[11px] text-stone-400">Critic 声线/活人感均值</div>
+          <div className="text-[11px] text-stone-400">
+            {hookPullChapters.length > 0
+              ? `追读拉力均值 ${avgHookPull}`
+              : "Critic 声线/活人感均值"}
+          </div>
         </div>
 
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
@@ -211,8 +223,8 @@ export function AnalyticsDashboard({
             <h3 className="text-sm font-bold text-stone-900">每章质量得分走势（点击节点直达阅读）</h3>
             <p className="text-[11px] text-stone-500">
               {hoveredCh
-                ? `第 ${hoveredCh.chapterNumber} 章《${hoveredCh.title}》 · 综合 ${hoveredCh.finalScore ?? "—"} / Linter ${hoveredCh.linterScore ?? "—"} / 自然度 ${hoveredCh.naturalnessScore ?? "—"} · ${hoveredCh.wordCount} 字`
-                : "对比全书综合分、0-Token 文风 Linter 与 Critic 人味自然度波动"}
+                ? `第 ${hoveredCh.chapterNumber} 章《${hoveredCh.title}》 · 综合 ${hoveredCh.finalScore ?? "—"} / Linter ${hoveredCh.linterScore ?? "—"} / 自然度 ${hoveredCh.naturalnessScore ?? "—"}${typeof hoveredCh.hookPullScore === "number" ? ` / 追读拉力 ${hoveredCh.hookPullScore}` : ""} · ${hoveredCh.wordCount} 字`
+                : "对比全书综合分、0-Token 文风 Linter、人味自然度与普适追读拉力波动"}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-600">
@@ -244,6 +256,11 @@ export function AnalyticsDashboard({
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-4 rounded-full bg-amber-500" /> 自然度
             </span>
+            {hookPullChapters.length > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-4 rounded-full bg-violet-500" /> 追读拉力
+              </span>
+            )}
           </div>
         </div>
 
@@ -288,6 +305,16 @@ export function AnalyticsDashboard({
               strokeWidth={1.8}
               strokeOpacity={0.85}
             />
+            {hookPullChapters.length > 0 && (
+              <path
+                d={buildPath((c) => c.hookPullScore ?? null)}
+                fill="none"
+                stroke="#8b5cf6"
+                strokeWidth={1.8}
+                strokeOpacity={0.85}
+                strokeDasharray="4 2"
+              />
+            )}
             <path d={buildPath((c) => c.finalScore)} fill="none" stroke="#1c1917" strokeWidth={2.4} />
 
             {chartChapters.map((c, idx) => {

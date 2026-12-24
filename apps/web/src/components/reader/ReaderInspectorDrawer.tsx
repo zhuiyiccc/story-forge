@@ -1,6 +1,28 @@
 import { GitCompareArrows, X } from "lucide-react";
-import type { ChapterDetail, LintReport } from "../../types";
+import type { BeatWeight, ChapterDetail, HookType, LintReport } from "../../types";
 import type { ReaderPalette } from "./readerTheme";
+
+const ELEVATION_ISSUE_LABELS: Record<string, string> = {
+  weak_opening_hook: "开篇抓力偏弱",
+  flat_spotlight: "焦点戏写扁",
+  missing_emotional_pulse: "缺少情绪脉冲",
+  weak_chapter_hook: "章末翻页欲偏弱",
+};
+
+const BEAT_WEIGHT_META: Record<BeatWeight, { label: string; badgeClass: string }> = {
+  brief: { label: "快切过渡", badgeClass: "bg-sky-500/15 text-sky-700" },
+  normal: { label: "常规展开", badgeClass: "bg-stone-500/15 text-stone-600" },
+  spotlight: { label: "重点特写", badgeClass: "bg-amber-500/20 text-amber-800" },
+};
+
+const HOOK_TYPE_LABELS: Record<HookType, string> = {
+  cognitive_twist: "认知反转 / 信息颠覆",
+  reward_tease: "收获或破局临门一脚",
+  relational_shift: "人物关系 / 立场异动",
+  dilemma: "两难抉择 / 进退取舍",
+  escalation: "局势升级 / 新变数逼近",
+  lingering_aftermath: "余韵留白 / 暗涌回味",
+};
 
 export interface ReaderInspectorDrawerProps {
   detail: ChapterDetail;
@@ -54,8 +76,9 @@ export function ReaderInspectorDrawer({
           </div>
 
           {(typeof detail.review.criticReview.clarityScore === "number" ||
-            typeof detail.review.criticReview.engagementScore === "number") && (
-            <div className="grid grid-cols-2 gap-2">
+            typeof detail.review.criticReview.engagementScore === "number" ||
+            typeof detail.review.criticReview.hookPullScore === "number") && (
+            <div className="grid grid-cols-3 gap-2">
               <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
                 <div className={palette.muted}>剧情清晰度</div>
                 <div className="mt-0.5 text-lg font-bold text-sky-600">
@@ -66,6 +89,12 @@ export function ReaderInspectorDrawer({
                 <div className={palette.muted}>矛盾 / 爽感</div>
                 <div className="mt-0.5 text-lg font-bold text-rose-600">
                   {detail.review.criticReview.engagementScore ?? "-"}
+                </div>
+              </div>
+              <div className={`rounded-xl border p-2.5 text-center ${palette.border}`}>
+                <div className={palette.muted}>追读拉力</div>
+                <div className="mt-0.5 text-lg font-bold text-violet-600">
+                  {detail.review.criticReview.hookPullScore ?? "-"}
                 </div>
               </div>
             </div>
@@ -116,16 +145,22 @@ export function ReaderInspectorDrawer({
 
           {(detail.review.criticReview.engagementIssues?.length ?? 0) > 0 && (
             <div className={`rounded-xl border p-3 ${palette.border}`}>
-              <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 爽感 / 衔接问题</div>
+              <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 张力 / 追读升华点</div>
               <ul className="space-y-2">
-                {detail.review.criticReview.engagementIssues!.map((eng, i) => (
-                  <li key={i} className="leading-relaxed">
-                    <span className="font-medium text-sky-700">
-                      [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}{eng.type}]
-                    </span>{" "}
-                    {eng.fixAdvice}
-                  </li>
-                ))}
+                {detail.review.criticReview.engagementIssues!.map((eng, i) => {
+                  const elevationLabel = ELEVATION_ISSUE_LABELS[eng.type];
+                  return (
+                    <li key={i} className="leading-relaxed">
+                      <span
+                        className={`font-medium ${elevationLabel ? "text-violet-700" : "text-sky-700"}`}
+                      >
+                        [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}
+                        {elevationLabel ? `追读升华·${elevationLabel}` : eng.type}]
+                      </span>{" "}
+                      {eng.fixAdvice}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -186,8 +221,14 @@ export function ReaderInspectorDrawer({
           {(detail.beats.openingBridge ||
             detail.beats.coreConflict ||
             detail.beats.midChapterTurn ||
-            detail.beats.payoffPoint) && (
+            detail.beats.payoffPoint ||
+            detail.beats.emotionalArc ||
+            detail.beats.premiseEcho ||
+            detail.beats.hookType) && (
             <div className={`mb-2.5 space-y-1 border-b pb-2.5 text-[11px] leading-relaxed ${palette.border}`}>
+              {detail.beats.emotionalArc && (
+                <div className="text-violet-700"><strong>情绪流向：</strong>{detail.beats.emotionalArc}</div>
+              )}
               {detail.beats.openingBridge && (
                 <div><strong>承上衔接：</strong>{detail.beats.openingBridge}</div>
               )}
@@ -200,17 +241,34 @@ export function ReaderInspectorDrawer({
               {detail.beats.payoffPoint && (
                 <div className="text-emerald-700"><strong>爽点兑现：</strong>{detail.beats.payoffPoint}</div>
               )}
+              {detail.beats.hookType && (
+                <div className="text-sky-700">
+                  <strong>钩子风味：</strong>{HOOK_TYPE_LABELS[detail.beats.hookType]}
+                </div>
+              )}
+              {detail.beats.premiseEcho && (
+                <div className={palette.muted}><strong>主线呼应：</strong>{detail.beats.premiseEcho}</div>
+              )}
             </div>
           )}
           <ol className="space-y-2">
-            {detail.beats.beats.map((b) => (
-              <li key={b.order} className="leading-relaxed">
-                <strong>{b.order}. [{b.sceneLocation}]</strong> {b.action}
-                {b.obstacle && <div className="text-rose-600">↳ 阻力：{b.obstacle}</div>}
-                {b.turn && <div className="text-amber-700">↳ 转折：{b.turn}</div>}
-                <div className="text-emerald-700">↳ 变化：{b.delta}</div>
-              </li>
-            ))}
+            {detail.beats.beats.map((b) => {
+              const weightMeta = b.weight ? BEAT_WEIGHT_META[b.weight] : null;
+              return (
+                <li key={b.order} className="leading-relaxed">
+                  <strong>{b.order}. [{b.sceneLocation}]</strong>{" "}
+                  {weightMeta && (
+                    <span className={`mr-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${weightMeta.badgeClass}`}>
+                      {weightMeta.label}
+                    </span>
+                  )}
+                  {b.action}
+                  {b.obstacle && <div className="text-rose-600">↳ 阻力：{b.obstacle}</div>}
+                  {b.turn && <div className="text-amber-700">↳ 转折：{b.turn}</div>}
+                  <div className="text-emerald-700">↳ 变化：{b.delta}</div>
+                </li>
+              );
+            })}
           </ol>
         </div>
       )}

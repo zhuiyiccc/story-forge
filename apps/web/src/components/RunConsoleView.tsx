@@ -22,9 +22,11 @@ import type {
   ChapterBeatsData,
   DirectorNoteItem,
   JobSnapshot,
+  KeyChapterWriterUpgrade,
   LiveStreamPreview,
   NarrativeMode,
   NovelOverview,
+  OutlinerBakeoffMode,
   SerialMode,
   StreamBufferedEvent,
 } from "../types";
@@ -58,6 +60,12 @@ export function RunConsoleView({
   const [narrativeMode, setNarrativeMode] = useState<NarrativeMode>(
     overview.config.style.narrativeMode ?? "engaging_plot",
   );
+  const [outlinerBakeoff, setOutlinerBakeoff] = useState<OutlinerBakeoffMode>(
+    overview.config.style.craft?.outlinerBakeoff ?? "key_chapters",
+  );
+  const [keyChapterUpgrade, setKeyChapterUpgrade] = useState<KeyChapterWriterUpgrade>(
+    overview.config.style.craft?.keyChapterWriterUpgrade ?? "explicit_route",
+  );
   const [savingMode, setSavingMode] = useState(false);
   const [reshapingStyleGuide, setReshapingStyleGuide] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,7 +98,14 @@ export function RunConsoleView({
 
   useEffect(() => {
     setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
-  }, [slug, overview.config.style.narrativeMode]);
+    setOutlinerBakeoff(overview.config.style.craft?.outlinerBakeoff ?? "key_chapters");
+    setKeyChapterUpgrade(overview.config.style.craft?.keyChapterWriterUpgrade ?? "explicit_route");
+  }, [
+    slug,
+    overview.config.style.narrativeMode,
+    overview.config.style.craft?.outlinerBakeoff,
+    overview.config.style.craft?.keyChapterWriterUpgrade,
+  ]);
 
   useEffect(() => {
     setMaxBudgetUsd(overview.config.limits.maxBudgetUsd);
@@ -172,6 +187,29 @@ export function RunConsoleView({
       onRefreshOverview();
     } catch (err) {
       setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingMode(false);
+    }
+  };
+
+  const handleChangeCraftStrategy = async (patch: {
+    outlinerBakeoff?: OutlinerBakeoffMode;
+    keyChapterWriterUpgrade?: KeyChapterWriterUpgrade;
+  }) => {
+    const prevBakeoff = outlinerBakeoff;
+    const prevUpgrade = keyChapterUpgrade;
+    if (patch.outlinerBakeoff) setOutlinerBakeoff(patch.outlinerBakeoff);
+    if (patch.keyChapterWriterUpgrade) setKeyChapterUpgrade(patch.keyChapterWriterUpgrade);
+    setSavingMode(true);
+    setNotice(null);
+    try {
+      await api.saveNovelStyle(slug, { craft: patch });
+      setNotice("已更新写作质量增强策略（下一章规划与执笔即刻生效）。");
+      onRefreshOverview();
+    } catch (err) {
+      setOutlinerBakeoff(prevBakeoff);
+      setKeyChapterUpgrade(prevUpgrade);
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingMode(false);
@@ -695,6 +733,64 @@ export function RunConsoleView({
                   {remaining === 0 ? "全书已完结" : `开始自动生成 (${Math.min(chaptersToRun, remaining)} 章)`}
                 </button>
               </>
+            )}
+          </div>
+        </div>
+
+        {/* Craft Quality Enhancement Strip (Phase 3 Controls) */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200/80 bg-[#faf8f4] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1 font-semibold text-stone-800">
+              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              写作质量增强
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-stone-600">
+              <span>细纲双案竞优</span>
+              <select
+                aria-label="细纲双案竞优策略"
+                value={outlinerBakeoff}
+                disabled={isRunning || savingMode}
+                onChange={(e) =>
+                  void handleChangeCraftStrategy({
+                    outlinerBakeoff: e.target.value as OutlinerBakeoffMode,
+                  })
+                }
+                className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800 disabled:opacity-50"
+              >
+                <option value="key_chapters">仅关键章（推荐）</option>
+                <option value="always">每章双案择优</option>
+                <option value="off">关闭</option>
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-stone-600">
+              <span>关键章执笔路由</span>
+              <select
+                aria-label="关键章执笔模型升级策略"
+                value={keyChapterUpgrade}
+                disabled={isRunning || savingMode}
+                onChange={(e) =>
+                  void handleChangeCraftStrategy({
+                    keyChapterWriterUpgrade: e.target.value as KeyChapterWriterUpgrade,
+                  })
+                }
+                className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800 disabled:opacity-50"
+              >
+                <option value="explicit_route">仅用关键章专属路由</option>
+                <option value="auto_pro">自动借用架构师强模型</option>
+                <option value="off">关闭（统一常规写手）</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-stone-500">
+            <span>自动识别黄金前三章、分卷里程碑与卷高潮章</span>
+            {onOpenBible && (
+              <button
+                type="button"
+                onClick={onOpenBible}
+                className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
+              >
+                配置专属模型
+              </button>
             )}
           </div>
         </div>

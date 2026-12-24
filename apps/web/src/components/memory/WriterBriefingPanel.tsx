@@ -128,6 +128,11 @@ export function WriterBriefingPanel({
   const factions = ledger?.factions ?? [];
   const regions = ledger?.regions ?? [];
   const resources = ledger?.resources ?? [];
+  const activeReaderPromises = useMemo(
+    () => (ledger?.readerPromises ?? []).filter((p) => p.status === "active"),
+    [ledger?.readerPromises],
+  );
+  const currentChapterNum = Math.max(1, overview.runState.completedChapters);
   const openForeshadowing = useMemo(
     () => memory.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted"),
     [memory.foreshadowing],
@@ -1016,6 +1021,57 @@ export function WriterBriefingPanel({
         </section>
 
         <div className="space-y-5">
+          {/* Active Reader Promises */}
+          <section className="rounded-2xl border border-stone-200 bg-white p-5">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-violet-600" />
+                <h3 className="text-sm font-bold text-stone-900">
+                  读者核心期待（{activeReaderPromises.length}）
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSwitchSubTab("world")}
+                className="text-[11px] font-medium text-violet-700 hover:underline"
+              >
+                管理期待
+              </button>
+            </div>
+            {activeReaderPromises.length === 0 ? (
+              <p className="mt-3 text-xs text-stone-400">
+                当前暂无活跃读者期待（可在「活世界与期待」手动登记或随章节推进自动沉淀）。
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2 text-xs">
+                {activeReaderPromises.slice(0, 6).map((rp) => {
+                  const isOverdue =
+                    currentChapterNum >= rp.createdChapter + rp.targetWithinChapters &&
+                    currentChapterNum - rp.lastAdvancedChapter >= 2;
+                  return (
+                    <li
+                      key={rp.id}
+                      className={`rounded-xl border p-2.5 ${
+                        isOverdue
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-violet-200/70 bg-violet-50/35"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-violet-900">
+                        <span className="font-mono font-semibold">{rp.id}</span>
+                        <span>
+                          Ch.{rp.createdChapter} 埋下 · 窗口 {rp.targetWithinChapters} 章
+                          {isOverdue ? " · ⚠逾期" : ""}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-medium text-stone-800">{rp.promise}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
           {/* Open Foreshadowing */}
           <section className="rounded-2xl border border-stone-200 bg-white p-5">
             <div className="flex items-center justify-between border-b border-stone-100 pb-3">

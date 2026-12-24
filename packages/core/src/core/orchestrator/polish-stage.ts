@@ -16,7 +16,11 @@ import type { NovelRepository } from "../../storage/novel-repository.js";
 import { polishChapter } from "../../agents/line-editor.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords } from "../../quality/text-utils.js";
-import { STAGE_ORDER, evaluateLineEditorGuard } from "./helpers.js";
+import {
+  STAGE_ORDER,
+  evaluateLineEditorGuard,
+  resolveEffectiveMaxExpandRatio,
+} from "./helpers.js";
 
 export interface PolishStageResult {
   finalBody: string;
@@ -240,19 +244,20 @@ export async function runPolishStage(params: {
     (criticReview.engagementIssues?.length ?? 0) > 0 ||
     criticReview.naturalnessIssues.length >= 2;
   const maxScoreDrop = hasHighValueCriticFixes ? 12 : 8;
+  const effectiveMaxSafeExpandRatio = resolveEffectiveMaxExpandRatio(
+    config.style.antiRepetition.maxSafeExpandRatio,
+    criticReview,
+  );
   const initialTruncated = candidateLint.issues.some((i) => i.code === "truncated_ending");
   const initialOverTrimmed = trimRatio > config.style.antiRepetition.maxSafeTrimRatio;
   const safeExpandedCap = Math.max(
-    Math.ceil(wordCountBeforePolish * (1 + config.style.antiRepetition.maxSafeExpandRatio)),
+    Math.ceil(wordCountBeforePolish * (1 + effectiveMaxSafeExpandRatio)),
     wordCountBeforePolish < config.style.targetWords.min
-      ? Math.ceil(
-          config.style.targetWords.min * (1 + config.style.antiRepetition.maxSafeExpandRatio),
-        )
+      ? Math.ceil(config.style.targetWords.min * (1 + effectiveMaxSafeExpandRatio))
       : 0,
   );
   const initialOverExpanded =
-    expandRatio > config.style.antiRepetition.maxSafeExpandRatio &&
-    candidateWords > safeExpandedCap;
+    expandRatio > effectiveMaxSafeExpandRatio && candidateWords > safeExpandedCap;
   const initialNeedsCleanup =
     candidateLint.score < lintReport.score - 8 || candidateLint.verdict === "HARD_FAIL";
 
@@ -317,7 +322,7 @@ export async function runPolishStage(params: {
       wordCountBefore: wordCountBeforePolish,
       wordCountAfter: cleanedWords,
       maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
-      maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
+      maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
       maxScoreDrop,
       targetMinWords: config.style.targetWords.min,
     });
@@ -341,7 +346,7 @@ export async function runPolishStage(params: {
     wordCountBefore: wordCountBeforePolish,
     wordCountAfter: candidateWords,
     maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
-    maxSafeExpandRatio: config.style.antiRepetition.maxSafeExpandRatio,
+    maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
     maxScoreDrop,
     targetMinWords: config.style.targetWords.min,
   });

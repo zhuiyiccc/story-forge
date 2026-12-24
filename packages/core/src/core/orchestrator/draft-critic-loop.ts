@@ -1,5 +1,6 @@
 import {
   CriticReviewSchema,
+  countElevationIssues,
   type BookOutline,
   type CanonicalFact,
   type ChapterBeats,
@@ -372,9 +373,15 @@ export async function runDraftLintCriticStage(params: {
     const jumpOrRiddleCount = (criticReview.engagementIssues ?? []).filter(
       (e) => e.type === "unexplained_jump" || e.type === "riddle_speak",
     ).length;
+    const elevationIssueCount = countElevationIssues(criticReview);
+    const hasSevereFlatnessFailure =
+      typeof criticReview.hookPullScore === "number" &&
+      criticReview.hookPullScore < 65 &&
+      elevationIssueCount >= 2;
     const hasSevereReadabilityFailure =
       (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 75) ||
       (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < 70) ||
+      hasSevereFlatnessFailure ||
       (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam") ||
       jumpOrRiddleCount >= 2;
 

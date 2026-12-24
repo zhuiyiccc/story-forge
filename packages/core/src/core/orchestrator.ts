@@ -38,7 +38,9 @@ import { applyLedgerDeltas } from "./numeric-ledger.js";
 import {
   STAGE_ORDER,
   buildResolvedSearchKeywords,
+  computeCompositeScore,
   evaluateLineEditorGuard,
+  resolveEffectiveMaxExpandRatio,
   syncRunStateUsageOnly,
   type ExtendNovelOptions,
   type ExtendNovelResult,
@@ -68,7 +70,9 @@ import { runPolishStage } from "./orchestrator/polish-stage.js";
 import { runExtractAndCommitStage } from "./orchestrator/commit-stage.js";
 
 export {
+  computeCompositeScore,
   evaluateLineEditorGuard,
+  resolveEffectiveMaxExpandRatio,
   type ExtendNovelOptions,
   type ExtendNovelResult,
   type IngestExistingChaptersOptions,

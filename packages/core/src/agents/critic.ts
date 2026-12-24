@@ -50,6 +50,7 @@ function buildCriticReviewHint(mode?: NarrativeMode): string {
   "naturalnessScore": 85,
   "clarityScore": 86,
   "engagementScore": 85,
+  "hookPullScore": 84,
   "continuityErrors": [
     { "severity": "critical | minor", "paragraphIndex": 0, "description": "问题描述", "fixSuggestion": "修改建议" }
   ],
@@ -75,9 +76,9 @@ function buildCriticReviewHint(mode?: NarrativeMode): string {
   "engagementIssues": [
     {
       "paragraphIndex": 0,
-      "type": "unclear_plot | unexplained_jump | riddle_speak | sensory_bloat | passive_protagonist | weak_conflict | missing_payoff | broken_opening_seam | late_payoff_drag",
+      "type": "unclear_plot | unexplained_jump | riddle_speak | sensory_bloat | passive_protagonist | weak_conflict | missing_payoff | broken_opening_seam | late_payoff_drag | weak_opening_hook | flat_spotlight | missing_emotional_pulse | weak_chapter_hook",
       "quote": "问题句段摘录(可选)",
-      "fixAdvice": "如何站在没看过后台设定的普通读者视角补齐1-3句白话前因/转场过渡、消除谜语黑话或让爽感落地"
+      "fixAdvice": "具体修复或追读升华建议：如补齐1-3句白话前因/转场、放慢镜头写透焦点冲突与人物心理情绪脉冲、或把章末落点改得更有翻页悬念"
     }
   ],
   "beatCoverage": { "coveredCount": 4, "missingBeats": [] },

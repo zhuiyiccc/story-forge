@@ -64,6 +64,20 @@ export const EngagementIssueTypeSchema = z.enum([
   "missing_payoff",
   "broken_opening_seam",
   "late_payoff_drag",
+  "weak_opening_hook",
+  "flat_spotlight",
+  "missing_emotional_pulse",
+  "weak_chapter_hook",
+]);
+
+/** Engagement issue types that call for localized dramatic elevation (deepening a flat scene/hook) rather than trimming */
+export const ELEVATION_ENGAGEMENT_ISSUE_TYPES: ReadonlySet<
+  z.infer<typeof EngagementIssueTypeSchema>
+> = new Set([
+  "weak_opening_hook",
+  "flat_spotlight",
+  "missing_emotional_pulse",
+  "weak_chapter_hook",
 ]);
 
 function coerceParagraphIndex(val: unknown): unknown {
@@ -90,6 +104,7 @@ export const CriticReviewSchema = z.object({
   naturalnessScore: z.number().min(0).max(100),
   clarityScore: z.number().min(0).max(100).optional(),
   engagementScore: z.number().min(0).max(100).optional(),
+  hookPullScore: z.number().min(0).max(100).optional(),
   continuityErrors: z
     .array(
       z.object({
@@ -178,3 +193,12 @@ export type StyleLintReport = z.infer<typeof StyleLintReportSchema>;
 export type EngagementIssueType = z.infer<typeof EngagementIssueTypeSchema>;
 export type CriticReview = z.infer<typeof CriticReviewSchema>;
 export type ChapterReviewLog = z.infer<typeof ChapterReviewLogSchema>;
+
+export function countElevationIssues(review?: CriticReview): number {
+  if (!review?.engagementIssues || review.engagementIssues.length === 0) return 0;
+  return review.engagementIssues.filter((e) => ELEVATION_ENGAGEMENT_ISSUE_TYPES.has(e.type)).length;
+}
+
+export function hasElevationTargets(review?: CriticReview): boolean {
+  return countElevationIssues(review) > 0;
+}

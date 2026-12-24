@@ -414,6 +414,8 @@ export function TextDiffModal({
           <button
             type="button"
             onClick={onClose}
+            title="关闭精修对比弹窗"
+            aria-label="关闭精修对比弹窗"
             className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100"
           >
             <X className="h-5 w-5" />

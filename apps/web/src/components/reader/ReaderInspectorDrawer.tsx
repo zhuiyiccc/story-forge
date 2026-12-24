@@ -48,6 +48,8 @@ export function ReaderInspectorDrawer({
         <button
           type="button"
           onClick={onClose}
+          title="关闭档案抽屉"
+          aria-label="关闭档案抽屉"
           className="rounded p-1 hover:bg-stone-500/10"
         >
           <X className="h-4 w-4" />

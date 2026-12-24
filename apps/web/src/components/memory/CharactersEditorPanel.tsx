@@ -383,6 +383,8 @@ export function CharactersEditorPanel({
                   {item}
                   <button
                     type="button"
+                    title="移除该随身物品"
+                    aria-label="移除该随身物品"
                     onClick={() =>
                       setDraft({
                         ...draft,
@@ -453,6 +455,8 @@ export function CharactersEditorPanel({
                     <span>{f}</span>
                     <button
                       type="button"
+                      title="删除该核心恒定事实"
+                      aria-label="删除该核心恒定事实"
                       onClick={() =>
                         setDraft({
                           ...draft,
@@ -503,6 +507,8 @@ export function CharactersEditorPanel({
                     <span>{f}</span>
                     <button
                       type="button"
+                      title="删除该已知事实"
+                      aria-label="删除该已知事实"
                       onClick={() =>
                         setDraft({
                           ...draft,
@@ -553,6 +559,8 @@ export function CharactersEditorPanel({
                   <strong>{target}</strong>：{desc}
                   <button
                     type="button"
+                    title="删除该人物关系"
+                    aria-label="删除该人物关系"
                     onClick={() => {
                       const nextRel = { ...draft.relationships };
                       delete nextRel[target];

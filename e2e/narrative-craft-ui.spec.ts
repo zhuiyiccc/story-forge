@@ -68,4 +68,27 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("鼠标悬停在书架与阅读器图标按钮上会即时显示中文名称气泡", async ({ page }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+
+    // 1. Hover bookshelf icon button ("刷新书架") -> instant global tooltip appears
+    await page.getByRole("button", { name: "刷新书架" }).hover();
+    const tooltip = page.getByTestId("global-tooltip");
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("刷新书架");
+
+    // 2. Open book and hover ReaderToolbar icon buttons
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await page.getByTestId("toolbar-more-btn").hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("更多工具");
+
+    await page.getByTestId("toolbar-split-btn").hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("分屏对照");
+
+    expect(errors).toEqual([]);
+  });
 });

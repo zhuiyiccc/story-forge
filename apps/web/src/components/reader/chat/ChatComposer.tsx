@@ -72,7 +72,13 @@ export function ChatComposer({
         >
           <div className={`flex items-center justify-between px-2 py-1 text-[10px] ${palette.muted}`}>
             <span>斜杠快捷命令（↑↓ 选择，Enter 填入）</span>
-            <button type="button" onClick={onCloseSlash} className="hover:opacity-100">
+            <button
+              type="button"
+              onClick={onCloseSlash}
+              title="关闭斜杠命令菜单"
+              aria-label="关闭斜杠命令菜单"
+              className="hover:opacity-100"
+            >
               <X className="h-3 w-3" />
             </button>
           </div>
@@ -121,7 +127,13 @@ export function ChatComposer({
         >
           <div className={`flex items-center justify-between px-2 py-1 text-[10px] ${palette.muted}`}>
             <span>选择要挂载的 @上下文（↑↓ 选择，Enter 确认）</span>
-            <button type="button" onClick={onCloseMention} className="hover:opacity-100">
+            <button
+              type="button"
+              onClick={onCloseMention}
+              title="关闭上下文引用菜单"
+              aria-label="关闭上下文引用菜单"
+              className="hover:opacity-100"
+            >
               <X className="h-3 w-3" />
             </button>
           </div>

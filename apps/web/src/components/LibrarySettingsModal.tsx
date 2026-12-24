@@ -116,6 +116,8 @@ export function LibrarySettingsModal({ open, onClose, onChanged }: LibrarySettin
           <button
             type="button"
             onClick={onClose}
+            title="关闭书库目录设置"
+            aria-label="关闭书库目录设置"
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
             <X className="h-5 w-5" />

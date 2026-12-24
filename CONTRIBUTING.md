@@ -8,13 +8,13 @@
 
 ```text
 packages/
-  core/      # 核心生成引擎（多角色 Agent、双向文风 Linter、状态账本、SQLite FTS5 混合检索、EPUB 3 导出）
-  cli/       # 命令行工具（proposals / init / run / extend / director / revise / resync / facts / status / lint / rollback / export）
+  core/      # 核心生成引擎（多角色 Agent、Novel IDE 工具、双向文风 Linter、Eval 2.0、状态档案、SQLite FTS5 混合检索、EPUB 3 / DOCX / 投稿导出）
+  cli/       # 命令行工具（proposals / init / run / extend / director / revise / resync / facts / status / lint / eval / rollback / export）
 apps/
-  server/    # 本地 HTTP + SSE 服务（Hono，含局域网扫码/PIN 配对鉴权、AI 语音/生图网关与任务管理）
-  web/       # 跨端响应式 Web / PWA 前端（React + Vite + Tailwind v4）
+  server/    # 本地 HTTP + SSE 服务（Hono，含 IDE 对话流、局域网扫码/PIN 配对鉴权、AI 语音/生图网关与任务管理）
+  web/       # 跨端响应式 Web / PWA 小说 IDE 前端（React + Vite + Tailwind v4 + CodeMirror 6）
   desktop/   # Electron 桌面客户端（内置 Server + Web + SHA-512 校验自动更新）
-scripts/     # 发版多处版本号与 Git Tag 一致性校验、E2E 前端产物刷新脚本
+scripts/     # 发版多处版本号与 Git Tag 一致性校验、0-Token 评估脚本、E2E 前端产物刷新脚本
 e2e/         # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
 docs/        # 架构、反重复文风策略、Schema 规范与质量演进文档
 AGENTS.md    # 本仓库 AI 编程助手（Antigravity / Cursor / Codex 等）项目级规范上下文

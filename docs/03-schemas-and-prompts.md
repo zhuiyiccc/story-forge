@@ -1,13 +1,13 @@
-# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范（v0.7.1）
+# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范（v0.13.1）
 
-> 本文档定义系统所有关键数据结构（TypeScript + Zod 规格）、前缀缓存友好型上下文拼装规范，以及各核心节点的 Prompt 设计原则，与 `packages/core/src/schemas/` 当前实现保持同步。
+> 本文档定义系统所有关键数据结构（TypeScript + Zod 规格）、前缀缓存友好型上下文拼装规范、结构化分流自修复管道，以及各核心节点的 Prompt 设计原则，与 `packages/core/src/schemas/` 当前实现保持同步。
 
 ---
 
 ## 1. 核心设计原则：增量 Diff 优于全量重写
 
 在中长篇连载中，绝对不能让 LLM 每写完一章就重新输出整本 `characters.json` 或 `foreshadowing.json`（到第 40 章角色多起来后极易漏人或篡改旧数据）。
-因此，**Archivist 只输出增量变更包（`StateExtractionDiff`）**，由 TypeScript 确定性代码校验并合并到持久化账本中，合并前自动将旧状态快照存至 `state/snapshots/ch-XXX/`。
+因此，**Archivist 只输出增量变更包（`StateExtractionDiff`）**，由 TypeScript 确定性代码校验并合并到持久化档案中，合并前自动将旧状态快照存至 `state/snapshots/ch-XXX/`。
 
 ---
 
@@ -121,89 +121,158 @@ export const EndingTypeSchema = z.enum([
   "quiet_aftermath", // 克制余韵（非鸡汤升华）
 ]);
 
+export const EmotionalBeatSchema = z.enum([
+  "buildup",        // 蓄压/铺垫/受阻
+  "payoff",         // 阶段性反杀/解气突破
+  "reversal",       // 意外反转/危机升级
+  "breather",       // 人物温情/日常缓冲
+  "climax_closure", // 卷高潮正面收束
+]);
+
+export const ResolutionTypeSchema = z.enum([
+  "force_suppression",      // 正面硬实力压制破局
+  "power_breakthrough",     // 能力/境界/技能突破破局
+  "tactical_trap",          // 设局反制/战术陷阱
+  "faction_leverage",       // 势力借势/多方博弈借力
+  "evidence_rule_check",    // 实证揭露/规则机制反制
+  "unseen_deterrence",      // 信息差威慑/气势震慑
+  "cost_sacrifice",         // 险中求胜/筹码置换
+  "stealth_infiltration",   // 潜行奇袭/暗线夺取
+  "negotiation_deal",       // 谈判协商/条件破局
+  "intellect_breakthrough", // 智谋破解/技术与洞察突破
+]);
+
 export const BookOutlineSchema = z.object({
-  premise: z.string(),                      // 一句话核心卖点
-  theme: z.string(),                        // 核心主题
-  protagonistArc: z.string(),               // 主角全书成长弧线
-  endingAnchor: z.string(),                 // 结局锚点（防止写着写着不知如何收尾）
+  premise: z.string().min(1),               // 一句话核心卖点
+  theme: z.string().min(1),                 // 核心主题
+  protagonistArc: z.string().min(1),        // 主角全书成长弧线
+  endingAnchor: z.string().min(1),          // 结局锚点（防止写着写着不知如何收尾）
   volumes: z.array(z.object({
     volumeNumber: z.number().int().positive(),
-    title: z.string(),
-    chapterRange: z.tuple([z.number().int(), z.number().int()]),
-    goal: z.string(),
-    climax: z.string(),
-    keyTurningPoint: z.string(),
+    title: z.string().min(1),
+    chapterRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
+    goal: z.string().min(1),
+    climax: z.string().min(1),
+    keyTurningPoint: z.string().min(1),
   })).min(1),
 });
 
 export const VolumeOutlineSchema = z.object({
   volumeNumber: z.number().int().positive(),
-  title: z.string(),
-  mainConflict: z.string(),
+  title: z.string().min(1),
+  mainConflict: z.string().min(1),
   milestones: z.array(z.object({
     targetChapter: z.number().int().positive(),
-    event: z.string(),
+    event: z.string().min(1),
     mustResolveForeshadowing: z.array(z.string()).default([]),
   })),
   chapterSketches: z.array(z.object({
     chapterNumber: z.number().int().positive(),
-    workingTitle: z.string(),
-    summary: z.string(),
-    conflictPattern: z.string(),
-  })),
+    workingTitle: z.string().min(1),
+    summary: z.string().min(1),
+    conflictPattern: z.string().min(1),
+    resolutionType: ResolutionTypeSchema.optional(),
+  })).min(1),
 });
 
 export const ChapterBeatSchema = z.object({
   order: z.number().int().positive(),
-  sceneLocation: z.string(),
-  characters: z.array(z.string()).min(1),
-  action: z.string(),                       // 本节拍发生的具体行动/冲突
-  delta: z.string().min(8),                 // 强制：必须产出实质变化（局势/关系/认知/物品）
+  sceneLocation: z.string().min(1),
+  characters: z.array(z.string().min(1)).min(1),
+  action: z.string().min(1),                // 本节拍发生的具体行动/冲突
+  obstacle: z.string().optional(),          // 本拍阻力/反制
+  turn: z.string().optional(),              // 本拍转折/信息差揭露
+  subtext: z.string().optional(),           // 潜台词/人物隐含盘算
+  delta: z.string().min(1),                 // 实质变化（放宽长度容错，支持精炼 4 字推进）
 });
 
 export const ChapterBeatsSchema = z.object({
   chapterNumber: z.number().int().positive(),
   volumeNumber: z.number().int().positive(),
   title: z.string().min(1),
-  povCharacter: z.string(),
+  povCharacter: z.string().min(1),
   openingType: OpeningTypeSchema,
   endingType: EndingTypeSchema,
-  conflictPattern: z.string(),
-  featuredCharacters: z.array(z.string()).min(1),
-  beats: z.array(ChapterBeatSchema).min(3).max(5), // 3-5 个实质节拍，保障事件密度
-  doNotRecap: z.array(z.string()).min(1),          // 明确禁止重复科普/复述的已知信息
-  secretsDoNotRevealYet: z.array(z.string()).default([]), // 本章严禁提前剧透的秘密
+  emotionalBeat: EmotionalBeatSchema.default("buildup"),
+  resolutionType: ResolutionTypeSchema.optional(),
+  conflictPattern: z.string().min(1),
+  openingBridge: z.string().optional(),     // 上章尾段硬承接
+  coreConflict: z.string().optional(),      // 本章核心对抗
+  protagonistGoal: z.string().optional(),   // 主角明确目标
+  midChapterTurn: z.string().optional(),    // 中段转折/变局
+  payoffPoint: z.string().optional(),       // 阶段性爽点/战果兑现
+  chapterHook: z.string().optional(),       // 章末钩子
+  forbiddenClosingMotifs: z.array(z.string()).default([]),
+  featuredCharacters: z.array(z.string().min(1)).min(1),
+  retiredAntagonistIds: z.array(z.string().min(1)).optional(), // 本章彻底落幕出局的超限对手 ID
+  plannedLedgerDeltas: z.array(LedgerDeltaSchema).optional(),  // 本章计划发生的数值资源变动
+  beats: z.array(ChapterBeatSchema).min(2).max(6),             // Prompt 引导 3-5 拍，Schema 容错 2-6 拍
+  contextGrounding: z.array(z.string().min(1)).optional(),     // 必讲前因白话铺垫清单（防谜语人）
+  doNotRecap: z.array(z.string().min(1)).default([]),          // 禁复述清单（第 1 章允许空数组）
+  secretsDoNotRevealYet: z.array(z.string()).default([]),
   foreshadowingToPlant: z.array(z.string()).default([]),
   foreshadowingToAdvanceOrResolve: z.array(z.string()).default([]),
-  targetWordRange: z.tuple([z.number().int(), z.number().int()]),
+  targetWordRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
 });
 ```
 
-### 2.3 动态状态账本（角色 / 伏笔 / 时间线 / 摘要）
+### 2.3 动态状态档案（角色 / 硬事实 / 活世界 / 伏笔 / 时间线 / 摘要 / 协作配置）
 
 ```ts
 export const CharacterStateSchema = z.object({
-  id: z.string(),                           // 稳定标识，如 "char_linye"
-  name: z.string(),
+  id: z.string().min(1),                    // 稳定标识，如 "char_linye"
+  name: z.string().min(1),
+  gender: z.enum(["male", "female", "unknown"]).default("unknown"),
   aliases: z.array(z.string()).default([]),
   role: z.enum(["protagonist", "major", "supporting", "antagonist", "minor"]),
-  status: z.enum(["alive", "injured", "missing", "dead", "captured"]),
-  location: z.string(),
-  personalityCore: z.string(),              // 极简核心性格（防 OOC）
-  speechStyle: z.string(),                  // 说话风格：句长、口语度、语气习惯、急躁/克制时的变化
-  voiceSamples: z.array(z.string()).min(1).max(3), // 1-3 句标志性示范台词，防千人一面与 AI 汇报腔
-  currentGoal: z.string(),
+  status: z.enum(["alive", "injured", "missing", "dead", "captured"]).default("alive"),
+  activityState: z.enum(["active", "dormant", "retired"]).optional(),
+  antagonistTier: z.enum(["minion", "elite", "boss"]).optional(),
+  confrontationCount: z.number().int().nonnegative().optional(),
+  defeatCount: z.number().int().nonnegative().optional(),
+  antagonistLifecycle: z.enum(["active", "must_retire", "retired"]).optional(),
+  faction: z.string().optional(),
+  location: z.string().min(1),
+  personalityCore: z.string().min(1),       // 极简核心性格（防 OOC）
+  speechStyle: z.string().min(1),           // 说话风格：句长、口语度、语气习惯、急躁/克制时的变化
+  voiceSamples: z.array(z.string().min(1)).min(1).max(3), // 1-3 句标志性示范台词
+  currentGoal: z.string().min(1),
   inventory: z.array(z.string()).default([]),
-  knownFacts: z.array(z.string()).default([]), // 认知边界：明确知道的关键情报，防开天眼
-  relationships: z.record(z.string()).default({}), // { charId: "简短关系描述" }
-  lastAppearedChapter: z.number().int().nonnegative(),
+  archivedItems: z.array(z.string()).optional(), // 已移交/销毁/归档物品
+  coreFacts: z.array(z.string()).optional(),     // 不可压缩的永久硬背景/身份铁律
+  knownFacts: z.array(z.string()).default([]),   // 认知边界：明确知道的关键情报，防开天眼
+  relationships: z.record(z.string(), z.string()).default({}),
+  lastAppearedChapter: z.number().int().nonnegative().default(0),
+});
+
+export const CanonicalFactSchema = z.object({
+  id: z.string().min(1),
+  category: z.enum(["timeline", "number", "rule", "identity", "item_custody", "location"]).default("number"),
+  fact: z.string().min(1),
+  sourceChapter: z.number().int().nonnegative(),
+  status: z.enum(["active", "superseded", "expired"]).default("active"),
+  supersededNote: z.string().optional(),
+  pinned: z.boolean().optional(),           // 永驻铁律，永不被上下文预算挤出
+  entities: z.array(z.string()).optional(),
+  expiresAtChapter: z.number().int().positive().optional(),
+  expiresAtDay: z.number().int().positive().optional(),
+});
+
+export const WorldLedgerSchema = z.object({
+  currentStage: z.string().default(""),
+  protagonistTier: z.string().default(""),
+  powerLadderSummary: z.string().default(""),
+  factions: z.array(WorldFactionSchema).default([]),
+  regions: z.array(WorldRegionSchema).default([]),
+  resources: z.array(NumericResourceEntrySchema).optional(), // 核心数值资源槽（支持上限=占用+可用守恒池）
+  updatedAtVolume: z.number().int().nonnegative().default(0),
 });
 
 export const ForeshadowingItemSchema = z.object({
-  id: z.string(),                           // 如 "fs_001"
+  id: z.string().min(1),                    // 如 "fs_001"
   plantedChapter: z.number().int().positive(),
-  summary: z.string(),
-  clues: z.array(z.string()).min(1),
+  summary: z.string().min(1),
+  clues: z.array(z.string().min(1)).min(1),
   status: z.enum(["open", "hinted", "resolved", "abandoned"]),
   targetResolveVolume: z.number().int().positive().optional(),
   resolvedChapter: z.number().int().positive().optional(),
@@ -211,29 +280,35 @@ export const ForeshadowingItemSchema = z.object({
 });
 
 export const TimelineStateSchema = z.object({
-  currentDay: z.number().int().positive(),
-  timeOfDay: z.string(),                    // 如 "深夜" / "次日清晨"
-  seasonOrDate: z.string(),
+  currentDay: z.number().int().positive().default(1),
+  timeOfDay: z.string().min(1).default("清晨"),
+  seasonOrDate: z.string().min(1).default("深秋"),
   recentEvents: z.array(z.object({
     chapter: z.number().int().positive(),
     day: z.number().int().positive(),
-    event: z.string(),
-  })).max(30),
+    event: z.string().min(1),
+  })).default([]),
 });
 
 export const ChapterSummarySchema = z.object({
   chapterNumber: z.number().int().positive(),
   volumeNumber: z.number().int().positive(),
-  title: z.string(),
+  title: z.string().min(1),
   wordCount: z.number().int().positive(),
   openingType: OpeningTypeSchema,
   endingType: EndingTypeSchema,
-  conflictPattern: z.string(),
-  summary: z.string().max(400),             // 紧凑事实摘要（不写废话）
-  keyEvents: z.array(z.string()).min(1).max(6),
+  emotionalBeat: EmotionalBeatSchema.optional(),
+  resolutionType: ResolutionTypeSchema.optional(),
+  conflictPattern: z.string().min(1),
+  summary: z.string().min(1).max(600),      // 紧凑事实摘要（不写废话）
+  keyEvents: z.array(z.string().min(1)).min(1).max(8),
   unresolvedThreads: z.array(z.string()).default([]),
+  closingScenePattern: z.string().optional(),
+  endingState: z.string().optional(),       // 章末现场锚点，供下一章硬承接
 });
 ```
+
+> 另包含扩展配置与协作 Schema（详见 `packages/core/src/schemas/state.ts` 与 `chat.ts`）：`SagaSummarySchema`（大篇章大事纪）、`ContextPinConfigSchema`（作家透明上下文置顶/排除）、`StyleReferenceProfileSchema`（样章文风克隆）、`VoiceCastConfigSchema`（多角色分声线听书）、`ChatSessionSchema / ChatProposalSchema / ChatCheckpointSchema`（Novel IDE 多会话、单/跨章改稿提案与原子回滚检查点）。
 
 ### 2.4 质检报告与增量状态抽取（Linter / Critic / Archivist / RunState）
 
@@ -255,6 +330,10 @@ export const LintIssueSchema = z.object({
     "telegraphic_prose",        // 防过度省字数：连续极短流水账电报体
     "lecture_dialogue",         // 防 AI 汇报/说明书式超长对白
     "dry_summary_pacing",       // 防节拍展开过薄、退化为提纲扩写
+    "micro_tic_over_budget",    // 冷面微动作癖超预算
+    "ending_motif_repeat",      // 近 10 章章末意象复读
+    "sensory_wall",             // 爽文模式静态景物堆砌墙
+    "ledger_math_mismatch",     // 0-Token 正文数值与后台守恒真值冲突
   ]),
   severity: z.enum(["hard", "warn"]),
   channel: z.enum(["narration", "dialogue", "chapter"]), // 明确旁白/对白/整章通道
@@ -286,39 +365,61 @@ export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),
   naturalnessScore: z.number().min(0).max(100), // 活人对话与场景呼吸感评分
+  clarityScore: z.number().min(0).max(100).optional(),    // 纯读者叙事清晰度（防谜语人/跳帧）
+  engagementScore: z.number().min(0).max(100).optional(), // 矛盾张力与追读爽感评分
   continuityErrors: z.array(z.object({
     severity: z.enum(["critical", "minor"]),
-    paragraphIndex: z.number().int().nonnegative().optional(),
+    paragraphIndex: FlexibleParagraphIndexSchema.optional(), // 兼容 "P3" / "[P3]" 字符串自动转数字
     description: z.string(),
     fixSuggestion: z.string(),
-  })),
+  })).default([]),
   oocIssues: z.array(z.object({
     character: z.string(),
     description: z.string(),
-  })),
+  })).default([]),
   bloatIssues: z.array(z.object({
-    paragraphIndex: z.number().int().nonnegative(),
+    paragraphIndex: FlexibleParagraphIndexSchema.default(0),
     type: z.enum(["recap", "semantic_repeat", "over_explaining", "filler_dialogue", "preachy_ending"]),
     quote: z.string(),
     trimAdvice: z.string(),
-  })),
+  })).default([]),
   naturalnessIssues: z.array(z.object({
-    paragraphIndex: z.number().int().nonnegative(),
+    paragraphIndex: FlexibleParagraphIndexSchema.default(0),
     type: z.enum([
       "robotic_dialogue",       // 对白像 AI 汇报工作/交换提纲，缺乏活人语气与潜台词
       "telegraphic_summary",    // 描写过度省字数，退化为干瘪流水账/提纲腔
       "same_voice_characters",  // 不同角色说话腔调趋同，背离 speechStyle
-      "missing_sensory_anchor", // 关键场面缺少具象画面感或节奏停顿
+      "missing_sensory_anchor", // 关键场面缺少具象画面感或节奏停顿（爽文模式下自动剥离）
     ]),
     quote: z.string(),
     polishAdvice: z.string(),
-  })),
+  })).default([]),
+  engagementIssues: z.array(z.object({
+    paragraphIndex: FlexibleParagraphIndexSchema.optional(),
+    type: z.enum([
+      "unclear_plot",
+      "unexplained_jump",
+      "riddle_speak",
+      "sensory_bloat",
+      "passive_protagonist",
+      "weak_conflict",
+      "missing_payoff",
+      "broken_opening_seam",
+      "late_payoff_drag",
+    ]),
+    quote: z.string().optional(),
+    fixAdvice: z.string(),
+  })).default([]),
   beatCoverage: z.object({
-    coveredCount: z.number().int(),
-    missingBeats: z.array(z.string()),
+    coveredCount: z.number().int().nonnegative(),
+    missingBeats: z.array(z.string()).default([]),
   }),
-  revisionInstructions: z.string(),         // 若 !pass，给 Writer 的精准返工指令
+  revisionInstructions: z.string().default(""),
 });
+
+// 注：StateExtractionDiffSchema 在 v0.13.1 中内置超限自动裁剪（summary<=600、keyEvents<=8、
+// newForeshadowing<=2、canonicalFactsAdd<=4）及新配角空字段安全兜底，同时支持 worldUpdates /
+// ledgerUpdates / canonicalFactsAdd / canonicalFactsSupersede / clashOutcome 等增量字段。
 
 export const StateExtractionDiffSchema = z.object({
   chapterSummary: ChapterSummarySchema.omit({
@@ -393,21 +494,24 @@ export const RunStateSchema = z.object({
 
 ```text
 Message 0 [system] — 绝对静态前缀（全书生命周期基本不变，高缓存命中）
-  ├── 角色核心职责与文风纪律（含反啰嗦正反例）
+  ├── 角色核心职责与文风纪律（含反啰嗦正反例与当前 narrativeMode 指导）
   ├── bible/world.md（世界观与硬规则）
   ├── bible/style-guide.md（人称、语感、禁区）
+  ├── bible/style-reference.json（若启用样章文风克隆，注入抽象文风指纹）
   └── bible/book-outline.json（L1 精简总纲与结局锚点）
 
 Message 1 [user] — 半静态卷级上下文（仅每卷切换或 Arc Audit 后变化）
   ├── outlines/vol-XX.json（当前卷纲）
-  └── summaries/volumes.json（前卷滚动总结）
+  ├── summaries/sagas.json & summaries/volumes.json（大篇章大事纪 + 前卷滚动总结）
+  └── state/world-ledger.json（活世界与势力/地域格局）
 
-Message 2 [user] — 动态章节上下文（每章变化，严格按需最小化注入）
-  ├── 出场角色精简档案（仅 featuredCharacters，含 location/status/speechStyle/voiceSamples/knownFacts）
-  ├── 相关未回收伏笔（仅与本章/本卷相关的 open/hinted 项）
-  ├── FTS5 召回的早期关键历史片段（Top 3，仅在命中关键词时注入）
-  ├── 最近 5 章结构化摘要 + 上一章末尾 ~800 字原文
-  ├── 本章 L3 细纲（beats + doNotRecap + openingType/endingType）
+Message 2 [user] — 动态章节上下文（每章变化，受 state/context-pin.json 透明控制）
+  ├── 出场与置顶角色精简档案（含 location/status/coreFacts/speechStyle/voiceSamples/knownFacts/inventory）
+  ├── 核心数值资源状态参考（仅在已追踪资源且剧情涉及时注入）
+  ├── 永驻（pinned）与相关硬事实档案 + 相关未回收伏笔
+  ├── FTS5 召回的早期关键历史片段（Top 3，含 2 字中文精准命中）+ 作家钉选历史章
+  ├── 最近 5–6 章结构化摘要 + 上一章末尾 ~1200 字原文（防章间断层）
+  ├── 本章 L3 细纲（beats + contextGrounding + doNotRecap + openingType/endingType）+ 分层导演指令
   └── 旁白动态滚动禁用词表（recentOverusedPhrases，Top 18，仅约束旁白、豁免对白）
 ```
 
@@ -421,13 +525,16 @@ Message 2 [user] — 动态章节上下文（每章变化，严格按需最小�
 
 1. **自动剥离内联 `<think>...</think>`**：针对 DeepSeek R1 / QwQ / 硅基流动等将思考过程内联在 `content` 中的模型，`stripInlineThinkBlocks()` 先将思考块提取至 `reasoningContent`（落盘 `logs/reasoning/`），绝不污染 JSON 提取与正文定稿。
 2. **智能 JSON 模式与网关降级**：默认传入 `response_format: { type: "json_object" }`；若第三方兼容网关返回 `400/422` 不支持 `response_format`，自动移除该参数无感重试。
-3. **括号平衡抽取 + Zod 自动修复**：`extractJsonText()` 忽略字符串字面量内的花括号提取顶层 JSON 对象并执行 `schema.safeParse()`；若校验失败，自动将「原始输出 + Zod 错误路径明细」送回同一模型（最多重试 2 次）精准修正后才流入状态账本。
+3. **`null` 清洗 + 括号抽取 + 语法/语义分流自修复（Hybrid Repair）**：
+   - `extractJsonText()` 抽取顶层 JSON 对象，`stripNullObjectProperties()` 递归剔除模型习惯性输出的 `"optionalField": null` 后再执行 `schema.safeParse()`；
+   - **纯语法 / 普通类型错（`syntax` 分流）**：走轻量无上下文 2 消息 JSON 修复器（快且省 Token，标签 `*:syntax-repair-N`）；
+   - **语义状态机门禁错（`semantic` 分流，`superRefine` 自定义错误）**：复用原始 `options.messages` 前缀（命中前缀缓存）仅追加最新失败输出与精准门禁报错（标签 `*:semantic-repair-N`，多次修复不堆叠历史草稿），确保模型能看到完整人物/卷纲/前情完成剧情级修正。
 
 ---
 
 ## 5. 各节点 Prompt 编写要点速查
 
-- **Architect（宏观规划）**：强调世界规则必须有“硬代价与硬限制”（防止中后期战力/逻辑崩盘）；明确给出 `endingAnchor`（终局目标），避免无限注水。
+- **Architect（宏观规划）**：保持全题材中性去偏置（不预设单一交易/悬疑腔），明确世界底层规则与能力边界（防止中后期战力/逻辑崩盘）；使用中性开书状态字段 `initialWorldState`（向后兼容旧键）并给出清晰的 `endingAnchor`（终局目标），避免无限注水。
 - **Outliner（滚动细纲）**：强制输出 3–5 个含实质 `delta` 的节拍；显式输入近 3 章 `openingType / endingType / conflictPattern` 并下达硬禁用令；要求列出 `doNotRecap` 防止 Writer 复读前情。
 - **Writer（正文撰写）**：不塞整本设定集，但必须注入出场角色的 `speechStyle` 与 `voiceSamples`；用三组短小对比范例（太啰嗦 / 太干瘪电报体 / 恰当有画面）校准语感；明示**旁白严控废话与心理翻译，对白允许活人停顿、反问、嘴硬与潜台词**，既不凑字数也不写成提纲。
 - **Critic（逻辑、注水与人味评审）**：扮演挑刺编辑，核对四件事：① 连续性与认知边界（防“开天眼”/瞬移/死人复活）；② 节拍覆盖度；③ `bloatIssues`（真废话：前情复述、车轱辘话、说教尾句）；④ `naturalnessIssues`（防过度省字数：对白是否像 AI 汇报工作、角色是否千人一面、场景是否干瘪成流水账）。

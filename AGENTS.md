@@ -8,12 +8,12 @@ description: Story Forge (墨工坊) 项目专属研发、测试、PR 合入与�
 
 ## 1. 仓库结构与常用校验命令
 
-- `packages/core`：多角色小说生成引擎、双向文风 Linter、状态账本、SQLite FTS5 混合检索、EPUB 3 导出
+- `packages/core`：多角色小说生成引擎、Novel IDE 协作工具、双向文风 Linter、Eval 2.0、状态档案、SQLite FTS5 混合检索、EPUB 3 / DOCX / 网文投稿导出
 - `packages/cli`：命令行工具
 - `apps/server`：本地 HTTP + SSE 服务（Hono，默认绑定 `127.0.0.1` + 局域网扫码/PIN 配对鉴权）
-- `apps/web`：跨端响应式 Web / PWA 前端（React + Vite + Tailwind v4）
+- `apps/web`：跨端响应式 Web / PWA 小说 IDE 前端（React + Vite + Tailwind v4 + CodeMirror 6）
 - `apps/desktop`：Electron 桌面客户端（内置 Server + Web + SHA-512 自动更新校验）
-- `scripts/`：发版版本号与 Git Tag 一致性门禁（`verify-versions.mjs`）、E2E 前端构建新鲜度守卫（`ensure-web-dist.mjs`）
+- `scripts/`：发版版本号与 Git Tag 一致性门禁（`verify-versions.mjs`）、0-Token 质量评估脚本（`eval-novels.mjs`）、E2E 前端构建新鲜度守卫（`ensure-web-dist.mjs`）
 - `e2e/`：Playwright 端到端 UI 自动化测试（隔离临时书库 + 离线模拟 TTS/Update）
 
 提交前必须在本地完成校验：

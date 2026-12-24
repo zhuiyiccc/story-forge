@@ -66,6 +66,24 @@ export const EngagementIssueTypeSchema = z.enum([
   "late_payoff_drag",
 ]);
 
+function coerceParagraphIndex(val: unknown): unknown {
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return Math.max(0, Math.trunc(val));
+  }
+  if (typeof val === "string") {
+    const match = val.trim().match(/^\[?P?(\d+)\]?$/i);
+    if (match?.[1]) {
+      return Number.parseInt(match[1], 10);
+    }
+  }
+  return val;
+}
+
+const FlexibleParagraphIndexSchema = z.preprocess(
+  coerceParagraphIndex,
+  z.number().int().nonnegative(),
+);
+
 export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),
@@ -76,7 +94,7 @@ export const CriticReviewSchema = z.object({
     .array(
       z.object({
         severity: z.enum(["critical", "minor"]),
-        paragraphIndex: z.number().int().nonnegative().optional(),
+        paragraphIndex: FlexibleParagraphIndexSchema.optional(),
         description: z.string(),
         fixSuggestion: z.string(),
       }),
@@ -93,7 +111,7 @@ export const CriticReviewSchema = z.object({
   bloatIssues: z
     .array(
       z.object({
-        paragraphIndex: z.number().int().nonnegative(),
+        paragraphIndex: FlexibleParagraphIndexSchema.default(0),
         type: z.enum([
           "recap",
           "semantic_repeat",
@@ -109,7 +127,7 @@ export const CriticReviewSchema = z.object({
   naturalnessIssues: z
     .array(
       z.object({
-        paragraphIndex: z.number().int().nonnegative(),
+        paragraphIndex: FlexibleParagraphIndexSchema.default(0),
         type: z.enum([
           "robotic_dialogue",
           "telegraphic_summary",
@@ -124,7 +142,7 @@ export const CriticReviewSchema = z.object({
   engagementIssues: z
     .array(
       z.object({
-        paragraphIndex: z.number().int().nonnegative().optional(),
+        paragraphIndex: FlexibleParagraphIndexSchema.optional(),
         type: EngagementIssueTypeSchema,
         quote: z.string().optional(),
         fixAdvice: z.string(),

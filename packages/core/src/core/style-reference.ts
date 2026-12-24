@@ -144,12 +144,30 @@ export function analyzeStyleSamplesDeterministic(
 }
 
 const LLMStyleFingerprintResponseSchema = z.object({
-  sentenceRhythm: z.string().min(4).max(300),
-  dictionTexture: z.string().min(4).max(300),
-  dialogueStyle: z.string().min(4).max(300),
-  narrativeDistance: z.string().min(4).max(300),
-  doList: z.array(z.string().min(2).max(160)).min(2).max(6),
-  avoidList: z.array(z.string().min(2).max(160)).min(2).max(6),
+  sentenceRhythm: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  dictionTexture: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  dialogueStyle: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  narrativeDistance: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  doList: z
+    .array(z.string().min(1).transform((s) => s.trim().slice(0, 160)))
+    .min(1)
+    .transform((arr) => arr.slice(0, 6)),
+  avoidList: z
+    .array(z.string().min(1).transform((s) => s.trim().slice(0, 160)))
+    .min(1)
+    .transform((arr) => arr.slice(0, 6)),
 });
 
 /**

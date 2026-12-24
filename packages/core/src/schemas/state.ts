@@ -205,10 +205,52 @@ export const SagaSummarySchema = z.object({
   keyCharacterArcs: z.array(z.string()).default([]),
 });
 
+const ExtractedNewCharacterSchema = CharacterStateSchema.omit({
+  lastAppearedChapter: true,
+  location: true,
+  personalityCore: true,
+  speechStyle: true,
+  voiceSamples: true,
+  currentGoal: true,
+}).extend({
+  location: z
+    .string()
+    .default("未知")
+    .transform((s) => s.trim() || "未知"),
+  personalityCore: z
+    .string()
+    .default("待观察")
+    .transform((s) => s.trim() || "待观察"),
+  speechStyle: z
+    .string()
+    .default("自然克制")
+    .transform((s) => s.trim() || "自然克制"),
+  voiceSamples: z
+    .array(z.string())
+    .default([])
+    .transform((arr) => {
+      const cleaned = arr
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 3);
+      return cleaned.length > 0 ? cleaned : ["（暂未收录代表台词）"];
+    }),
+  currentGoal: z
+    .string()
+    .default("暂未明确")
+    .transform((s) => s.trim() || "暂未明确"),
+});
+
 export const StateExtractionDiffSchema = z.object({
   chapterSummary: z.object({
-    summary: z.string().min(1).max(600),
-    keyEvents: z.array(z.string().min(1)).min(1).max(8),
+    summary: z
+      .string()
+      .min(1)
+      .transform((s) => (s.length > 600 ? s.slice(0, 600) : s)),
+    keyEvents: z
+      .array(z.string().min(1))
+      .min(1)
+      .transform((arr) => arr.slice(0, 8)),
     unresolvedThreads: z.array(z.string()).default([]),
     closingScenePattern: z.string().optional(),
     endingState: z.string().optional(),
@@ -233,19 +275,25 @@ export const StateExtractionDiffSchema = z.object({
       }),
     )
     .default([]),
-  newCharacters: z
-    .array(CharacterStateSchema.omit({ lastAppearedChapter: true }))
-    .default([]),
+  newCharacters: z.array(ExtractedNewCharacterSchema).default([]),
   newForeshadowing: z
     .array(
-      z.object({
-        summary: z.string().min(1),
-        clues: z.array(z.string().min(1)).min(1),
-        targetResolveVolume: z.number().int().positive().optional(),
-      }),
+      z
+        .object({
+          summary: z.string().min(1),
+          clues: z.array(z.string()).default([]),
+          targetResolveVolume: z.number().int().positive().optional(),
+        })
+        .transform((item) => {
+          const cleanedClues = item.clues.map((c) => c.trim()).filter((c) => c.length > 0);
+          return {
+            ...item,
+            clues: cleanedClues.length > 0 ? cleanedClues : [item.summary],
+          };
+        }),
     )
-    .max(2)
-    .default([]),
+    .default([])
+    .transform((arr) => arr.slice(0, 2)),
   foreshadowingUpdates: z
     .array(
       z.object({
@@ -267,8 +315,8 @@ export const StateExtractionDiffSchema = z.object({
         expiresInDays: z.number().int().positive().optional(),
       }),
     )
-    .max(4)
-    .optional(),
+    .optional()
+    .transform((arr) => (arr ? arr.slice(0, 4) : undefined)),
   canonicalFactsSupersede: z
     .array(
       z.object({
@@ -316,12 +364,30 @@ export const StyleReferenceSampleSchema = z.object({
 });
 
 export const StyleReferenceFingerprintSchema = z.object({
-  sentenceRhythm: z.string().min(1).max(300),
-  dictionTexture: z.string().min(1).max(300),
-  dialogueStyle: z.string().min(1).max(300),
-  narrativeDistance: z.string().min(1).max(300),
-  doList: z.array(z.string().min(1).max(160)).max(8).default([]),
-  avoidList: z.array(z.string().min(1).max(160)).max(8).default([]),
+  sentenceRhythm: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  dictionTexture: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  dialogueStyle: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  narrativeDistance: z
+    .string()
+    .min(1)
+    .transform((s) => s.trim().slice(0, 300)),
+  doList: z
+    .array(z.string().min(1).transform((s) => s.trim().slice(0, 160)))
+    .default([])
+    .transform((arr) => arr.slice(0, 8)),
+  avoidList: z
+    .array(z.string().min(1).transform((s) => s.trim().slice(0, 160)))
+    .default([])
+    .transform((arr) => arr.slice(0, 8)),
   source: z.enum(["deterministic", "llm"]).default("deterministic"),
   analyzedAt: z.string(),
 });

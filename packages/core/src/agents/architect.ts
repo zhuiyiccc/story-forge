@@ -501,7 +501,7 @@ export async function generateNextVolumeOutline(input: {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["chapterSketches"],
-        message: `第 ${input.volumeNumber} 卷 chapterSketches 存在超出本卷范围 [${input.startChapter}, ${input.endChapter}] 的章号：${outOfBounds.join("、")}`,
+        message: `第 ${input.volumeNumber} 卷 chapterSketches 存在超出本卷范围 [${input.startChapter}, ${input.endChapter}] 的章号：${outOfBounds.join("、")}。请将所有 chapterSketches 的 chapterNumber 严格重编号为 ${input.startChapter} 至 ${input.endChapter}，并删除超出范围的多余章节。`,
       });
     }
   });

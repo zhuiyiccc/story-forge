@@ -53,6 +53,32 @@ export const EmotionalBeatSchema = z.enum([
   "climax_closure", // 卷高潮正面清算与收束
 ]);
 
+export const BeatWeightSchema = z.enum(["brief", "normal", "spotlight"]);
+
+export const BEAT_WEIGHT_LABELS: Record<z.infer<typeof BeatWeightSchema>, string> = {
+  brief: "快切过渡",
+  normal: "常规展开",
+  spotlight: "重点特写",
+};
+
+export const HookTypeSchema = z.enum([
+  "cognitive_twist",
+  "reward_tease",
+  "relational_shift",
+  "dilemma",
+  "escalation",
+  "lingering_aftermath",
+]);
+
+export const HOOK_TYPE_LABELS: Record<z.infer<typeof HookTypeSchema>, string> = {
+  cognitive_twist: "认知反转/信息颠覆",
+  reward_tease: "收获或破局临门一脚",
+  relational_shift: "人物关系/立场异动",
+  dilemma: "两难抉择/进退取舍",
+  escalation: "局势升级/新变数逼近",
+  lingering_aftermath: "余韵留白/暗涌回味",
+};
+
 export const ResolutionTypeSchema = z.enum([
   "force_suppression",      // 正面硬实力压制破局
   "power_breakthrough",     // 能力/境界/技能突破破局
@@ -147,6 +173,7 @@ export const VolumeOutlineSchema = z.object({
 
 export const ChapterBeatSchema = z.object({
   order: z.number().int().positive(),
+  weight: BeatWeightSchema.optional(),
   sceneLocation: z.string().min(1),
   characters: z.array(z.string().min(1)).min(1),
   action: z.string().min(1),
@@ -164,6 +191,9 @@ export const ChapterBeatsSchema = z.object({
   openingType: OpeningTypeSchema,
   endingType: EndingTypeSchema,
   emotionalBeat: EmotionalBeatSchema.default("buildup"),
+  emotionalArc: z.string().optional(),
+  premiseEcho: z.string().optional(),
+  hookType: HookTypeSchema.optional(),
   resolutionType: ResolutionTypeSchema.optional(),
   conflictPattern: z.string().min(1),
   openingBridge: z.string().optional(),
@@ -220,6 +250,8 @@ export type StoryProposalBatch = z.infer<typeof StoryProposalBatchSchema>;
 export type OpeningType = z.infer<typeof OpeningTypeSchema>;
 export type EndingType = z.infer<typeof EndingTypeSchema>;
 export type EmotionalBeat = z.infer<typeof EmotionalBeatSchema>;
+export type BeatWeight = z.infer<typeof BeatWeightSchema>;
+export type HookType = z.infer<typeof HookTypeSchema>;
 export type ResolutionType = z.infer<typeof ResolutionTypeSchema>;
 export type LedgerDelta = z.infer<typeof LedgerDeltaSchema>;
 export type BookOutlineVolume = z.infer<typeof BookOutlineVolumeSchema>;

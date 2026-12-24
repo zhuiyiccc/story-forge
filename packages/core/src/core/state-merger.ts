@@ -769,6 +769,7 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     openingType: input.beats.openingType,
     endingType: input.beats.endingType,
     emotionalBeat: input.beats.emotionalBeat,
+    ...(input.beats.hookType ? { hookType: input.beats.hookType } : {}),
     ...(input.beats.resolutionType ? { resolutionType: input.beats.resolutionType } : {}),
     conflictPattern: input.beats.conflictPattern,
     summary: input.diff.chapterSummary.summary,

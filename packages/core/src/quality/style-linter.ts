@@ -1,4 +1,5 @@
 import type {
+  BeatWeight,
   LintIssue,
   NumericResourceEntry,
   StyleConfig,
@@ -33,6 +34,8 @@ export interface LintChapterInput {
   body: string;
   styleConfig: StyleConfig;
   beatCount?: number;
+  /** Optional per-beat pacing weights so brief transition beats don't falsely trigger dry_summary_pacing */
+  beatWeights?: BeatWeight[];
   whitelistEntities?: string[];
   rollingBanlist?: string[];
   recentChapters?: Array<{ chapterNumber: number; body: string }>;
@@ -41,6 +44,18 @@ export interface LintChapterInput {
   /** Optional TypeScript-verified numeric ledger before/after chapter for deterministic 0-token math gate */
   ledgerBeforeResources?: NumericResourceEntry[];
   ledgerAfterResources?: NumericResourceEntry[];
+}
+
+function computeEffectiveBeatUnits(beatCount?: number, beatWeights?: BeatWeight[]): number {
+  if (beatWeights && beatWeights.length > 0) {
+    const sum = beatWeights.reduce((acc, w) => {
+      if (w === "brief") return acc + 0.5;
+      if (w === "spotlight") return acc + 1.25;
+      return acc + 1.0;
+    }, 0);
+    return Math.max(1, sum);
+  }
+  return Math.max(1, beatCount ?? 4);
 }
 
 const VALID_ENDING_CHARS = /[。！？…”」』’）》"—…!?"'\u4e00-\u9fff]$/;
@@ -72,8 +87,8 @@ export function lintChapter(input: LintChapterInput): StyleLintReport {
   const issues: LintIssue[] = [];
   const paragraphs = splitParagraphs(body);
   const wordCount = countChineseWords(body);
-  const beatCount = Math.max(1, input.beatCount ?? 4);
-  const avgWordsPerBeat = Number((wordCount / beatCount).toFixed(1));
+  const effectiveBeatUnits = computeEffectiveBeatUnits(input.beatCount, input.beatWeights);
+  const avgWordsPerBeat = Number((wordCount / effectiveBeatUnits).toFixed(1));
 
   // 1. Truncated ending check
   const trimmedBody = body.trim();

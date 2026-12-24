@@ -8,10 +8,12 @@ import {
   type ForeshadowingItem,
   type NarrativeMode,
   type VolumeOutline,
+  type WorldLedger,
 } from "../schemas/index.js";
 import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import { formatReaderPromisesForPrompt } from "../core/reader-promises.js";
 import {
   selectActiveCharactersForContext,
   selectRelevantForeshadowing,
@@ -46,6 +48,7 @@ export interface AuditStoryArcInput {
   recentSummaries: ChapterSummary[];
   foreshadowing: ForeshadowingItem[];
   characters?: CharacterState[];
+  worldLedger?: WorldLedger | null;
   narrativeMode?: NarrativeMode;
 }
 
@@ -100,6 +103,11 @@ export async function auditStoryArc(
       c.status !== "dead" &&
       c.status !== "captured",
   );
+  const promiseAuditBlock = formatReaderPromisesForPrompt(
+    input.worldLedger?.readerPromises,
+    input.upcomingChapter,
+    "auditor",
+  );
 
   const userPrompt = [
     `即将进入第 ${input.upcomingChapter} 章（第 ${input.volumeOutline.volumeNumber} 卷《${input.volumeOutline.title}》），请执行周期性防漂移与爽感节奏复盘：`,
@@ -133,6 +141,7 @@ export async function auditStoryArc(
           `【阶段性对手清退硬要求】以下对手受挫已达上限（must_retire）：${mustRetireChars.map((c) => `${c.name}(已受挫${c.defeatCount}次)`).join("、")}。接下来简纲必须安排其彻底落幕出局（贴合题材的退场方式，并切入新阶段或更高层级的矛盾），严禁再写反复拉扯暂缓！`,
         ]
       : []),
+    ...(promiseAuditBlock ? ["", promiseAuditBlock] : []),
     "",
     "【尚未回收的伏笔清单】",
     openFs.length > 0

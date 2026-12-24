@@ -16,6 +16,7 @@ export * from "./core/closing-mode.js";
 export * from "./core/narrative-mode.js";
 export * from "./core/style-reference.js";
 export * from "./core/numeric-ledger.js";
+export * from "./core/reader-promises.js";
 export * from "./core/world-ledger.js";
 export * from "./core/memory-selector.js";
 export * from "./core/director-notes.js";

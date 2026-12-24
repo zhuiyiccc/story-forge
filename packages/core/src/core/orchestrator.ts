@@ -432,6 +432,7 @@ export class StoryOrchestrator {
           recentSummaries: allSummaries,
           foreshadowing,
           characters,
+          worldLedger,
           narrativeMode: config.style.narrativeMode,
         });
         if (reasoning) {

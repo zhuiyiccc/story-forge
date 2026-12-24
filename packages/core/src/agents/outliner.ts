@@ -46,6 +46,7 @@ import {
   getNarrativeModePreset,
 } from "../core/narrative-mode.js";
 import { validatePlannedLedgerDeltas } from "../core/numeric-ledger.js";
+import { formatReaderPromisesForPrompt } from "../core/reader-promises.js";
 import {
   selectActiveCharactersForContext,
   selectRelevantForeshadowing,
@@ -665,6 +666,14 @@ export async function generateChapterBeats(
     directives.push(
       `【章末钩子风味提示（弹性引导）】近 ${recentHookTypes.length} 章钩子类型：${hookHistory}。若剧情允许，可尝试换用不同的悬念来源（如认知反转、收获/破局临门一脚、人物关系异动、两难抉择、余韵留白等），避免连续多章仅靠同类套路收尾；若当前剧情确实需要顺延升级，也可自然延续。`,
     );
+  }
+  const readerPromisesCue = formatReaderPromisesForPrompt(
+    input.worldLedger?.readerPromises,
+    input.chapterNumber,
+    "outliner",
+  );
+  if (readerPromisesCue) {
+    directives.push("", readerPromisesCue);
   }
 
   directives.push(

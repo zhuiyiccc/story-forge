@@ -6,11 +6,18 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.13.1 质量、超长篇架构、状态机硬门禁、全链路模式解耦、作家中心共创台、AI 原生小说 IDE 与出版/剧情板/Eval 2.0 演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.14.0 写作质量四阶段引擎、超长篇架构、状态机硬门禁、全链路模式解耦、作家中心共创台、AI 原生小说 IDE 与出版/剧情板/Eval 2.0 演进记录）
 
 ---
 
-## 核心能力（v0.13.1）
+## 核心能力（v0.14.0）
+
+- **普适写作质量提升四阶段引擎 & 纸墨工作台重构（v0.14.0 新增）**：
+  - **阶段一 · 节奏变速与 Writer 减负**：L3 细纲新增可选节拍镜头权重（`brief` 快切过渡 / `normal` 常规展开 / `spotlight` 重点特写）、情绪流向（`emotionalArc`）、主线母题自然呼应（`premiseEcho`）与 6 类钩子风味（`hookType`）弹性引导；Outliner 收窄微操把呼吸感还给正文，Writer 上下文按 `±1` 章邻近卷纲窗口与 18 条精炼硬事实去拥挤，StyleLinter 同步适配权重防误判 `dry_summary_pacing`。
+  - **阶段二 · 普适追读拉力（`hookPullScore`）与局部追读升华**：Critic 新增跨题材追读拉力评分与 4 类升华信号（开篇抓力 / 焦点写透 / 情绪脉冲 / 章末翻页欲），以克制门槛避免无谓整章打回；LineEditor 明确区分删病灶与 `[追读升华]` 并自适应放宽安全扩写上限至 `22%`。
+  - **阶段三 · 低成本双案竞优 & 关键章模型分级路由**：内置确定性章节分级器（自动识别黄金开篇 1–3 章、分卷里程碑与卷高潮收官章），支持 Outliner 复用前缀缓存做单次双案构思竞优（异常静默降级）及 `models.writerKeyChapter` 关键章专属高阶模型路由（默认 `explicit_route` 零意外开销）。
+  - **阶段四 · 动态「读者核心期待清单（`readerPromises`）」与防原地打转**：在 `WorldLedger` 内置随原子快照回滚的动态读者期待追踪，由 Archivist 零新增调用维护并联动 Outliner 与 ArcAuditor 逾期停滞体检，防止长篇在中后期原地拉扯。
+  - **全栈 UI 可视化 & 纸墨联动体验升级**：工作台升级纸墨主题全栈联动、书架筛选、单行阅读器工具栏与分组档案侧栏；上述 4 阶段全部新能力完整接入创作台策略条、多模型路由关键章专属槽位、细纲编辑器镜头权重、阅读器质检与数据分析追读拉力曲线、以及活世界/态势总览读者核心期待清单面板。
 
 - **出版级导出、可视化剧情板与 Eval 2.0（v0.13.0 新增）**：
   - **纯 Node 零依赖 Word（`.docx`）与网文平台投稿导出（`webnovel`）**：支持一键导出符合中文出版排版的 OOXML `.docx` 手稿（宋体、首行缩进、封面简介、分卷/分章分页与 Markdown 清理）及符合起点/番茄/晋江规范的投稿 TXT（中文弯引号配对、全角首行缩进 `　　`），全链路覆盖 CLI、服务端与阅读器目录（`EPUB / DOCX / 投稿 / MD`）。
@@ -263,7 +270,7 @@ apps/
   desktop/  # Electron 跨平台桌面客户端壳层（含自动更新与 SHA-512/Bundle 校验）
 scripts/    # 发版多处版本号与 Git Tag 一致性门禁、0-Token 质量评估脚本、E2E 前端产物自动刷新脚本
 e2e/        # Playwright 端到端 UI 自动化测试（隔离临时书库与离线模拟服务）
-docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4–v0.13.1 演进路线图
+docs/       # 架构、反重复文风规范、Schema/Prompt 与 v0.4–v0.14.0 演进路线图
 AGENTS.md   # 本仓库 AI 编程助手项目级上下文规范（研发/PR/CI/发版流程）
 novels/     # 本地小说数据仓库（已 gitignore，每本书独立目录与快照）
 ```

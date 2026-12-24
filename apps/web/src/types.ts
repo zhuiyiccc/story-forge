@@ -4,6 +4,39 @@ export type ReadingWidth = "narrow" | "standard" | "wide";
 export type ReadingLeading = "compact" | "comfortable" | "relaxed";
 export type NarrativeMode = "engaging_plot" | "high_payoff" | "literary_suspense";
 export type SerialMode = "fixed" | "ongoing";
+export type BeatWeight = "brief" | "normal" | "spotlight";
+export type HookType =
+  | "cognitive_twist"
+  | "reward_tease"
+  | "relational_shift"
+  | "dilemma"
+  | "escalation"
+  | "lingering_aftermath";
+export type OutlinerBakeoffMode = "off" | "key_chapters" | "always";
+export type KeyChapterWriterUpgrade = "off" | "explicit_route" | "auto_pro";
+export type ReaderPromiseCategory =
+  | "mystery"
+  | "growth"
+  | "confrontation"
+  | "relationship"
+  | "milestone";
+
+export interface CraftStrategyConfigData {
+  outlinerBakeoff: OutlinerBakeoffMode;
+  keyChapterWriterUpgrade: KeyChapterWriterUpgrade;
+}
+
+export interface ReaderPromiseItemData {
+  id: string;
+  category: ReaderPromiseCategory;
+  promise: string;
+  createdChapter: number;
+  lastAdvancedChapter: number;
+  targetWithinChapters: number;
+  status: "active" | "fulfilled" | "retired";
+  fulfilledChapter?: number;
+  fulfillmentNote?: string;
+}
 
 export interface StoryProposalItem {
   id: string;
@@ -104,6 +137,7 @@ export interface WorldLedgerData {
   factions: WorldFactionItem[];
   regions: WorldRegionItem[];
   resources?: NumericResourceEntryItem[];
+  readerPromises?: ReaderPromiseItemData[];
   updatedAtVolume: number;
 }
 
@@ -188,6 +222,7 @@ export interface SagaSummaryItem {
 
 export interface ChapterBeatItem {
   order: number;
+  weight?: BeatWeight;
   sceneLocation: string;
   characters: string[];
   action: string;
@@ -205,6 +240,9 @@ export interface ChapterBeatsData {
   openingType: string;
   endingType: string;
   emotionalBeat?: string;
+  emotionalArc?: string;
+  premiseEcho?: string;
+  hookType?: HookType;
   conflictPattern: string;
   openingBridge?: string;
   coreConflict?: string;
@@ -469,6 +507,7 @@ export interface ChapterListItem {
   openingType: string;
   endingType: string;
   emotionalBeat?: string;
+  hookType?: HookType;
   conflictPattern: string;
   summary: string;
   keyEvents?: string[];
@@ -481,6 +520,7 @@ export interface ChapterListItem {
   naturalnessScore: number | null;
   clarityScore?: number | null;
   engagementScore?: number | null;
+  hookPullScore?: number | null;
   lineEditorDecision: string | null;
 }
 
@@ -501,6 +541,7 @@ export interface NovelOverview {
       pov: string;
       narrativeMode?: NarrativeMode;
       targetWords: { min: number; ideal: number; max: number };
+      craft?: CraftStrategyConfigData;
     };
   };
   runState: {
@@ -608,6 +649,7 @@ export interface ChapterDetail {
       naturalnessScore: number;
       clarityScore?: number;
       engagementScore?: number;
+      hookPullScore?: number;
       continuityErrors: Array<{
         severity: string;
         paragraphIndex?: number;
@@ -724,10 +766,13 @@ export interface BiblePayload {
     models: Record<
       "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor",
       ModelRouteItem
-    >;
+    > & {
+      writerKeyChapter?: ModelRouteItem;
+    };
     style?: {
       pov?: string;
       narrativeMode?: NarrativeMode;
+      craft?: CraftStrategyConfigData;
     };
   };
   configYaml: string;

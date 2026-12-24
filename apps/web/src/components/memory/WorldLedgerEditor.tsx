@@ -1,13 +1,24 @@
-import { Coins, MapPin, Plus, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, Coins, Compass, MapPin, Plus, Save, Trash2 } from "lucide-react";
 import type {
   NumericResourceEntryItem,
+  ReaderPromiseCategory,
+  ReaderPromiseItemData,
   SagaSummaryItem,
   WorldLedgerData,
 } from "../../types";
 
+const PROMISE_CATEGORY_OPTIONS: Array<{ value: ReaderPromiseCategory; label: string }> = [
+  { value: "mystery", label: "悬念揭晓" },
+  { value: "growth", label: "能力/格局跃迁" },
+  { value: "confrontation", label: "正面交锋/摊牌" },
+  { value: "relationship", label: "人物关系变局" },
+  { value: "milestone", label: "阶段目标/新舞台" },
+];
+
 interface WorldLedgerEditorProps {
   ledgerDraft: WorldLedgerData;
   sagaSummaries: SagaSummaryItem[];
+  currentChapter?: number;
   savingLedger: boolean;
   ledgerMsg: string | null;
   onChangeLedger: (next: WorldLedgerData) => void;
@@ -17,12 +28,21 @@ interface WorldLedgerEditorProps {
 export function WorldLedgerEditor({
   ledgerDraft,
   sagaSummaries,
+  currentChapter = 1,
   savingLedger,
   ledgerMsg,
   onChangeLedger,
   onSaveLedger,
 }: WorldLedgerEditorProps) {
   const resources = ledgerDraft.resources ?? [];
+  const readerPromises = ledgerDraft.readerPromises ?? [];
+  const activePromises = readerPromises.filter((p) => p.status === "active");
+  const fulfilledPromises = readerPromises.filter((p) => p.status === "fulfilled");
+  const overduePromises = activePromises.filter(
+    (p) =>
+      currentChapter >= p.createdChapter + p.targetWithinChapters &&
+      currentChapter - p.lastAdvancedChapter >= 2,
+  );
 
   return (
     <div className="space-y-5">
@@ -468,6 +488,189 @@ export function WorldLedgerEditor({
                   />
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+
+        {/* Dynamic Reader Promises (Phase 4 Anti-Stagnation Tracker) */}
+        <div className="border-t border-stone-100 pt-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800">
+                <Compass className="h-3.5 w-3.5 text-violet-600" />
+                读者核心期待清单（活跃 {activePromises.length} · 已兑现 {fulfilledPromises.length}）
+              </span>
+              {overduePromises.length > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">
+                  <AlertTriangle className="h-3 w-3" />
+                  {overduePromises.length} 项临期/逾期未兑现
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextNum =
+                  readerPromises.reduce((m, p) => {
+                    const hit = p.id.match(/(\d+)$/);
+                    return Math.max(m, hit?.[1] ? Number.parseInt(hit[1], 10) : 0);
+                  }, 0) + 1;
+                const ch = Math.max(1, currentChapter);
+                const nextItem: ReaderPromiseItemData = {
+                  id: `rp_${String(nextNum).padStart(3, "0")}`,
+                  category: "milestone",
+                  promise: "",
+                  createdChapter: ch,
+                  lastAdvancedChapter: ch,
+                  targetWithinChapters: 5,
+                  status: "active",
+                };
+                onChangeLedger({
+                  ...ledgerDraft,
+                  readerPromises: [...readerPromises, nextItem],
+                });
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-[11px] text-stone-700 hover:bg-stone-50"
+            >
+              <Plus className="h-3 w-3" />
+              新增读者期待
+            </button>
+          </div>
+          <p className="mb-2.5 text-[11px] text-stone-500">
+            追踪读者此刻最挂念的 3–6 个中短期看点，由 Archivist 每章自动维护并联动 Outliner 与周期校准防原地打转；作家可随时增删改或手动标记兑现。
+          </p>
+          {readerPromises.length === 0 ? (
+            <div className="rounded-xl bg-stone-50 p-4 text-center text-xs text-stone-400">
+              暂无读者期待记录（连载推进时将自动沉淀，也可点击右上角手动登记核心看点）。
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {readerPromises.map((rp, idx) => {
+                const isOverdue =
+                  rp.status === "active" &&
+                  currentChapter >= rp.createdChapter + rp.targetWithinChapters &&
+                  currentChapter - rp.lastAdvancedChapter >= 2;
+                return (
+                  <div
+                    key={rp.id}
+                    className={`space-y-2 rounded-xl border p-3 text-xs ${
+                      rp.status === "fulfilled"
+                        ? "border-emerald-200 bg-emerald-50/35"
+                        : rp.status === "retired"
+                          ? "border-stone-200 bg-stone-50/70 opacity-75"
+                          : isOverdue
+                            ? "border-rose-300 bg-rose-50/40"
+                            : "border-violet-200/80 bg-violet-50/25"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-white">
+                        {rp.id}
+                      </span>
+                      <select
+                        aria-label={`${rp.id} 分类`}
+                        value={rp.category}
+                        onChange={(e) => {
+                          const next = [...readerPromises];
+                          next[idx] = {
+                            ...rp,
+                            category: e.target.value as ReaderPromiseCategory,
+                          };
+                          onChangeLedger({ ...ledgerDraft, readerPromises: next });
+                        }}
+                        className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                      >
+                        {PROMISE_CATEGORY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`${rp.id} 状态`}
+                        value={rp.status}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as ReaderPromiseItemData["status"];
+                          const next = [...readerPromises];
+                          next[idx] = {
+                            ...rp,
+                            status: nextStatus,
+                            ...(nextStatus === "fulfilled"
+                              ? { fulfilledChapter: rp.fulfilledChapter ?? Math.max(1, currentChapter) }
+                              : {}),
+                          };
+                          onChangeLedger({ ...ledgerDraft, readerPromises: next });
+                        }}
+                        className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px]"
+                      >
+                        <option value="active">活跃跟进</option>
+                        <option value="fulfilled">已兑现</option>
+                        <option value="retired">已归档</option>
+                      </select>
+                      <label className="inline-flex items-center gap-1 text-[11px] text-stone-500">
+                        <span>窗口</span>
+                        <input
+                          type="number"
+                          min={2}
+                          max={20}
+                          value={rp.targetWithinChapters}
+                          onChange={(e) => {
+                            const next = [...readerPromises];
+                            next[idx] = {
+                              ...rp,
+                              targetWithinChapters: Math.max(2, Math.min(20, Number(e.target.value) || 5)),
+                            };
+                            onChangeLedger({ ...ledgerDraft, readerPromises: next });
+                          }}
+                          className="w-12 rounded border border-stone-200 bg-white px-1.5 py-0.5 text-center font-mono text-[11px]"
+                        />
+                        <span>章</span>
+                      </label>
+                      <span className="text-[11px] text-stone-400">
+                        Ch.{rp.createdChapter} 埋下 · 上次推进 Ch.{rp.lastAdvancedChapter}
+                      </span>
+                      {isOverdue && (
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                          逾期催收
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeLedger({
+                            ...ledgerDraft,
+                            readerPromises: readerPromises.filter((_, i) => i !== idx),
+                          })
+                        }
+                        title="删除期待"
+                        className="ml-auto rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      value={rp.promise}
+                      placeholder="用一句大白话写清读者此刻最想看到发生的事..."
+                      onChange={(e) => {
+                        const next = [...readerPromises];
+                        next[idx] = { ...rp, promise: e.target.value };
+                        onChangeLedger({ ...ledgerDraft, readerPromises: next });
+                      }}
+                      className="w-full rounded border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-800"
+                    />
+                    <input
+                      value={rp.fulfillmentNote ?? ""}
+                      placeholder="最近推进或兑现备注（可选）"
+                      onChange={(e) => {
+                        const next = [...readerPromises];
+                        next[idx] = { ...rp, fulfillmentNote: e.target.value || undefined };
+                        onChangeLedger({ ...ledgerDraft, readerPromises: next });
+                      }}
+                      className="w-full rounded border border-stone-200 bg-white px-2.5 py-1 text-[11px] text-stone-600"
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

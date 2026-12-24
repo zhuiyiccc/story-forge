@@ -52,6 +52,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   const [configYaml, setConfigYaml] = useState("");
   const [providers, setProviders] = useState<Record<string, ProviderConfigItem>>({});
   const [models, setModels] = useState<Record<RoleKey, ModelRouteItem> | null>(null);
+  const [writerKeyChapter, setWriterKeyChapter] = useState<ModelRouteItem | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -76,6 +77,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
         setConfigYaml(res.configYaml);
         setProviders(res.config.providers);
         setModels(res.config.models);
+        setWriterKeyChapter(res.config.models.writerKeyChapter ?? null);
         setReshapeMode(res.config.style?.narrativeMode ?? "engaging_plot");
         setPresets(presetRes.presets);
       })
@@ -99,7 +101,13 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
       } else if (tab === "config") {
         await api.saveBible(slug, { configYaml });
       } else if (tab === "models" && models) {
-        await api.saveModels(slug, { providers, models });
+        await api.saveModels(slug, {
+          providers,
+          models: {
+            ...models,
+            writerKeyChapter: writerKeyChapter ?? null,
+          },
+        });
       }
       setStatusMsg({ ok: true, text: "已通过 Zod 校验并原子写入本地仓库文件。" });
       loadAll();
@@ -152,7 +160,9 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
 
   const handleRemoveProvider = (providerId: string) => {
     if (!models) return;
-    const inUse = Object.values(models).some((m) => m.provider === providerId);
+    const inUse =
+      Object.values(models).some((m) => m.provider === providerId) ||
+      writerKeyChapter?.provider === providerId;
     if (inUse) {
       setStatusMsg({
         ok: false,
@@ -563,6 +573,152 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
                   </div>
                 );
               })}
+
+              {/* Optional Key-Chapter Writer Route (Phase 3) */}
+              <div className="pt-3">
+                <div className="rounded-xl border border-amber-200/90 bg-amber-50/40 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-stone-900">
+                        ★ Writer（关键章专属 · 可选）
+                      </div>
+                      <div className="text-[11px] text-stone-500">
+                        仅在黄金开篇（1–3 章）、分卷里程碑与卷高潮收官章启用更高文笔/推理档模型；留空则沿用常规 Writer。
+                      </div>
+                    </div>
+                    {writerKeyChapter ? (
+                      <button
+                        type="button"
+                        onClick={() => setWriterKeyChapter(null)}
+                        className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        停用专属路由
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWriterKeyChapter({
+                            ...models.architect,
+                            maxTokens: Math.max(models.architect.maxTokens, models.writer.maxTokens),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                      >
+                        <Plus className="h-3 w-3" />
+                        启用关键章专属模型
+                      </button>
+                    )}
+                  </div>
+
+                  {writerKeyChapter && (
+                    <div className="mt-3 grid grid-cols-1 items-center gap-3 md:grid-cols-12">
+                      <div className="text-[11px] font-medium text-amber-900 md:col-span-4">
+                        已启用 · 配合创作台「关键章执笔路由」生效
+                      </div>
+                      <div className="md:col-span-2">
+                        <select
+                          aria-label="关键章专属 Provider"
+                          value={writerKeyChapter.provider}
+                          onChange={(e) => {
+                            const nextProv = e.target.value;
+                            const suggested = presetById.get(nextProv)?.suggestedModels[0];
+                            setWriterKeyChapter((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    provider: nextProv,
+                                    ...(suggested ? { model: suggested } : {}),
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {providerKeys.map((pk) => (
+                            <option key={pk} value={pk}>
+                              {pk}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-3">
+                        <input
+                          aria-label="关键章专属模型名"
+                          list="models-list-writerKeyChapter"
+                          value={writerKeyChapter.model}
+                          onChange={(e) =>
+                            setWriterKeyChapter((prev) =>
+                              prev ? { ...prev, model: e.target.value } : prev,
+                            )
+                          }
+                          className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                          placeholder="模型名"
+                        />
+                        {presetById.get(writerKeyChapter.provider) && (
+                          <datalist id="models-list-writerKeyChapter">
+                            {presetById.get(writerKeyChapter.provider)!.suggestedModels.map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 md:col-span-3">
+                        <label className="inline-flex shrink-0 items-center gap-1 text-xs text-stone-700">
+                          <input
+                            type="checkbox"
+                            checked={writerKeyChapter.thinking}
+                            onChange={(e) =>
+                              setWriterKeyChapter((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      thinking: e.target.checked,
+                                      maxTokens: e.target.checked
+                                        ? Math.max(prev.maxTokens, 16384)
+                                        : Math.min(prev.maxTokens, 8192),
+                                    }
+                                  : prev,
+                              )
+                            }
+                          />
+                          思考
+                        </label>
+                        {!writerKeyChapter.thinking && (
+                          <input
+                            type="number"
+                            step="0.05"
+                            min={0}
+                            max={2}
+                            value={writerKeyChapter.temperature ?? 0.85}
+                            onChange={(e) =>
+                              setWriterKeyChapter((prev) =>
+                                prev ? { ...prev, temperature: Number(e.target.value) } : prev,
+                              )
+                            }
+                            title="Temperature"
+                            className="w-16 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs"
+                          />
+                        )}
+                        <input
+                          type="number"
+                          step="1024"
+                          min={1024}
+                          max={65536}
+                          value={writerKeyChapter.maxTokens}
+                          onChange={(e) =>
+                            setWriterKeyChapter((prev) =>
+                              prev ? { ...prev, maxTokens: Number(e.target.value) } : prev,
+                            )
+                          }
+                          title="Max Tokens"
+                          className="w-20 rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </section>
         </div>

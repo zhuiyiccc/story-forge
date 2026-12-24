@@ -22,6 +22,7 @@ import type {
   ContinueWritingMode,
   ContinueWritingResponse,
   DefaultModelProfile,
+  CraftStrategyConfigData,
   DirectorNoteItem,
   FolderConflictPolicy,
   FolderScanResult,
@@ -651,7 +652,7 @@ export const api = {
     slug: string,
     payload: {
       providers: Record<string, ProviderConfigItem>;
-      models: Record<string, ModelRouteItem>;
+      models: Record<string, ModelRouteItem | null | undefined>;
     },
   ) =>
     requestJson<{ ok: boolean }>(`/api/novels/${slug}/models`, {
@@ -661,7 +662,11 @@ export const api = {
 
   saveNovelStyle: (
     slug: string,
-    payload: { narrativeMode?: NarrativeMode; pov?: "third_limited" | "first_person" },
+    payload: {
+      narrativeMode?: NarrativeMode;
+      pov?: "third_limited" | "first_person";
+      craft?: Partial<CraftStrategyConfigData>;
+    },
   ) =>
     requestJson<{ ok: boolean; style: NovelOverview["config"]["style"] }>(
       `/api/novels/${slug}/style`,

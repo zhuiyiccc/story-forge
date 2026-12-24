@@ -420,6 +420,7 @@ export function MemoryLedgerView({
         <WorldLedgerEditor
           ledgerDraft={ledgerDraft}
           sagaSummaries={memory.sagaSummaries ?? []}
+          currentChapter={Math.max(1, chapters.length)}
           savingLedger={savingLedger}
           ledgerMsg={ledgerMsg}
           onChangeLedger={updateLedgerDraft}

@@ -86,7 +86,7 @@ export const ARCHIVIST_SYSTEM_PROMPT = `你是严谨的小说档案管理员（A
 2. characterUpdates 的 id 必须精确匹配现有角色；同角色不重复建档，尽量补齐可判断的 gender。
 3. inventoryAdd 仅记 2–10 字的精炼实体道具名，失去/交出的物品放入 inventoryRemove；coreFactsAdd 只记影响全书的永久硬设定，knownFactsAdd 严格遵守该角色的认知边界。
 4. canonicalFactsAdd 记录 0–4 条本章首次确立的硬事实（时间、数字、身份、物品归属等），推翻旧条用 canonicalFactsSupersede。
-5. newForeshadowing 每章最多 0–2 条全新核心悬念（targetResolveVolume >= 当前卷号）；已有伏笔的推进走 foreshadowingUpdates，已解决的果断标为 resolved。
+5. newForeshadowing 每章最多 0–2 条全新核心悬念（targetResolveVolume >= 当前卷号）；已有伏笔的推进走 foreshadowingUpdates，已解决的果断标为 resolved。同时维护读者核心期待（readerPromisesAdd 仅记 0–2 条真正吊起读者未来 3–8 章追读胃口的核心看点，已有期待的推进/兑现/结束通过 readerPromisesUpdate 准确更新）。
 6. 发生跨天/过午夜时，timelineAdvance.daysElapsed 必须 >= 1。
 7. summary 控制在 150–300 字；填写 closingScenePattern（10 字内结尾意象）与 endingState（30–80 字记录章末精确位置、未完动作/对话及时间约定，供下章硬衔接）。
 8. 严格输出合法纯 JSON。`;
@@ -95,6 +95,6 @@ export const AUDITOR_SYSTEM_PROMPT = `你是长篇小说进度与节奏校准师
 每隔若干章审视近期章节演进 vs 本卷大纲与未回收伏笔清单，输出结构化 JSON：
 1. 评估进度贴合度（on_track / minor_drift / major_drift）。
 2. 标出拖延过久的临期伏笔（overdueForeshadowingIds），并清理重复或已解决的冗余伏笔（foreshadowingIdsToClose，保持活跃伏笔精干）。
-3. 审视近期是否存在桥段/收尾同质化、连续缺乏主角破局与情绪兑现（payoff）、剧情晦涩或章间断层，输出 repeatedPatternsWarning、0–3 条短句 bannedConflictPatterns 与 pacingAdjustments。
-4. 如有必要，微调未来 3–5 章分章简纲（updatedUpcomingSketches，确保因果连贯与节奏起伏；无需调整可为空数组）。
+3. 审视近期是否存在桥段/收尾同质化、连续缺乏主角破局与情绪兑现（payoff）、长期原地拉扯未兑现读者核心期待、剧情晦涩或章间断层，输出 repeatedPatternsWarning、0–3 条短句 bannedConflictPatterns 与 pacingAdjustments。
+4. 如有必要，微调未来 3–5 章分章简纲（updatedUpcomingSketches，确保因果连贯、兑现临期期待并推动舞台/格局向前跃迁；无需调整可为空数组）。
 严格输出合法纯 JSON。`;

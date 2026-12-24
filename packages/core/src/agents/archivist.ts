@@ -21,6 +21,7 @@ import {
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
 import { formatResourceSnapshotLine } from "../core/numeric-ledger.js";
+import { formatReaderPromisesForPrompt } from "../core/reader-promises.js";
 import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
 import {
   selectActiveCharactersForContext,
@@ -108,6 +109,12 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       { "id": "已有地域id或新reg_xxx", "name": "地域/据点名", "controller": "当前控制方", "status": "当前状态", "notes": "本章变更说明" }
     ]
   },
+  "readerPromisesAdd": [
+    { "category": "mystery | growth | confrontation | relationship | milestone", "promise": "仅填本章新抛出的、让读者挂念未来3-8章的核心期待(0-2条，无新大期待留空 [])", "targetWithinChapters": 5 }
+  ],
+  "readerPromisesUpdate": [
+    { "id": "已有期待id如rp_001", "status": "advanced | fulfilled | retired", "note": "本章实质推进/兑现/结束说明" }
+  ],
   "timelineAdvance": {
     "daysElapsed": 0,
     "newTimeOfDay": "深夜(若跨天/次日/过午夜，daysElapsed必须>=1)",
@@ -218,6 +225,11 @@ export async function extractChapterStateDiff(
       : "暂无已追踪的关键量化资源（仅当本章正文明确出现需要持续追踪的关键数量指标时再通过 ledgerUpdates 登记，常规剧情请保持空数组 []）";
 
   const existingWorldLedgerSummary = formatWorldLedgerForPrompt(input.worldLedger);
+  const activePromisesBlock = formatReaderPromisesForPrompt(
+    input.worldLedger?.readerPromises,
+    input.beats.chapterNumber,
+    "archivist",
+  );
 
   const userPrompt = [
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
@@ -225,6 +237,9 @@ export async function extractChapterStateDiff(
     "",
     "【当前势力格局与地域版图（若本章出现新势力、势力立场/地盘变化、地域易主或主角阶位晋升，请立即通过 worldUpdates 增量更新并复用已有 id；无变化可省略 worldUpdates）】",
     existingWorldLedgerSummary || "暂无已登记势力与地域（若本章正文首次明确重要势力格局或地盘归属，可在 worldUpdates 中登记）",
+    "",
+    "【当前活跃读者期待清单（若本章推进、兑现或结束了其中某项，请用 readerPromisesUpdate 复用精确 id 更新；若本章自然抛出新的中短期核心看点，可在 readerPromisesAdd 记录 0–2 条）】",
+    activePromisesBlock,
     "",
     "【当前已追踪的关键量化资源（仅有明确变动时复用精确 key 填入 ledgerUpdates，无变动留空 []）】",
     existingLedgerResources,

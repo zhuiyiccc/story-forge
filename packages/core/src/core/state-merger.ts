@@ -14,6 +14,7 @@ import type {
 import { normalizeInventoryName } from "../quality/text-utils.js";
 import { refreshCharactersActivityStates } from "./memory-selector.js";
 import { applyLedgerDeltas, parseChineseOrArabicNumber } from "./numeric-ledger.js";
+import { mergeReaderPromises } from "./reader-promises.js";
 import { createEmptyWorldLedger, mergeWorldLedgerUpdate } from "./world-ledger.js";
 
 export interface MergeStateInput {
@@ -626,11 +627,23 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
           ...r,
           aliases: [...(r.aliases ?? [])],
         })),
+        readerPromises: (input.worldLedger.readerPromises ?? []).map((p) => ({ ...p })),
       }
     : createEmptyWorldLedger();
   const baseLedger: WorldLedger = input.diff.worldUpdates
     ? mergeWorldLedgerUpdate(initialLedger, input.diff.worldUpdates, input.volumeNumber)
     : initialLedger;
+  if (
+    (input.diff.readerPromisesAdd && input.diff.readerPromisesAdd.length > 0) ||
+    (input.diff.readerPromisesUpdate && input.diff.readerPromisesUpdate.length > 0)
+  ) {
+    baseLedger.readerPromises = mergeReaderPromises({
+      existing: baseLedger.readerPromises,
+      chapterNumber: input.chapterNumber,
+      added: input.diff.readerPromisesAdd,
+      updated: input.diff.readerPromisesUpdate,
+    });
+  }
   const extractedDeltas = input.diff.ledgerUpdates ?? [];
   const extractedKeys = new Set(extractedDeltas.map((d) => d.key.trim()));
   const fallbackPlannedDeltas = (input.beats.plannedLedgerDeltas ?? []).filter(

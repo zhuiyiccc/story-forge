@@ -169,6 +169,26 @@ export const NumericResourceEntrySchema = z.object({
   lastUpdatedChapter: z.number().int().nonnegative().default(0),
 });
 
+export const ReaderPromiseCategorySchema = z.enum([
+  "mystery",
+  "growth",
+  "confrontation",
+  "relationship",
+  "milestone",
+]);
+
+export const ReaderPromiseItemSchema = z.object({
+  id: z.string().min(1),
+  category: ReaderPromiseCategorySchema.default("milestone"),
+  promise: z.string().min(1),
+  createdChapter: z.number().int().positive(),
+  lastAdvancedChapter: z.number().int().positive(),
+  targetWithinChapters: z.number().int().min(2).max(20).default(5),
+  status: z.enum(["active", "fulfilled", "retired"]).default("active"),
+  fulfilledChapter: z.number().int().positive().optional(),
+  fulfillmentNote: z.string().optional(),
+});
+
 export const WorldLedgerSchema = z.object({
   currentStage: z.string().default(""),
   protagonistTier: z.string().default(""),
@@ -176,6 +196,7 @@ export const WorldLedgerSchema = z.object({
   factions: z.array(WorldFactionSchema).default([]),
   regions: z.array(WorldRegionSchema).default([]),
   resources: z.array(NumericResourceEntrySchema).optional(),
+  readerPromises: z.array(ReaderPromiseItemSchema).optional(),
   updatedAtVolume: z.number().int().nonnegative().default(0),
 });
 
@@ -329,6 +350,25 @@ export const StateExtractionDiffSchema = z.object({
     .optional(),
   ledgerUpdates: z.array(LedgerDeltaSchema).optional(),
   worldUpdates: VolumeWorldProgressionSchema.optional(),
+  readerPromisesAdd: z
+    .array(
+      z.object({
+        category: ReaderPromiseCategorySchema.default("milestone"),
+        promise: z.string().min(1),
+        targetWithinChapters: z.number().int().min(2).max(20).default(5),
+      }),
+    )
+    .optional()
+    .transform((arr) => (arr ? arr.slice(0, 2) : undefined)),
+  readerPromisesUpdate: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        status: z.enum(["advanced", "fulfilled", "retired"]),
+        note: z.string().optional(),
+      }),
+    )
+    .optional(),
   timelineAdvance: z.object({
     daysElapsed: z.number().int().min(0).default(0),
     newTimeOfDay: z.string().min(1),
@@ -461,6 +501,8 @@ export type ForeshadowingItem = z.infer<typeof ForeshadowingItemSchema>;
 export type TimelineState = z.infer<typeof TimelineStateSchema>;
 export type ChapterSummary = z.infer<typeof ChapterSummarySchema>;
 export type NumericResourceEntry = z.infer<typeof NumericResourceEntrySchema>;
+export type ReaderPromiseCategory = z.infer<typeof ReaderPromiseCategorySchema>;
+export type ReaderPromiseItem = z.infer<typeof ReaderPromiseItemSchema>;
 export type WorldFaction = z.infer<typeof WorldFactionSchema>;
 export type WorldRegion = z.infer<typeof WorldRegionSchema>;
 export type WorldLedger = z.infer<typeof WorldLedgerSchema>;

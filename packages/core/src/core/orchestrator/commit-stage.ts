@@ -152,6 +152,7 @@ export async function runExtractAndCommitStage(params: {
         ? {
             ...worldLedger,
             resources: snapLedger?.resources ?? worldLedger.resources,
+            readerPromises: snapLedger?.readerPromises ?? worldLedger.readerPromises,
           }
         : snapLedger;
 

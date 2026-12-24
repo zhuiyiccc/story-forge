@@ -15,6 +15,7 @@ export function createEmptyWorldLedger(): WorldLedger {
     factions: [],
     regions: [],
     resources: [],
+    readerPromises: [],
     updatedAtVolume: 0,
   };
 }
@@ -33,6 +34,7 @@ export function mergeWorldLedgerUpdate(
           ...r,
           aliases: [...(r.aliases ?? [])],
         })),
+        readerPromises: (current.readerPromises ?? []).map((p) => ({ ...p })),
       }
     : createEmptyWorldLedger();
 

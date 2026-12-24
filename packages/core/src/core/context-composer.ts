@@ -186,6 +186,9 @@ export function applyContextPinToWorldLedger(
     factions: filteredFactions,
     regions: pin.includeWorldLedger ? [...worldLedger.regions] : [],
     resources: pin.includeNumericLedger ? [...(worldLedger.resources ?? [])] : [],
+    ...(worldLedger.readerPromises
+      ? { readerPromises: worldLedger.readerPromises.map((p) => ({ ...p })) }
+      : {}),
     updatedAtVolume: worldLedger.updatedAtVolume,
   };
 }

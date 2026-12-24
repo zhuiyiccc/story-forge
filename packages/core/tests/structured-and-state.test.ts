@@ -92,6 +92,125 @@ describe("generateStructured Zod auto-repair", () => {
 
     expect(res.data).toEqual({ title: "测试", count: 3 });
     expect(res.repairAttempts).toBe(1);
+    expect(res.lastRepairMode).toBe("syntax");
+  });
+
+  it("routes pure syntax/type errors to lightweight repair and semantic superRefine errors to context-preserving repair without stacking", async () => {
+    const capturedRequests: LLMCallRequest[] = [];
+    let idx = 0;
+    const responses = [
+      // Attempt 0: semantic gate fail (banned villain "石枭")
+      '{"title": "第十三章", "villain": "石枭"}',
+      // Attempt 1 (semantic repair 1): still fails semantic gate
+      '{"title": "第十三章", "villain": "石枭"}',
+      // Attempt 2 (semantic repair 2): passes!
+      '{"title": "第十三章", "villain": "林长老"}',
+    ];
+    const recordingGateway: LLMGateway = {
+      async complete(req: LLMCallRequest): Promise<LLMCallResult> {
+        capturedRequests.push(req);
+        const content = responses[idx++] ?? "{}";
+        return {
+          content,
+          model: "mock",
+          promptTokens: 100,
+          cacheHitTokens: 80,
+          completionTokens: 40,
+          estimatedCostUsd: 0.0001,
+          durationMs: 2,
+        };
+      },
+      getUsage: () => ({
+        totalPromptTokens: 300,
+        totalCacheHitTokens: 240,
+        totalCompletionTokens: 120,
+        estimatedCostUsd: 0.0003,
+      }),
+      loadUsage: () => {},
+      setEventListener: () => {},
+    };
+
+    const SemanticSchema = z
+      .object({
+        title: z.string().min(1),
+        villain: z.string().min(1),
+      })
+      .superRefine((val, ctx) => {
+        if (val.villain === "石枭") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["villain"],
+            message: "对手石枭已退场，请从人物表另选新对手。",
+          });
+        }
+      });
+
+    const originalMessages = [
+      { role: "system" as const, content: "STATIC_WORLD_PREFIX_FOR_CACHE" },
+      { role: "user" as const, content: "可用新对手：林长老（char_lin）" },
+    ];
+
+    const semRes = await generateStructured({
+      gateway: recordingGateway,
+      role: "outliner",
+      messages: originalMessages,
+      schema: SemanticSchema,
+      schemaHint: '{"title": "string", "villain": "string"}',
+      maxRepairAttempts: 3,
+      label: "outliner:ch-13",
+    });
+
+    expect(semRes.data).toEqual({ title: "第十三章", villain: "林长老" });
+    expect(semRes.repairAttempts).toBe(2);
+    expect(semRes.lastRepairMode).toBe("semantic");
+    expect(capturedRequests).toHaveLength(3);
+
+    // Repair 1 preserves exact original messages prefix + assistant(failed) + user(gate error)
+    const repair1 = capturedRequests[1]!;
+    expect(repair1.label).toBe("outliner:ch-13:semantic-repair-1");
+    expect(repair1.messages).toHaveLength(4);
+    expect(repair1.messages[0]).toEqual(originalMessages[0]);
+    expect(repair1.messages[1]).toEqual(originalMessages[1]);
+    expect(repair1.messages[2]?.role).toBe("assistant");
+    expect(repair1.messages[3]?.content).toContain("对手石枭已退场");
+
+    // Repair 2 keeps context bounded (still length 4, does NOT stack repair 1)
+    const repair2 = capturedRequests[2]!;
+    expect(repair2.label).toBe("outliner:ch-13:semantic-repair-2");
+    expect(repair2.messages).toHaveLength(4);
+    expect(repair2.messages[0]).toEqual(originalMessages[0]);
+
+    // Contrast: pure syntax error uses lightweight 2-message fixer without original world prefix
+    const syntaxRequests: LLMCallRequest[] = [];
+    let sIdx = 0;
+    const syntaxResponses = ['{"title": "第十三章", broken json', '{"title": "第十三章", "villain": "林长老"}'];
+    const syntaxGateway: LLMGateway = {
+      ...recordingGateway,
+      async complete(req: LLMCallRequest): Promise<LLMCallResult> {
+        syntaxRequests.push(req);
+        return {
+          content: syntaxResponses[sIdx++] ?? "{}",
+          model: "mock",
+          promptTokens: 50,
+          cacheHitTokens: 0,
+          completionTokens: 20,
+          estimatedCostUsd: 0.0001,
+          durationMs: 2,
+        };
+      },
+    };
+    const synRes = await generateStructured({
+      gateway: syntaxGateway,
+      role: "outliner",
+      messages: originalMessages,
+      schema: SemanticSchema,
+      schemaHint: '{"title": "string", "villain": "string"}',
+      label: "outliner:ch-14",
+    });
+    expect(synRes.lastRepairMode).toBe("syntax");
+    expect(syntaxRequests[1]?.label).toBe("outliner:ch-14:syntax-repair-1");
+    expect(syntaxRequests[1]?.messages).toHaveLength(2);
+    expect(syntaxRequests[1]?.messages[0]?.content).not.toContain("STATIC_WORLD_PREFIX_FOR_CACHE");
   });
 
   it("strips null optional fields on first pass and hardens Archivist/Outliner/Critic/StyleReference schemas", async () => {

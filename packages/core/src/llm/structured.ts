@@ -15,14 +15,24 @@ export interface StructuredGenerateOptions<T> {
   schemaHint: string;
   maxRepairAttempts?: number;
   maxTokensOverride?: number;
+  /**
+   * When true (default), semantic gate errors (`superRefine` custom issues) reuse
+   * the original conversation prefix (benefiting from prompt prefix cache) so the
+   * model can see full characters/outline/prior context while fixing story gates,
+   * whereas pure JSON syntax/type errors use the lightweight context-free fixer.
+   */
+  preserveContextOnSemanticError?: boolean;
   label?: string;
 }
+
+export type StructuredRepairMode = "syntax" | "semantic";
 
 export interface StructuredGenerateResult<T> {
   data: T;
   rawContent: string;
   reasoningContent?: string;
   repairAttempts: number;
+  lastRepairMode?: StructuredRepairMode;
   lastCall: LLMCallResult;
 }
 
@@ -74,6 +84,7 @@ export async function generateStructured<T>(
   options: StructuredGenerateOptions<T>,
 ): Promise<StructuredGenerateResult<T>> {
   const maxRepairAttempts = options.maxRepairAttempts ?? 2;
+  const preserveContextOnSemanticError = options.preserveContextOnSemanticError ?? true;
 
   let callResult = await options.gateway.complete({
     role: options.role,
@@ -85,9 +96,11 @@ export async function generateStructured<T>(
 
   let lastErrorText = "";
   let rawText = callResult.content;
+  let lastRepairMode: StructuredRepairMode | undefined;
 
   for (let repairAttempt = 0; repairAttempt <= maxRepairAttempts; repairAttempt++) {
     const jsonCandidate = extractJsonText(rawText);
+    let hasSemanticGateError = false;
     try {
       const parsedJson: unknown = JSON.parse(jsonCandidate);
       const sanitizedJson = stripNullObjectProperties(parsedJson);
@@ -98,9 +111,11 @@ export async function generateStructured<T>(
           rawContent: rawText,
           reasoningContent: callResult.reasoningContent,
           repairAttempts: repairAttempt,
+          ...(lastRepairMode ? { lastRepairMode } : {}),
           lastCall: callResult,
         };
       }
+      hasSemanticGateError = parsed.error.issues.some((issue) => issue.code === "custom");
       lastErrorText = `Zod Schema 校验失败：\n${formatZodError(parsed.error)}`;
     } catch (err) {
       lastErrorText = `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`;
@@ -112,36 +127,56 @@ export async function generateStructured<T>(
       );
     }
 
-    const repairMessages: ChatMessage[] = [
-      {
-        role: "system",
-        content:
-          "你是一个严格的 JSON 修复器与状态门禁执行器。根据报错信息修正给定 JSON 的语法、字段类型以及状态机门禁违规（如更换被冷却锁禁用的破局手段、落实超限反派退场或修正关键数值越界），仅输出合法的纯 JSON 对象，禁止输出任何解释、注释或 Markdown 代码块。",
-      },
-      {
-        role: "user",
-        content: [
-          "【期望 JSON 结构说明】",
-          options.schemaHint,
-          "",
-          "【校验错误明细（必须逐条彻底满足）】",
-          lastErrorText,
-          "",
-          "【待修复的原始输出】",
-          rawText,
-          "",
-          "请严格修复上述所有校验与门禁错误，仅输出合法纯 JSON：",
-        ].join("\n"),
-      },
-    ];
+    const useSemanticRepair = preserveContextOnSemanticError && hasSemanticGateError;
+    lastRepairMode = useSemanticRepair ? "semantic" : "syntax";
+
+    const repairMessages: ChatMessage[] = useSemanticRepair
+      ? [
+          ...options.messages,
+          {
+            role: "assistant",
+            content: rawText,
+          },
+          {
+            role: "user",
+            content: [
+              "你刚才输出的 JSON 触发了状态机语义门禁校验失败。请结合上方完整的世界观、人物档案、卷纲与前情上下文直接修正并重新输出完整 JSON（仅输出合法纯 JSON 对象，禁止解释、注释或 Markdown 代码块）：",
+              "",
+              "【门禁报错明细（必须逐条彻底满足）】",
+              lastErrorText,
+            ].join("\n"),
+          },
+        ]
+      : [
+          {
+            role: "system",
+            content:
+              "你是一个严格的 JSON 修复器。根据报错信息修正给定 JSON 的语法、字段类型或缺失字段，仅输出合法的纯 JSON 对象，禁止输出任何解释、注释或 Markdown 代码块。",
+          },
+          {
+            role: "user",
+            content: [
+              "【期望 JSON 结构说明】",
+              options.schemaHint,
+              "",
+              "【校验错误明细（必须逐条彻底满足）】",
+              lastErrorText,
+              "",
+              "【待修复的原始输出】",
+              rawText,
+              "",
+              "请严格修复上述所有格式与字段错误，仅输出合法纯 JSON：",
+            ].join("\n"),
+          },
+        ];
 
     callResult = await options.gateway.complete({
       role: options.role,
       messages: repairMessages,
       jsonMode: true,
-      temperatureOverride: 0.1,
+      temperatureOverride: useSemanticRepair ? 0.2 : 0.1,
       maxTokensOverride: options.maxTokensOverride,
-      label: `${options.label ?? options.role}:repair-${repairAttempt + 1}`,
+      label: `${options.label ?? options.role}:${lastRepairMode}-repair-${repairAttempt + 1}`,
     });
     rawText = callResult.content;
   }

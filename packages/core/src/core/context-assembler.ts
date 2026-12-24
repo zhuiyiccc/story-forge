@@ -39,16 +39,32 @@ export function buildStaticSystemPrefix(input: {
   narrativeMode?: NarrativeMode;
 }): string {
   const volumes = input.bookOutline.volumes;
-  const volumeOverview = volumes
-    .map((v, idx) => {
-      // For ultra-long serials (> 8 planned volumes), keep older archived volumes ultra-compact
-      // and render the latest 6 volumes in full detail so the static prefix stays lean & cacheable.
-      if (volumes.length > 8 && idx < volumes.length - 6) {
-        return `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：${v.goal}`;
-      }
-      return `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`;
-    })
-    .join("\n");
+  const volumeOverviewLines: string[] = [];
+  if (volumes.length > 16) {
+    const folded = volumes.slice(0, volumes.length - 10);
+    const firstV = folded[0]?.volumeNumber ?? 1;
+    const lastV = folded[folded.length - 1]?.volumeNumber ?? folded.length;
+    volumeOverviewLines.push(
+      `- 早期已归档卷（第${firstV}-${lastV}卷）：${folded.map((v) => `第${v.volumeNumber}卷《${v.title}》`).join(" → ")}`,
+    );
+  }
+  const visibleStartIdx = volumes.length > 16 ? volumes.length - 10 : 0;
+  for (let idx = visibleStartIdx; idx < volumes.length; idx++) {
+    const v = volumes[idx]!;
+    // For long serials (> 8 planned volumes), keep older archived volumes ultra-compact
+    // and render the latest 6 volumes in full detail so the static prefix stays O(1) & cacheable.
+    if (volumes.length > 8 && idx < volumes.length - 6) {
+      const shortGoal = v.goal.length > 60 ? `${v.goal.slice(0, 58)}…` : v.goal;
+      volumeOverviewLines.push(
+        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：${shortGoal}`,
+      );
+    } else {
+      volumeOverviewLines.push(
+        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`,
+      );
+    }
+  }
+  const volumeOverview = volumeOverviewLines.join("\n");
 
   const styleReferenceBlock = formatStyleReferenceForPrompt(input.styleReference);
 
@@ -89,15 +105,38 @@ export function buildVolumeContextMessage(input: {
   volumeOutline: VolumeOutline;
   volumeSummaries: VolumeSummary[];
   sagaSummaries?: SagaSummary[];
+  /** Optional for backward compatibility; core chapter roles omit this here and render it once in dynamicCtx to keep volumeMsg cache-stable. */
   worldLedger?: WorldLedger | null;
-  /** When set (e.g. for Writer), trims the full-volume sketch list to a local ±1 chapter window to reduce prompt crowding. */
+  /** When set, trims the full-volume sketch list to a local sliding window around this chapter to reduce prompt crowding & spoiler drift. */
   focusChapterNumber?: number;
+  /** Number of preceding chapter sketches to include when `focusChapterNumber` is set (default 1). */
+  sketchWindowBefore?: number;
+  /** Number of following chapter sketches to include when `focusChapterNumber` is set (default 1). */
+  sketchWindowAfter?: number;
+  /** When true (e.g. for Outliner), retains all volume milestones even when sketches are windowed. */
+  keepAllMilestones?: boolean;
 }): string {
   const parts: string[] = [];
 
   if (input.sagaSummaries && input.sagaSummaries.length > 0) {
+    const sagas = input.sagaSummaries;
+    if (sagas.length > 3) {
+      const olderSagas = sagas.slice(0, sagas.length - 3);
+      parts.push("【远古篇章极简索引（超长篇金字塔压缩）】");
+      for (const s of olderSagas) {
+        const changes =
+          s.permanentWorldChanges.length > 0
+            ? `｜永久格局：${s.permanentWorldChanges.slice(0, 2).join("；")}`
+            : "";
+        parts.push(
+          `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷）${changes}`,
+        );
+      }
+      parts.push("");
+    }
+    const recentSagas = sagas.slice(-3);
     parts.push("【历史大篇章大事纪（压缩长程记忆）】");
-    for (const s of input.sagaSummaries) {
+    for (const s of recentSagas) {
       parts.push(
         `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷 / 第${s.chapterRange[0]}-${s.chapterRange[1]}章）：${s.summary}`,
       );
@@ -148,13 +187,15 @@ export function buildVolumeContextMessage(input: {
   parts.push(`核心矛盾：${input.volumeOutline.mainConflict}`);
   const focusChapter = input.focusChapterNumber;
   const visibleMilestones =
-    focusChapter !== undefined
+    focusChapter !== undefined && !input.keepAllMilestones
       ? input.volumeOutline.milestones.filter(
           (m) => m.targetChapter >= focusChapter - 1 && m.targetChapter <= focusChapter + 4,
         )
       : input.volumeOutline.milestones;
   if (visibleMilestones.length > 0) {
-    parts.push(focusChapter !== undefined ? "近期关键里程碑：" : "关键里程碑：");
+    parts.push(
+      focusChapter !== undefined && !input.keepAllMilestones ? "近期关键里程碑：" : "关键里程碑：",
+    );
     for (const m of visibleMilestones) {
       const fsText =
         m.mustResolveForeshadowing.length > 0
@@ -163,10 +204,14 @@ export function buildVolumeContextMessage(input: {
       parts.push(`- 约第${m.targetChapter}章：${m.event}${fsText}`);
     }
   }
+  const winBefore = Math.max(0, input.sketchWindowBefore ?? 1);
+  const winAfter = Math.max(0, input.sketchWindowAfter ?? 1);
   const visibleSketches =
     focusChapter !== undefined
       ? input.volumeOutline.chapterSketches.filter(
-          (sk) => sk.chapterNumber >= focusChapter - 1 && sk.chapterNumber <= focusChapter + 1,
+          (sk) =>
+            sk.chapterNumber >= focusChapter - winBefore &&
+            sk.chapterNumber <= focusChapter + winAfter,
         )
       : input.volumeOutline.chapterSketches;
   if (visibleSketches.length > 0) {
@@ -181,9 +226,16 @@ export function buildVolumeContextMessage(input: {
   return parts.join("\n");
 }
 
+export interface FormatFeaturedCharactersOptions {
+  audience?: "outliner" | "writer" | "critic";
+  /** Characters directly involved in the current chapter sketch/beats; secondary candidates in large Outliner casts use compact cards. */
+  primaryRefs?: string[];
+}
+
 export function formatFeaturedCharacters(
   allCharacters: CharacterState[],
   featuredNamesOrIds: string[],
+  options?: FormatFeaturedCharactersOptions,
 ): string {
   const targetSet = new Set(featuredNamesOrIds.map((s) => s.trim()));
   let selected = allCharacters.filter(
@@ -196,6 +248,22 @@ export function formatFeaturedCharacters(
     selected = allCharacters.filter((c) => c.role === "protagonist" || c.role === "major").slice(0, 6);
   }
 
+  const audience = options?.audience;
+  const isWriter = audience === "writer";
+  const primarySet = new Set(
+    (options?.primaryRefs ?? []).map((s) => s.trim()).filter(Boolean),
+  );
+  const useTieredOutlinerCards =
+    audience === "outliner" && selected.length > 6 && primarySet.size > 0;
+  const isPrimaryChar = (c: CharacterState) =>
+    c.role === "protagonist" ||
+    primarySet.has(c.id) ||
+    primarySet.has(c.name) ||
+    c.aliases.some((a) => primarySet.has(a));
+
+  const maxInv = isWriter ? 12 : 18;
+  const maxKnown = isWriter ? 6 : 10;
+
   return selected
     .map((c) => {
       const genderLabel =
@@ -205,8 +273,24 @@ export function formatFeaturedCharacters(
         c.role === "antagonist"
           ? ` | 反派阶位: ${c.antagonistTier ?? "elite"} | 已挫败: ${c.defeatCount ?? 0}次 | 退场状态: ${c.antagonistLifecycle ?? "active"}`
           : "";
+      const header = `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role}${factionTag}${antagTag} | 状态: ${c.status} | 位置: ${c.location})`;
+
+      if (useTieredOutlinerCards && !isPrimaryChar(c)) {
+        const compactLines = [
+          header,
+          `  性格与声线：${c.personalityCore}｜${c.speechStyle}｜目标：${c.currentGoal}`,
+        ];
+        if (c.coreFacts && c.coreFacts.length > 0) {
+          const cleanImmutableCore = c.coreFacts.filter((f) => !isTransientStateFact(f));
+          if (cleanImmutableCore.length > 0) {
+            compactLines.push(`  恒定事实：${cleanImmutableCore.join("；")}`);
+          }
+        }
+        return compactLines.join("\n");
+      }
+
       const lines = [
-        `• ${c.name} (id: ${c.id} | 性别: ${genderLabel} | 角色: ${c.role}${factionTag}${antagTag} | 状态: ${c.status} | 位置: ${c.location})`,
+        header,
         `  性格核心：${c.personalityCore}`,
         `  说话声线：${c.speechStyle}`,
         `  台词范例：${c.voiceSamples.map((s) => `「${s}」`).join(" / ")}`,
@@ -215,7 +299,7 @@ export function formatFeaturedCharacters(
       if (c.inventory.length > 0) {
         const activeInv = c.inventory
           .filter((item) => !/(?:已交出|已丢弃|已掰断|已销毁|已退还|已注销)/.test(item))
-          .slice(-18);
+          .slice(-maxInv);
         if (activeInv.length > 0) {
           lines.push(`  随身关键物：${activeInv.join("、")}`);
         }
@@ -223,19 +307,17 @@ export function formatFeaturedCharacters(
       if (c.coreFacts && c.coreFacts.length > 0) {
         const cleanImmutableCore = c.coreFacts.filter((f) => !isTransientStateFact(f));
         if (cleanImmutableCore.length > 0) {
-          lines.push(`  核心恒定事实（永久锁定，严禁遗忘或前后矛盾）：${cleanImmutableCore.join("；")}`);
+          lines.push(`  核心恒定事实（永久锁定）：${cleanImmutableCore.join("；")}`);
         }
       }
       if (c.knownFacts.length > 0) {
-        lines.push(
-          `  角色后台认知边界（未列入者该角色严禁提前知晓；重要提醒：读者看不见此后台卡片！若某条旧事/隐情尚未在前文正文中向读者讲明，角色首次提及它时必须顺带点清前因来路，严禁没头没脑甩半截黑话）：${c.knownFacts.slice(-12).join("；")}`,
-        );
+        lines.push(`  已知近期动态：${c.knownFacts.slice(-maxKnown).join("；")}`);
       }
       const relEntries = Object.entries(c.relationships);
       if (relEntries.length > 0) {
         lines.push(
           `  关键关系：${relEntries
-            .slice(0, 8)
+            .slice(0, isWriter ? 6 : 8)
             .map(([k, v]) => `${k}=${v}`)
             .join("；")}`,
         );
@@ -250,6 +332,8 @@ export function formatDynamicChapterContext(input: {
   timeline: TimelineState;
   characters: CharacterState[];
   featuredNamesOrIds: string[];
+  /** Optional subset of core characters directly in focus for Outliner tiered card rendering. */
+  primaryCharacterRefs?: string[];
   relevantForeshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
@@ -265,6 +349,30 @@ export function formatDynamicChapterContext(input: {
   const isWriter = input.audience === "writer";
   const sections: string[] = [];
 
+  // Resolve exact active entity references (character names/aliases/locations/factions + beat locations)
+  const featuredRefSet = new Set(input.featuredNamesOrIds.map((s) => s.trim()));
+  const activeFeaturedChars = input.characters.filter(
+    (c) =>
+      featuredRefSet.has(c.id) ||
+      featuredRefSet.has(c.name) ||
+      c.aliases.some((a) => featuredRefSet.has(a)),
+  );
+  const entityRefs = Array.from(
+    new Set(
+      [
+        ...activeFeaturedChars.flatMap((c) => [
+          c.name,
+          ...c.aliases,
+          c.faction ?? "",
+          c.location,
+        ]),
+        ...(input.beats ? input.beats.beats.map((b) => b.sceneLocation) : []),
+      ]
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2),
+    ),
+  );
+
   if (input.directorDirectivesText?.trim()) {
     sections.push(`【人类导演指令（最高优先级，必须落实）】\n${input.directorDirectivesText.trim()}`);
   }
@@ -273,8 +381,37 @@ export function formatDynamicChapterContext(input: {
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,
   );
 
+  // Render live WorldLedger (factions/regions/stage) ONCE here without duplicating resources
+  const worldLedgerText = formatWorldLedgerForPrompt(input.worldLedger, {
+    includeResources: false,
+    maxFactions: isWriter ? 8 : 14,
+    maxRegions: isWriter ? 6 : 10,
+    focusNames: entityRefs,
+  });
+  if (worldLedgerText) {
+    sections.push(`【当前世界局势与势力格局】\n${worldLedgerText}`);
+  }
+
+  // Bound numeric resources to <= 12 focused/recent entries while always retaining plannedLedgerDeltas targets
+  const rawResources = input.worldLedger?.resources ?? [];
+  const plannedKeys = new Set((input.beats?.plannedLedgerDeltas ?? []).map((d) => d.key));
+  const boundedResources =
+    rawResources.length <= 12
+      ? rawResources
+      : [...rawResources]
+          .sort((a, b) => {
+            const aPlan = plannedKeys.has(a.key) ? 1 : 0;
+            const bPlan = plannedKeys.has(b.key) ? 1 : 0;
+            if (aPlan !== bPlan) return bPlan - aPlan;
+            const aOwn = entityRefs.some((ref) => a.owner === ref || a.label.includes(ref)) ? 1 : 0;
+            const bOwn = entityRefs.some((ref) => b.owner === ref || b.label.includes(ref)) ? 1 : 0;
+            if (aOwn !== bOwn) return bOwn - aOwn;
+            return (b.lastUpdatedChapter ?? 0) - (a.lastUpdatedChapter ?? 0);
+          })
+          .slice(0, 12);
+
   const numericLedgerBlock = formatNumericLedgerForPrompt(
-    input.worldLedger?.resources ?? [],
+    boundedResources,
     input.beats?.plannedLedgerDeltas,
     input.chapterNumber,
   );
@@ -297,7 +434,8 @@ export function formatDynamicChapterContext(input: {
   const selectedCanonical = selectRelevantCanonicalFacts({
     facts: input.canonicalFacts ?? [],
     queryTexts: factQueryTexts,
-    maxTotal: isWriter ? 18 : 40,
+    entityRefs,
+    maxTotal: isWriter ? 16 : 36,
   });
   if (selectedCanonical.length > 0) {
     sections.push(
@@ -313,14 +451,28 @@ export function formatDynamicChapterContext(input: {
     );
   }
 
-  sections.push("【出场角色当前档案与声线（最小必要注入）】");
-  sections.push(formatFeaturedCharacters(input.characters, input.featuredNamesOrIds));
+  sections.push(
+    "【出场角色当前档案与声线（注：未列入「已知近期动态」的情报该角色严禁提前知晓；读者看不见此后台卡片，首次提及前因须用白话点清）】",
+  );
+  sections.push(
+    formatFeaturedCharacters(input.characters, input.featuredNamesOrIds, {
+      audience: input.audience,
+      primaryRefs: input.primaryCharacterRefs,
+    }),
+  );
 
-  if (input.relevantForeshadowing.length > 0) {
+  const visibleForeshadowing = isWriter
+    ? input.relevantForeshadowing.slice(0, 10)
+    : input.relevantForeshadowing;
+  if (visibleForeshadowing.length > 0) {
     sections.push("【相关未回收伏笔】");
-    for (const fs of input.relevantForeshadowing) {
+    for (const fs of visibleForeshadowing) {
+      const recentClues = fs.clues.slice(-3);
+      const omittedCount = fs.clues.length - recentClues.length;
+      const clueText =
+        recentClues.join("；") + (omittedCount > 0 ? `（另省去更早 ${omittedCount} 条旧线索）` : "");
       sections.push(
-        `- [${fs.id}]（第${fs.plantedChapter}章埋设，状态=${fs.status}）：${fs.summary}｜线索：${fs.clues.join("；")}`,
+        `- [${fs.id}]（第${fs.plantedChapter}章埋设，状态=${fs.status}）：${fs.summary}｜线索：${clueText}`,
       );
     }
   }
@@ -332,10 +484,13 @@ export function formatDynamicChapterContext(input: {
     }
   }
 
-  if (input.recentSummaries.length > 0) {
+  const visibleSummaries = isWriter ? input.recentSummaries.slice(-4) : input.recentSummaries;
+  if (visibleSummaries.length > 0) {
     sections.push("【最近章节紧凑摘要】");
-    for (const s of input.recentSummaries) {
-      const endStateTag = s.endingState ? `｜章末现场：${s.endingState}` : "";
+    for (let idx = 0; idx < visibleSummaries.length; idx++) {
+      const s = visibleSummaries[idx]!;
+      const keepEndState = !isWriter || idx >= visibleSummaries.length - 2;
+      const endStateTag = keepEndState && s.endingState ? `｜章末现场：${s.endingState}` : "";
       if (isWriter) {
         sections.push(`- 第${s.chapterNumber}章《${s.title}》：${s.summary}${endStateTag}`);
       } else {

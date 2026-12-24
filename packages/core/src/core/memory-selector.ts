@@ -160,10 +160,47 @@ export function selectActiveCharactersForContext(input: SelectCharactersInput): 
 export interface SelectCanonicalFactsInput {
   facts: CanonicalFact[];
   queryTexts?: string[];
+  /** Exact entity names/aliases/locations/factions active in this chapter for high-precision recall. */
+  entityRefs?: string[];
   maxPinned?: number;
   maxMatched?: number;
   maxRecent?: number;
   maxTotal?: number;
+}
+
+function normalizeEntityRefs(refs?: string[]): string[] {
+  if (!refs || refs.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of refs) {
+    const clean = raw.trim().toLowerCase();
+    if (clean.length >= 2 && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function scoreExactEntityMatch(
+  corpus: string,
+  explicitEntities: string[] | undefined,
+  entityRefs: string[],
+): number {
+  if (entityRefs.length === 0) return 0;
+  const lowerCorpus = corpus.toLowerCase();
+  const explicitSet = new Set(
+    (explicitEntities ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean),
+  );
+  let score = 0;
+  for (const ref of entityRefs) {
+    if (explicitSet.has(ref)) {
+      score += 16;
+    } else if (lowerCorpus.includes(ref)) {
+      score += 10;
+    }
+  }
+  return score;
 }
 
 /**
@@ -198,15 +235,18 @@ export function selectRelevantCanonicalFacts(
     chosen.set(f.id, f);
   }
 
-  // 2. Relevance-matched non-pinned facts
+  // 2. Relevance-matched non-pinned facts (exact entity matches strongly prioritized over fuzzy bigrams)
   const tokens = extractSearchTokens(input.queryTexts ?? []);
-  if (tokens.length > 0) {
+  const entityRefs = normalizeEntityRefs(input.entityRefs);
+  if (tokens.length > 0 || entityRefs.length > 0) {
     const scored = active
       .filter((f) => !chosen.has(f.id))
       .map((f) => {
         const corpus = `${f.fact} ${(f.entities ?? []).join(" ")}`;
+        const entityBoost = scoreExactEntityMatch(corpus, f.entities, entityRefs);
+        const tokenScore = scoreTextOverlap(corpus, tokens);
         const bonus = f.category === "rule" || f.category === "identity" ? 1 : 0;
-        return { fact: f, score: scoreTextOverlap(corpus, tokens) + bonus };
+        return { fact: f, score: entityBoost + tokenScore + bonus };
       })
       .filter((x) => x.score > 1)
       .sort((a, b) => b.score - a.score || b.fact.sourceChapter - a.fact.sourceChapter)
@@ -239,6 +279,8 @@ export interface SelectForeshadowingInput {
   foreshadowing: ForeshadowingItem[];
   currentVolume: number;
   queryTexts?: string[];
+  /** Exact entity names/aliases/locations active in this chapter to pull back relevant long-range debts. */
+  entityRefs?: string[];
   maxItems?: number;
 }
 
@@ -255,6 +297,7 @@ export function selectRelevantForeshadowing(
   if (open.length <= maxItems) return open;
 
   const tokens = extractSearchTokens(input.queryTexts ?? []);
+  const entityRefs = normalizeEntityRefs(input.entityRefs);
   const scored = open.map((f) => {
     let score = 0;
     if (f.targetResolveVolume !== undefined) {
@@ -264,6 +307,7 @@ export function selectRelevantForeshadowing(
     }
     if (f.status === "hinted") score += 20;
     const corpus = `${f.summary} ${f.clues.join(" ")}`;
+    score += scoreExactEntityMatch(corpus, undefined, entityRefs) * 4;
     score += scoreTextOverlap(corpus, tokens) * 15;
     // Mild recency tie-breaker
     score += Math.min(25, f.plantedChapter * 0.05);

@@ -35,7 +35,9 @@ export {
 export {
   buildOutlinerGateSchema,
   buildPacingAndContinuityDirectives,
+  buildSketchAndMilestoneGuard,
   computeCooldownLockedResolutionTypes,
+  detectTitleBeatsNumericConflict,
   formatSelectedBakeoffDirective,
   generateChapterBeats,
   inferResolutionTypeFromSummary,

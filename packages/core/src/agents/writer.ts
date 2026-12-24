@@ -98,7 +98,6 @@ export async function draftChapter(
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
-    worldLedger: input.worldLedger,
     focusChapterNumber: input.beats.chapterNumber,
   });
 
@@ -165,7 +164,6 @@ export async function reviseChapter(
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
-    worldLedger: input.worldLedger,
     focusChapterNumber: input.beats.chapterNumber,
   });
 

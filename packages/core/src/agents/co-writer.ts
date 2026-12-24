@@ -186,7 +186,9 @@ export async function continueWritingWithContext(
         volumeOutline: input.volumeOutline,
         volumeSummaries: input.volumeSummaries,
         sagaSummaries: input.sagaSummaries,
-        worldLedger: effectiveLedger,
+        focusChapterNumber: input.chapterNumber,
+        sketchWindowBefore: 1,
+        sketchWindowAfter: 1,
       })
     : "";
 
@@ -203,6 +205,7 @@ export async function continueWritingWithContext(
     beats: input.beats ?? undefined,
     worldLedger: effectiveLedger,
     directorDirectivesText: mergedDirector,
+    audience: "writer",
   });
 
   const modeSpec = CONTINUE_MODE_GUIDE[input.mode];

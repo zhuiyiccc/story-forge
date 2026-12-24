@@ -90,8 +90,8 @@ export const INITIAL_BUNDLE_HINT = `{
       "speechStyle": "具体说话风格、句长与口吻特征",
       "voiceSamples": ["极有辨识度的示范台词1", "示范台词2"],
       "currentGoal": "初始目标",
-      "inventory": ["关键随身物"],
-      "knownFacts": ["开局已知的关键事实"],
+      "inventory": ["仅填第1章开篇前已随身携带的初始物品（严禁提前写入第1-3章才会获得的新道具或觉醒后数量）"],
+      "knownFacts": ["仅填第1章第一句开篇前该角色已知的事实（严禁提前写入第1-3章才发生的剧情结果）"],
       "relationships": { "char_yyy": "关系简述" },
       "lastAppearedChapter": 0
     }
@@ -281,7 +281,7 @@ export async function generateInitialProjectBundle(
     "",
     `要求：`,
     `1. 第一卷覆盖第 1 至第 ${vol1End} 章，生成全部 ${vol1End} 条 chapterSketches，相邻章因果紧咬、冲突模式多样，前 3 章内完成首次明确破局回报。`,
-    `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples。`,
+    `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples；所有初始角色的 inventory、knownFacts 与 location 必须严格定格在第 1 章开篇之前（lastAppearedChapter 统一为 0），严禁把第 1–3 章才会发生的事件或获得的道具提前写进初始设定卡。`,
     `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldState（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
     "",
     "请严格输出符合以下结构的纯 JSON：",
@@ -330,6 +330,10 @@ export async function generateInitialProjectBundle(
               chapterNumber: idx + 1,
             })),
     },
+    initialCharacters: result.data.initialCharacters.map((c) => ({
+      ...c,
+      lastAppearedChapter: 0,
+    })),
   };
 
   return {

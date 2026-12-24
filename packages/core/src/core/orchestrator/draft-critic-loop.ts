@@ -24,6 +24,7 @@ import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
 import { draftChapter, reviseChapter } from "../../agents/writer.js";
 import { reviewChapter } from "../../agents/critic.js";
+import { checkChapterConsistency } from "../../quality/consistency-checker.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords } from "../../quality/text-utils.js";
 import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
@@ -333,9 +334,20 @@ export async function runDraftLintCriticStage(params: {
       continue;
     }
 
-    // 5. Critic LLM Review
+    // 5. Critic LLM Review (fed with 0-token consistency pre-check cues when anomalies are found)
     await persistStage(chapterNumber, "CRITIC", completedChapters, attempt);
     emit({ type: "stage_started", chapterNumber, stage: "CRITIC", attempt: attemptsUsed });
+    const consistencyReport = checkChapterConsistency({
+      chapterNumber,
+      body: draftBody,
+      characters,
+      worldLedger,
+      canonicalFacts,
+      foreshadowing: relevantForeshadowing,
+      stateAsOfChapter: Math.max(0, chapterNumber - 1),
+      chapterVolumeNumber: volumeOutline.volumeNumber,
+      usedHistoricalSnapshot: true,
+    });
     const reviewed = await reviewChapter({
       gateway,
       worldBible,
@@ -357,6 +369,7 @@ export async function runDraftLintCriticStage(params: {
       historyHits,
       draftBody,
       lintReport,
+      consistencyReport,
       narrativeMode: config.style.narrativeMode,
       closingContext,
       directorDirectivesText,

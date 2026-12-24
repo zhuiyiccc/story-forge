@@ -30,6 +30,7 @@ import {
 } from "../core/closing-mode.js";
 import { formatNarrativeModeRoleDirective } from "../core/narrative-mode.js";
 import { CRITIC_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+import type { ConsistencyCheckReport } from "../quality/consistency-checker.js";
 import { splitParagraphs } from "../quality/text-utils.js";
 
 function buildCriticReviewHint(mode?: NarrativeMode): string {
@@ -107,6 +108,8 @@ export interface ReviewChapterInput {
   historyHits?: HistorySearchHit[];
   draftBody: string;
   lintReport: StyleLintReport;
+  /** Optional 0-token deterministic consistency pre-check report; only injected when issues are detected. */
+  consistencyReport?: ConsistencyCheckReport;
   narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
@@ -128,7 +131,9 @@ export async function reviewChapter(
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
-    worldLedger: input.worldLedger,
+    focusChapterNumber: input.beats.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 1,
   });
 
   const dynamicCtx = formatDynamicChapterContext({
@@ -144,6 +149,7 @@ export async function reviewChapter(
     beats: input.beats,
     worldLedger: input.worldLedger,
     directorDirectivesText: input.directorDirectivesText,
+    audience: "critic",
   });
 
   const numberedDraft = splitParagraphs(input.draftBody)
@@ -160,6 +166,20 @@ export async function reviewChapter(
           )
           .join("\n")
       : "无自动 Linter 告警";
+
+  const consistencyPrecheckBlock =
+    input.consistencyReport && input.consistencyReport.issues.length > 0
+      ? [
+          "",
+          `【0-Token 设定一致性预检线索（共检出 ${input.consistencyReport.issues.length} 条可疑冲突，请逐条核实；仍须独立通读全文盲测）】`,
+          ...input.consistencyReport.issues
+            .slice(0, 10)
+            .map(
+              (iss) =>
+                `- [${iss.severity}/${iss.code}] P${iss.paragraphIndex} (${iss.entityName}) ${iss.detail}｜片段：「${iss.snippet}」`,
+            ),
+        ].join("\n")
+      : "";
 
   const closingDirective = input.closingContext
     ? formatClosingModeDirective(input.closingContext, "critic")
@@ -183,6 +203,7 @@ export async function reviewChapter(
           "",
           `【0 Token StyleLinter 扫描报告（得分 ${input.lintReport.score}/100，判定 ${input.lintReport.verdict}）】`,
           lintSummary,
+          ...(consistencyPrecheckBlock ? [consistencyPrecheckBlock] : []),
           "",
           "================ 待审稿件（按段落号 [P0], [P1]... 标注） ================",
           numberedDraft,

@@ -847,7 +847,9 @@ export function assembleTransparentContextPreview(
         volumeOutline: input.volumeOutline,
         volumeSummaries: input.volumeSummaries,
         sagaSummaries: input.sagaSummaries,
-        worldLedger: effectiveLedger,
+        focusChapterNumber: input.targetChapter,
+        sketchWindowBefore: 1,
+        sketchWindowAfter: 1,
       })
     : "";
 
@@ -863,6 +865,7 @@ export function assembleTransparentContextPreview(
     beats: input.beats ?? undefined,
     worldLedger: effectiveLedger,
     directorDirectivesText: mergedDirectorText,
+    audience: "writer",
   });
 
   const combinedPromptPreview = [staticPrefix, volumeMsg, dynamicMsg]
@@ -885,5 +888,170 @@ export function assembleTransparentContextPreview(
     },
     pinConfig: pin,
     combinedPromptPreview,
+  };
+}
+
+export interface RoleContextBudgetReport {
+  role: "outliner" | "writer" | "critic";
+  softTokenCeiling: number;
+  staticPrefixChars: number;
+  volumeMsgChars: number;
+  dynamicCtxChars: number;
+  totalChars: number;
+  estimatedTokens: number;
+  withinSoftCeiling: boolean;
+  warning?: string;
+}
+
+export interface MeasureRoleContextBudgetInput {
+  chapterNumber: number;
+  worldBible: string;
+  styleGuide: string;
+  styleReference?: StyleReferenceProfile | null;
+  bookOutline: BookOutline;
+  volumeOutline: VolumeOutline;
+  volumeSummaries: VolumeSummary[];
+  sagaSummaries?: SagaSummary[];
+  worldLedger?: WorldLedger | null;
+  timeline: TimelineState;
+  characters: CharacterState[];
+  foreshadowing: ForeshadowingItem[];
+  canonicalFacts: CanonicalFact[];
+  recentSummaries: ChapterSummary[];
+  previousChapterTail?: string;
+  beats?: ChapterBeats | null;
+  draftChars?: number;
+  narrativeMode?: NarrativeMode;
+}
+
+/**
+ * Read-only observability helper measuring the exact writing-first context size & soft budget
+ * compliance for Outliner, Writer, and Critic without mutating or truncating prose lifeblood.
+ */
+export function measureRoleContextBudget(
+  input: MeasureRoleContextBudgetInput,
+): Record<"outliner" | "writer" | "critic", RoleContextBudgetReport> {
+  const staticPrefix = buildStaticSystemPrefix({
+    roleInstruction: "x".repeat(900),
+    worldBible: input.worldBible,
+    styleGuide: input.styleGuide,
+    styleReference: input.styleReference,
+    bookOutline: input.bookOutline,
+    narrativeMode: input.narrativeMode,
+  });
+
+  const sketch = input.volumeOutline.chapterSketches.find(
+    (sk) => sk.chapterNumber === input.chapterNumber,
+  );
+  const focusText = `${sketch?.workingTitle ?? ""} ${sketch?.summary ?? ""} ${input.previousChapterTail ?? ""}`;
+  const outlinerCast = input.characters.slice(0, 12);
+  const primaryRefs = outlinerCast
+    .filter(
+      (c) =>
+        c.role === "protagonist" ||
+        (c.name.length >= 2 && focusText.includes(c.name)) ||
+        c.aliases.some((a) => a.length >= 2 && focusText.includes(a)),
+    )
+    .map((c) => c.id);
+  const featured = input.beats?.featuredCharacters?.length
+    ? input.beats.featuredCharacters
+    : primaryRefs.length > 0
+      ? primaryRefs
+      : outlinerCast.slice(0, 5).map((c) => c.id);
+
+  const volOutliner = buildVolumeContextMessage({
+    volumeOutline: input.volumeOutline,
+    volumeSummaries: input.volumeSummaries,
+    sagaSummaries: input.sagaSummaries,
+    focusChapterNumber: input.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 3,
+    keepAllMilestones: true,
+  });
+  const dynOutliner = formatDynamicChapterContext({
+    chapterNumber: input.chapterNumber,
+    timeline: input.timeline,
+    characters: input.characters,
+    featuredNamesOrIds: outlinerCast.map((c) => c.id),
+    primaryCharacterRefs: primaryRefs,
+    relevantForeshadowing: input.foreshadowing.slice(0, 16),
+    canonicalFacts: input.canonicalFacts,
+    recentSummaries: input.recentSummaries.slice(-6),
+    previousChapterTail: input.previousChapterTail,
+    worldLedger: input.worldLedger,
+    audience: "outliner",
+  });
+
+  const volWriter = buildVolumeContextMessage({
+    volumeOutline: input.volumeOutline,
+    volumeSummaries: input.volumeSummaries,
+    sagaSummaries: input.sagaSummaries,
+    focusChapterNumber: input.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 1,
+  });
+  const dynWriter = formatDynamicChapterContext({
+    chapterNumber: input.chapterNumber,
+    timeline: input.timeline,
+    characters: input.characters,
+    featuredNamesOrIds: featured,
+    relevantForeshadowing: input.foreshadowing.slice(0, 10),
+    canonicalFacts: input.canonicalFacts,
+    recentSummaries: input.recentSummaries.slice(-5),
+    previousChapterTail: input.previousChapterTail,
+    beats: input.beats ?? undefined,
+    worldLedger: input.worldLedger,
+    audience: "writer",
+  });
+
+  const dynCritic = formatDynamicChapterContext({
+    chapterNumber: input.chapterNumber,
+    timeline: input.timeline,
+    characters: input.characters,
+    featuredNamesOrIds: featured,
+    relevantForeshadowing: input.foreshadowing.slice(0, 14),
+    canonicalFacts: input.canonicalFacts,
+    recentSummaries: input.recentSummaries.slice(-5),
+    previousChapterTail: input.previousChapterTail,
+    beats: input.beats ?? undefined,
+    worldLedger: input.worldLedger,
+    audience: "critic",
+  });
+
+  const buildReport = (
+    role: "outliner" | "writer" | "critic",
+    softTokenCeiling: number,
+    volStr: string,
+    dynStr: string,
+    extraChars = 0,
+  ): RoleContextBudgetReport => {
+    const totalChars = staticPrefix.length + volStr.length + dynStr.length + extraChars;
+    const estimatedTokens =
+      estimateTokens(staticPrefix) +
+      estimateTokens(volStr) +
+      estimateTokens(dynStr) +
+      Math.ceil(extraChars * 0.75);
+    const withinSoftCeiling = estimatedTokens <= softTokenCeiling;
+    return {
+      role,
+      softTokenCeiling,
+      staticPrefixChars: staticPrefix.length,
+      volumeMsgChars: volStr.length,
+      dynamicCtxChars: dynStr.length + extraChars,
+      totalChars,
+      estimatedTokens,
+      withinSoftCeiling,
+      ...(!withinSoftCeiling
+        ? {
+            warning: `${role} 估算上下文约 ${estimatedTokens} tokens，超过推荐写作舒适上限 ${softTokenCeiling} tokens`,
+          }
+        : {}),
+    };
+  };
+
+  return {
+    outliner: buildReport("outliner", 12_000, volOutliner, dynOutliner),
+    writer: buildReport("writer", 10_000, volWriter, dynWriter),
+    critic: buildReport("critic", 14_000, volWriter, dynCritic, input.draftChars ?? 2800),
   };
 }

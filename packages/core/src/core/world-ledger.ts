@@ -134,8 +134,34 @@ export function mergeWorldLedgerUpdate(
   return base;
 }
 
-export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string {
+export interface FormatWorldLedgerOptions {
+  /** Whether to include `resources` lines (default true for backward compatibility; set false when NumericLedger block is rendered separately). */
+  includeResources?: boolean;
+  maxFactions?: number;
+  maxRegions?: number;
+  maxResources?: number;
+  /** Character/faction names active in the current chapter to prioritize matching resources & factions. */
+  focusNames?: string[];
+}
+
+export function formatWorldLedgerForPrompt(
+  ledger?: WorldLedger | null,
+  options?: FormatWorldLedgerOptions,
+): string {
   if (!ledger) return "";
+  const includeResources = options?.includeResources ?? true;
+  const maxFactions = options?.maxFactions ?? 14;
+  const maxRegions = options?.maxRegions ?? 10;
+  const maxResources = options?.maxResources ?? 12;
+  const focusLower = (options?.focusNames ?? [])
+    .map((n) => n.trim().toLowerCase())
+    .filter((n) => n.length >= 2);
+  const matchesFocus = (text: string): boolean => {
+    if (focusLower.length === 0 || !text) return false;
+    const lower = text.toLowerCase();
+    return focusLower.some((f) => lower.includes(f));
+  };
+
   const lines: string[] = [];
   if (ledger.currentStage) {
     lines.push(`当前主舞台/阶段：${ledger.currentStage}`);
@@ -150,12 +176,15 @@ export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string 
   if (ledger.factions.length > 0) {
     const activeFactions = [...ledger.factions]
       .sort((a, b) => {
+        const aFocus = matchesFocus(`${a.name} ${a.territory} ${a.notes ?? ""}`) ? 1 : 0;
+        const bFocus = matchesFocus(`${b.name} ${b.territory} ${b.notes ?? ""}`) ? 1 : 0;
+        if (aFocus !== bFocus) return bFocus - aFocus;
         const aFallen = a.stance === "fallen" ? 1 : 0;
         const bFallen = b.stance === "fallen" ? 1 : 0;
         if (aFallen !== bFallen) return aFallen - bFallen;
         return b.lastUpdatedVolume - a.lastUpdatedVolume;
       })
-      .slice(0, 14);
+      .slice(0, maxFactions);
     lines.push("核心势力格局：");
     for (const f of activeFactions) {
       const meta = [f.stance, f.territory, f.powerLevel].filter(Boolean).join(" / ");
@@ -164,8 +193,18 @@ export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string 
   }
 
   if (ledger.regions.length > 0) {
+    const selectedRegions =
+      ledger.regions.length <= maxRegions
+        ? ledger.regions
+        : [...ledger.regions]
+            .sort((a, b) => {
+              const aFocus = matchesFocus(`${a.name} ${a.controller ?? ""} ${a.notes ?? ""}`) ? 1 : 0;
+              const bFocus = matchesFocus(`${b.name} ${b.controller ?? ""} ${b.notes ?? ""}`) ? 1 : 0;
+              return bFocus - aFocus;
+            })
+            .slice(0, maxRegions);
     lines.push("关键地域/版图状态：");
-    for (const r of ledger.regions.slice(-10)) {
+    for (const r of selectedRegions) {
       const meta = [r.controller ? `控制方:${r.controller}` : "", r.status]
         .filter(Boolean)
         .join(" / ");
@@ -173,9 +212,20 @@ export function formatWorldLedgerForPrompt(ledger?: WorldLedger | null): string 
     }
   }
 
-  if (ledger.resources && ledger.resources.length > 0) {
+  if (includeResources && ledger.resources && ledger.resources.length > 0) {
+    const selectedResources =
+      ledger.resources.length <= maxResources
+        ? ledger.resources
+        : [...ledger.resources]
+            .sort((a, b) => {
+              const aFocus = matchesFocus(`${a.owner ?? ""} ${a.label}`) ? 1 : 0;
+              const bFocus = matchesFocus(`${b.owner ?? ""} ${b.label}`) ? 1 : 0;
+              if (aFocus !== bFocus) return bFocus - aFocus;
+              return (b.lastUpdatedChapter ?? 0) - (a.lastUpdatedChapter ?? 0);
+            })
+            .slice(0, maxResources);
     lines.push("当前已确立的关键资源状态（仅当剧情自然涉及时保持一致）：");
-    for (const res of ledger.resources) {
+    for (const res of selectedResources) {
       lines.push(`- ${formatResourceSnapshotLine(res)}`);
     }
   }

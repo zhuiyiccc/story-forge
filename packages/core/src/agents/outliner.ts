@@ -659,7 +659,10 @@ export async function generateChapterBeats(
     volumeOutline: input.volumeOutline,
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
-    worldLedger: input.worldLedger,
+    focusChapterNumber: input.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 3,
+    keepAllMilestones: true,
   });
 
   const last5 = input.recentSummaries.slice(-5);
@@ -684,18 +687,42 @@ export async function generateChapterBeats(
     ...input.recentSummaries.slice(-3).map((s) => s.summary),
     input.directorDirectivesText ?? "",
   ];
-  const openFs = selectRelevantForeshadowing({
-    foreshadowing: input.foreshadowing,
-    currentVolume: input.volumeOutline.volumeNumber,
-    queryTexts,
-    maxItems: 16,
-  });
+  const immediateFocusCorpus = [
+    sketch?.workingTitle ?? "",
+    sketch?.summary ?? "",
+    input.previousChapterTail ?? "",
+    input.directorDirectivesText ?? "",
+  ].join(" ");
   const { detailed: activeCast } = selectActiveCharactersForContext({
     characters: input.characters,
     currentChapter: input.chapterNumber,
     queryTexts,
     dormancyWindowChapters: Math.max(30, input.config.chaptersPerVolume * 2),
     maxDetailed: 12,
+  });
+  const primaryCharacterRefs = activeCast
+    .filter(
+      (c) =>
+        c.role === "protagonist" ||
+        (c.name.length >= 2 && immediateFocusCorpus.includes(c.name)) ||
+        c.aliases.some((a) => a.length >= 2 && immediateFocusCorpus.includes(a)),
+    )
+    .map((c) => c.id);
+  const entityRefs = Array.from(
+    new Set(
+      activeCast
+        .filter((c) => primaryCharacterRefs.includes(c.id))
+        .flatMap((c) => [c.name, ...c.aliases, c.faction ?? "", c.location])
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2),
+    ),
+  );
+  const openFs = selectRelevantForeshadowing({
+    foreshadowing: input.foreshadowing,
+    currentVolume: input.volumeOutline.volumeNumber,
+    queryTexts,
+    entityRefs,
+    maxItems: 16,
   });
   const allActiveNames = activeCast.map((c) => c.id);
 
@@ -704,6 +731,7 @@ export async function generateChapterBeats(
     timeline: input.timeline,
     characters: input.characters,
     featuredNamesOrIds: allActiveNames,
+    primaryCharacterRefs,
     relevantForeshadowing: openFs,
     canonicalFacts: input.canonicalFacts,
     recentSummaries: input.recentSummaries.slice(-6),
@@ -711,6 +739,7 @@ export async function generateChapterBeats(
     historyHits: input.historyHits,
     worldLedger: input.worldLedger,
     directorDirectivesText: input.directorDirectivesText,
+    audience: "outliner",
   });
 
   const cooldownLockedResolutionTypes = computeCooldownLockedResolutionTypes(

@@ -1,5 +1,7 @@
 export type ReadingTheme = "light" | "sepia" | "dark";
 export type FontSize = "sm" | "md" | "lg";
+export type ReadingWidth = "narrow" | "standard" | "wide";
+export type ReadingLeading = "compact" | "comfortable" | "relaxed";
 export type NarrativeMode = "engaging_plot" | "high_payoff" | "literary_suspense";
 export type SerialMode = "fixed" | "ongoing";
 

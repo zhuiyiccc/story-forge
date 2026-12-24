@@ -202,10 +202,10 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   const providerKeys = Object.keys(providers);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
       {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap gap-1 rounded-xl border border-stone-200 bg-white p-1">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/90 bg-white p-2 shadow-xs">
+        <div className="flex flex-wrap gap-1">
           {[
             { id: "world" as const, label: "世界观 Bible", icon: BookMarked },
             { id: "style" as const, label: "文风规范", icon: FileText },
@@ -215,6 +215,7 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
             { id: "config" as const, label: "配置 YAML", icon: FileCode2 },
           ].map((item) => {
             const Icon = item.icon;
+            const active = tab === item.id;
             return (
               <button
                 key={item.id}
@@ -223,13 +224,13 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
                   setTab(item.id);
                   setStatusMsg(null);
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  tab === item.id
-                    ? "bg-stone-900 text-white"
-                    : "text-stone-600 hover:bg-stone-100"
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "bg-stone-900 text-amber-50 shadow-xs"
+                    : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className={`h-3.5 w-3.5 ${active ? "text-amber-300" : "text-stone-400"}`} />
                 {item.label}
               </button>
             );
@@ -241,9 +242,9 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
           >
-            <Save className="h-4 w-4" />
+            <Save className="h-3.5 w-3.5" />
             {saving ? "保存中..." : "保存修改"}
           </button>
         )}

@@ -6,6 +6,7 @@ import type {
   CharacterState,
   CriticReview,
   ForeshadowingItem,
+  ModelRoute,
   NarrativeMode,
   SagaSummary,
   StyleLintReport,
@@ -52,6 +53,8 @@ export interface DraftChapterInput {
   narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
+  /** Optional upgraded model route (e.g. for key chapters like Golden 3, milestones, or volume climax) */
+  routeOverride?: ModelRoute;
   onStreamDelta?: (delta: string, accumulated: string) => void;
 }
 
@@ -136,6 +139,7 @@ export async function draftChapter(
       },
     ],
     label: `writer:draft:ch-${input.beats.chapterNumber}`,
+    ...(input.routeOverride ? { routeOverride: input.routeOverride } : {}),
     ...(input.onStreamDelta ? { stream: true, onDelta: input.onStreamDelta } : {}),
   });
 
@@ -256,6 +260,7 @@ export async function reviseChapter(
       },
     ],
     label: `writer:revise:ch-${input.beats.chapterNumber}`,
+    ...(input.routeOverride ? { routeOverride: input.routeOverride } : {}),
     ...(input.onStreamDelta ? { stream: true, onDelta: input.onStreamDelta } : {}),
   });
 

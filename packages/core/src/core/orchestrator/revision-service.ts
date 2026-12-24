@@ -17,6 +17,7 @@ import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords, extractEntityWhitelist } from "../../quality/text-utils.js";
 import { mergeChapterStateDiff } from "../state-merger.js";
 import { applyLedgerDeltas } from "../numeric-ledger.js";
+import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
 import { resolveVolumeClosingContext } from "../closing-mode.js";
 import {
   buildResolvedSearchKeywords,
@@ -405,6 +406,13 @@ export async function executeReviseCommittedChapter(
         chapterNumber > 6
           ? await repo.searchHistory(reviseKeywords, chapterNumber - 6, 3)
           : [];
+      const chapterTier = classifyChapterTier({
+        chapterNumber,
+        volumeOutline,
+        closingContext,
+        beats,
+      });
+      const writerRoute = resolveWriterRouteForChapter(config, chapterTier.tier);
       let rewriteStreamChars = 0;
       emit({
         type: "text_stream_start",
@@ -438,6 +446,7 @@ export async function executeReviseCommittedChapter(
           narrativeMode: config.style.narrativeMode,
           closingContext,
           customRevisionFeedback: instruction,
+          routeOverride: writerRoute.routeOverride,
           onStreamDelta: (delta, accumulated) => {
             rewriteStreamChars = accumulated.length;
             emit({

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ChapterAngleBakeoffSchema,
   ChapterBeatsSchema,
   HOOK_TYPE_LABELS,
   RESOLUTION_TYPE_LABELS,
@@ -7,6 +8,7 @@ import {
   type ArcAuditReport,
   type BookOutline,
   type CanonicalFact,
+  type ChapterAngleBakeoff,
   type ChapterBeats,
   type ChapterSummary,
   type CharacterState,
@@ -31,6 +33,10 @@ import {
   buildVolumeContextMessage,
   formatDynamicChapterContext,
 } from "../core/context-assembler.js";
+import {
+  classifyChapterTier,
+  shouldRunOutlinerBakeoff,
+} from "../core/chapter-tier.js";
 import {
   formatClosingModeDirective,
   type VolumeClosingContext,
@@ -483,9 +489,46 @@ export interface GenerateBeatsInput {
   directorDirectivesText?: string;
 }
 
+const CHAPTER_ANGLE_BAKEOFF_HINT = `{
+  "options": [
+    {
+      "angleName": "方案A名称（稳健正面推进）",
+      "coreHook": "核心矛盾切入点与读者最挂念的悬念问题",
+      "spotlightIdea": "本章最具记忆点的焦点名场面构想",
+      "emotionalShift": "人物情绪流向与心理落差",
+      "endingHookIdea": "章末令人想翻下一页的具体落点",
+      "strengthsAndRisks": "优势与潜在平淡风险简评"
+    },
+    {
+      "angleName": "方案B名称（另辟蹊径/意料之外的高张力切入）",
+      "coreHook": "与方案A截然不同的矛盾角度、信息差或关系碰撞",
+      "spotlightIdea": "更有反差感或情绪爆发力的焦点场面构想",
+      "emotionalShift": "更具张力的人物情绪流向",
+      "endingHookIdea": "不同于近章套路的章末钩子落点",
+      "strengthsAndRisks": "优势与逻辑风险简评"
+    }
+  ],
+  "selectedIndex": 0,
+  "selectionReason": "站在普通读者视角，从新鲜感、焦点戏记忆点、情绪张力、章末翻页欲与前文连贯度说明为何选定该方案（0代表方案A，1代表方案B）"
+}`;
+
+export function formatSelectedBakeoffDirective(bakeoff: ChapterAngleBakeoff): string {
+  const chosen = bakeoff.options[bakeoff.selectedIndex];
+  const label = bakeoff.selectedIndex === 0 ? "方案A" : "方案B";
+  return [
+    `【双案构思竞优胜出方向（已选定 ${label}：《${chosen.angleName}》）】`,
+    `- 胜出理由：${bakeoff.selectionReason}`,
+    `- 核心悬念切入：${chosen.coreHook}`,
+    `- 焦点名场面构想：${chosen.spotlightIdea}`,
+    `- 情绪流向：${chosen.emotionalShift}`,
+    `- 章末钩子落点：${chosen.endingHookIdea}`,
+    "请以该胜出构思为主干展开本章正式 L3 细纲，同时严格遵守所有连续性、时间线、认知边界与门禁约束。",
+  ].join("\n");
+}
+
 export async function generateChapterBeats(
   input: GenerateBeatsInput,
-): Promise<{ beats: ChapterBeats; reasoning?: string }> {
+): Promise<{ beats: ChapterBeats; reasoning?: string; bakeoff?: ChapterAngleBakeoff }> {
   const staticPrefix = buildStaticSystemPrefix({
     roleInstruction: OUTLINER_SYSTEM_PROMPT,
     worldBible: input.worldBible,
@@ -663,6 +706,49 @@ export async function generateChapterBeats(
   }
 
   const hasTrackedResources = (input.worldLedger?.resources?.length ?? 0) > 0;
+
+  // Low-cost two-angle plot bake-off (reuses identical staticPrefix + volumeMsg disk prefix cache)
+  let bakeoff: ChapterAngleBakeoff | undefined;
+  const tierInfo = classifyChapterTier({
+    chapterNumber: input.chapterNumber,
+    volumeOutline: input.volumeOutline,
+    closingContext: input.closingContext,
+  });
+  if (shouldRunOutlinerBakeoff(input.config.style.craft?.outlinerBakeoff, tierInfo.tier)) {
+    const bakeoffPrompt = [
+      dynamicCtx,
+      "",
+      `【构思竞优预演：第 ${input.chapterNumber} 章（${tierInfo.reasons.join(" / ") || "常规推进"}）】`,
+      sketch
+        ? `卷纲参考简纲：《${sketch.workingTitle}》[${sketch.conflictPattern}] — ${sketch.summary}`
+        : `承接上一章推进本卷核心矛盾「${input.volumeOutline.mainConflict}」。`,
+      "在正式展开 L3 细纲前，请先构思 2 个**真正拉开戏剧差异**的本章推进方案（方案A：稳健扎实推进；方案B：出人意料却合情合理的高张力变奏、信息反差或人物关系碰撞），并站在普通读者视角择优选出追读拉力更强的一版。",
+      "要求：两个方案都必须严格承接上一章结尾与既定人物设定，禁止脱离前文硬造悬念。请严格按以下紧凑 JSON 输出：",
+      CHAPTER_ANGLE_BAKEOFF_HINT,
+    ].join("\n");
+
+    try {
+      const bakeoffRes = await generateStructured({
+        gateway: input.gateway,
+        role: "outliner",
+        messages: [
+          { role: "system", content: staticPrefix },
+          { role: "user", content: volumeMsg },
+          { role: "user", content: bakeoffPrompt },
+        ],
+        schema: ChapterAngleBakeoffSchema,
+        schemaHint: CHAPTER_ANGLE_BAKEOFF_HINT,
+        maxTokensOverride: 1400,
+        maxRepairAttempts: 0,
+        label: `outliner:bakeoff:ch-${input.chapterNumber}`,
+      });
+      bakeoff = bakeoffRes.data;
+      directives.push("", formatSelectedBakeoffDirective(bakeoff));
+    } catch {
+      // Non-fatal: silently fall back to single-pass outlining so chapter generation is never blocked.
+    }
+  }
+
   const beatsHint = buildChapterBeatsHint(
     input.config.style.narrativeMode,
     hasDirectorOverride ? ALL_RESOLUTION_TYPES : allowedResolutionTypes,
@@ -724,5 +810,6 @@ export async function generateChapterBeats(
   return {
     beats: normalized,
     reasoning: result.reasoningContent,
+    ...(bakeoff ? { bakeoff } : {}),
   };
 }

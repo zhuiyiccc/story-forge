@@ -26,6 +26,7 @@ import { draftChapter, reviseChapter } from "../../agents/writer.js";
 import { reviewChapter } from "../../agents/critic.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords } from "../../quality/text-utils.js";
+import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
 import type { VolumeClosingContext } from "../closing-mode.js";
 import { STAGE_ORDER, computeCompositeScore } from "./helpers.js";
 
@@ -167,6 +168,15 @@ export async function runDraftLintCriticStage(params: {
     startAttempt = requestedResumeAttempt;
   }
 
+  const chapterTier = classifyChapterTier({
+    chapterNumber,
+    volumeOutline,
+    closingContext,
+    beats,
+  });
+  const writerRoute = resolveWriterRouteForChapter(config, chapterTier.tier);
+  const keyRouteTag = writerRoute.upgraded ? ` [★关键章:${writerRoute.effectiveModel}]` : "";
+
   for (let attempt = startAttempt; attempt <= maxRewrites; attempt++) {
     attemptsUsed = attempt + 1;
     await persistStage(chapterNumber, "DRAFT", completedChapters, attempt);
@@ -181,7 +191,7 @@ export async function runDraftLintCriticStage(params: {
         chapterNumber,
         stage: "DRAFT",
         attempt: attemptsUsed,
-        label: `第 ${chapterNumber} 章《${beats.title}》初稿撰稿中`,
+        label: `第 ${chapterNumber} 章《${beats.title}》初稿撰稿中${keyRouteTag}`,
       });
       try {
         const drafted = await draftChapter({
@@ -207,6 +217,7 @@ export async function runDraftLintCriticStage(params: {
           narrativeMode: config.style.narrativeMode,
           closingContext,
           directorDirectivesText,
+          routeOverride: writerRoute.routeOverride,
           onStreamDelta: (delta, accumulated) => {
             streamedChars = accumulated.length;
             emit({
@@ -237,7 +248,7 @@ export async function runDraftLintCriticStage(params: {
         chapterNumber,
         stage: "DRAFT",
         attempt: attemptsUsed,
-        label: `第 ${chapterNumber} 章《${beats.title}》返工重写中 (第 ${attemptsUsed} 稿)`,
+        label: `第 ${chapterNumber} 章《${beats.title}》返工重写中 (第 ${attemptsUsed} 稿)${keyRouteTag}`,
       });
       try {
         const revised = await reviseChapter({
@@ -266,6 +277,7 @@ export async function runDraftLintCriticStage(params: {
           narrativeMode: config.style.narrativeMode,
           closingContext,
           directorDirectivesText,
+          routeOverride: writerRoute.routeOverride,
           onStreamDelta: (delta, accumulated) => {
             streamedChars = accumulated.length;
             emit({

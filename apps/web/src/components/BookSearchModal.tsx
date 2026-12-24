@@ -159,6 +159,8 @@ export function BookSearchModal({
             <button
               type="button"
               onClick={() => setQuery("")}
+              title="清空搜索词"
+              aria-label="清空搜索词"
               className="rounded p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
             >
               <X className="h-4 w-4" />

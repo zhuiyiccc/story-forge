@@ -134,6 +134,8 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
           <button
             type="button"
             onClick={onClose}
+            title="关闭手机扫码弹窗"
+            aria-label="关闭手机扫码弹窗"
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
             <X className="h-5 w-5" />

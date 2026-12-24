@@ -326,6 +326,8 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
           <button
             type="button"
             onClick={onClose}
+            title="关闭导入弹窗"
+            aria-label="关闭导入弹窗"
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
           >
             <X className="h-5 w-5" />

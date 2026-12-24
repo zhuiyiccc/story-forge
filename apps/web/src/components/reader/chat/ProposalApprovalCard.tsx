@@ -83,6 +83,9 @@ export function ProposalApprovalCard({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
+          title={expanded ? "收起提案详情" : "展开提案详情"}
+          aria-label={expanded ? "收起提案详情" : "展开提案详情"}
+          aria-expanded={expanded}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-semibold"
         >
           {expanded ? (

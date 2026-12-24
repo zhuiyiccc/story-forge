@@ -397,7 +397,13 @@ export function ReaderTocMobileDrawer({
       <div className={`relative z-10 flex h-full w-80 max-w-[85vw] flex-col ${palette.card}`}>
         <div className={`flex items-center justify-between border-b px-4 py-3 ${palette.border}`}>
           <span className="font-semibold">目录（{chapters.length} 章）</span>
-          <button type="button" onClick={onClose} className="p-1">
+          <button
+            type="button"
+            onClick={onClose}
+            title="关闭目录抽屉"
+            aria-label="关闭目录抽屉"
+            className="p-1"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>

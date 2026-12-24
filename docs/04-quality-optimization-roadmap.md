@@ -139,3 +139,5 @@
    - **Novel IDE Phase 4 专业写作体验**：新增 CodeMirror 6 章内查找与批量替换（`⌘F / ⌘H`）、双栏分屏对照、专注写作模式（`⌘⇧F`）、左右栏拖拽调宽与持久化、未保存草稿 `beforeunload` 保护，以及支持多章批量审批与原子检查点回滚的 `propose_multi_chapter_edit` 跨章联动改稿工具；
    - **出版与网文投稿导出（`.docx` + `webnovel`）**：纯 Node 零依赖 OOXML `.docx` 生成器（中文宋体、首行缩进、分卷分页、XML 安全转义与 Markdown 清理）及网文投稿 TXT 排版，打通 Core / CLI / Server / Web 阅读器目录一键导出；
    - **可视化分卷剧情板、伏笔生命周期时间轴与 Eval 2.0**：扩展 0-Token `evaluateNovelRepository` 增加角色对白声线区分度评分（0–100）、单角声线画像与全书戏份出场分布分析，并在「设定与档案」落地「剧情板与伏笔轴」一站式可视化视图。
+14. **v0.13.1（已完成）**：
+   - **结构化输出稳定性与门禁修复热修**：修复 `Outliner` 超限反派退场门禁的正则漏词与背景提及误杀并输出精准定位报错；在 `generateStructured` 新增 `null` 可选字段自动清洗与**语法/语义分流修复（Hybrid Repair）**（纯语法错走轻量修复，语义门禁错复用原始上下文前缀缓存且不堆叠历史草稿）；同步加固 `Archivist / Outliner / Critic / StyleReference` Schema 容错与自动裁剪，显著降低长连载中因格式边界导致的任务中断。

@@ -11,6 +11,7 @@ export * from "./quality/consistency-checker.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/context-composer.js";
+export * from "./core/chapter-tier.js";
 export * from "./core/closing-mode.js";
 export * from "./core/narrative-mode.js";
 export * from "./core/style-reference.js";
@@ -34,7 +35,10 @@ export {
   buildOutlinerGateSchema,
   buildPacingAndContinuityDirectives,
   computeCooldownLockedResolutionTypes,
+  formatSelectedBakeoffDirective,
+  generateChapterBeats,
   inferResolutionTypeFromSummary,
+  type GenerateBeatsInput,
   type OutlinerGateOptions,
 } from "./agents/outliner.js";
 export {

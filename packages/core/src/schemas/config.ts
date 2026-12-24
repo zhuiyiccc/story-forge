@@ -50,6 +50,21 @@ export const NarrativeModeSchema = z.enum([
   "literary_suspense",
 ]);
 
+export const OutlinerBakeoffModeSchema = z.enum(["off", "key_chapters", "always"]);
+
+export const KeyChapterWriterUpgradeSchema = z.enum([
+  "off",
+  "explicit_route",
+  "auto_pro",
+]);
+
+export const CraftStrategyConfigSchema = z.object({
+  /** Two-angle low-cost Outliner bake-off before expanding full L3 beats */
+  outlinerBakeoff: OutlinerBakeoffModeSchema.default("key_chapters"),
+  /** Model upgrade strategy when drafting/revising key chapters (Golden 3, milestones, volume climax) */
+  keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.default("explicit_route"),
+});
+
 export const StyleConfigSchema = z.object({
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
   narrativeMode: NarrativeModeSchema.default("engaging_plot"),
@@ -62,6 +77,7 @@ export const StyleConfigSchema = z.object({
     .prefault({}),
   antiRepetition: AntiRepetitionConfigSchema.prefault({}),
   antiDryness: AntiDrynessConfigSchema.prefault({}),
+  craft: CraftStrategyConfigSchema.prefault({}),
 });
 
 export const NovelConfigSchema = z.object({
@@ -82,6 +98,7 @@ export const NovelConfigSchema = z.object({
     architect: ModelRouteSchema,
     outliner: ModelRouteSchema,
     writer: ModelRouteSchema,
+    writerKeyChapter: ModelRouteSchema.optional(),
     critic: ModelRouteSchema,
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
@@ -104,6 +121,9 @@ export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 export type AntiRepetitionConfig = z.infer<typeof AntiRepetitionConfigSchema>;
 export type AntiDrynessConfig = z.infer<typeof AntiDrynessConfigSchema>;
 export type NarrativeMode = z.infer<typeof NarrativeModeSchema>;
+export type OutlinerBakeoffMode = z.infer<typeof OutlinerBakeoffModeSchema>;
+export type KeyChapterWriterUpgrade = z.infer<typeof KeyChapterWriterUpgradeSchema>;
+export type CraftStrategyConfig = z.infer<typeof CraftStrategyConfigSchema>;
 export type StyleConfig = z.infer<typeof StyleConfigSchema>;
 export type NovelConfig = z.infer<typeof NovelConfigSchema>;
 export type AgentRole = keyof NovelConfig["models"];

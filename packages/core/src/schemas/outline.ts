@@ -171,6 +171,21 @@ export const VolumeOutlineSchema = z.object({
     .min(1),
 });
 
+export const ChapterAngleOptionSchema = z.object({
+  angleName: z.string().min(1),
+  coreHook: z.string().min(1),
+  spotlightIdea: z.string().min(1),
+  emotionalShift: z.string().min(1),
+  endingHookIdea: z.string().min(1),
+  strengthsAndRisks: z.string().min(1),
+});
+
+export const ChapterAngleBakeoffSchema = z.object({
+  options: z.tuple([ChapterAngleOptionSchema, ChapterAngleOptionSchema]),
+  selectedIndex: z.union([z.literal(0), z.literal(1)]),
+  selectionReason: z.string().min(1),
+});
+
 export const ChapterBeatSchema = z.object({
   order: z.number().int().positive(),
   weight: BeatWeightSchema.optional(),
@@ -258,6 +273,8 @@ export type BookOutlineVolume = z.infer<typeof BookOutlineVolumeSchema>;
 export type BookOutline = z.infer<typeof BookOutlineSchema>;
 export type BookOutlineSagaExtension = z.infer<typeof BookOutlineSagaExtensionSchema>;
 export type VolumeOutline = z.infer<typeof VolumeOutlineSchema>;
+export type ChapterAngleOption = z.infer<typeof ChapterAngleOptionSchema>;
+export type ChapterAngleBakeoff = z.infer<typeof ChapterAngleBakeoffSchema>;
 export type ChapterBeat = z.infer<typeof ChapterBeatSchema>;
 export type ChapterBeats = z.infer<typeof ChapterBeatsSchema>;
 export type ArcAuditReport = z.infer<typeof ArcAuditReportSchema>;

@@ -226,11 +226,17 @@ export function selectRelevantCanonicalFacts(
 
   const chosen = new Map<string, CanonicalFact>();
 
-  // 1. Pinned ironclad facts (oldest foundational first)
+  // 1. Pinned ironclad facts (oldest foundational first).
+  // Cap pinned share to at most ~60% of `maxTotal` (unless `maxPinned` was explicitly passed smaller)
+  // so tight role budgets (like Writer `maxTotal: 16`) always reserve room for chapter-matched & recent facts.
+  const effectiveMaxPinned =
+    input.maxPinned !== undefined
+      ? Math.min(maxPinned, maxTotal)
+      : Math.min(maxPinned, Math.max(1, Math.floor(maxTotal * 0.6)));
   const pinnedFacts = active
     .filter((f) => f.pinned === true)
     .sort((a, b) => a.sourceChapter - b.sourceChapter)
-    .slice(0, maxPinned);
+    .slice(0, effectiveMaxPinned);
   for (const f of pinnedFacts) {
     chosen.set(f.id, f);
   }

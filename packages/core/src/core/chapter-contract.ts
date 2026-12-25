@@ -1,50 +1,108 @@
 import type { ChapterBeats, VolumeOutline } from "../schemas/index.js";
 import { parseChineseOrArabicNumber } from "./numeric-ledger.js";
 
-const NEXT_SKETCH_IN_SETTLEMENT_REGEX =
-  /(?:去镇上|在镇上|镇上铁匠铺|铁匠铺|酒肆|酒馆|客栈|集市|城中|城内|府中|府内|宗门内|村中|村里|铺子里|学堂|衙门)/;
+// Cross-genre local base / settlement cues (ancient towns/sects, court/camp, modern ports/offices/campuses, sci-fi stations/ships)
+const NEXT_SKETCH_IN_BASE_REGEX =
+  /(?:去镇上|在镇上|镇上|铁匠铺|酒肆|酒馆|客栈|集市|城中|城内|府中|府内|宫中|宫内|宗门内|山门内|村中|村里|铺子里|学堂|衙门|港内|港区|码头上|局里|署里|司里|所里|院内|校内|校园里|公司里|大厦内|基地内|站内|营中|营地里|舰上|船上)/;
 
-const NEXT_SKETCH_RETURN_TO_TOWN_REGEX = /(?:回镇|摸回|赶回|返回镇|回到镇|重返镇)/;
+const NEXT_SKETCH_RETURN_TO_BASE_REGEX =
+  /(?:回镇|摸回|赶回|返回|回到|重返|折返|潜回|退回)/;
 
-const IMMEDIATE_NIGHT_DEPARTURE_REGEX =
-  /(?:连夜动身|连夜出走|连夜离开|连夜启程|连夜上路|连夜出逃|连夜逃离|趁夜离镇|当夜离镇|当夜启程|趁夜出镇|当晚离开|今晚就走[^。；\n]{0,20}(?:迈出门槛|推门而出|出了镇|离开镇)|迈出了门槛[^。；\n]{0,30}(?:北坡|荒原|动身|出走))/;
+const NAMED_BASE_TOKEN_REGEX =
+  /([\u4e00-\u9fff]{1,6}(?:镇|城|港|岛|村|寨|堡|宫|府|院|校|局|署|宗|派|舰|站|基地))/g;
+
+const IMMEDIATE_BASE_DEPARTURE_REGEX =
+  /(?:连夜动身|连夜出走|连夜离开|连夜启程|连夜上路|连夜出逃|连夜逃离|连夜撤离|连夜离[镇城港京岛校院宫营舰站]|连夜登[机船车舰]|趁夜离[镇城港京岛校院宫营]|当夜离[镇城港京岛校院宫营]|当夜启程|趁夜出[镇城港宫营]|当晚离开|弃[镇城港营]而去|远走高飞|今晚就走[^。；\n]{0,24}(?:迈出门槛|推门而出|出了[镇城港门校院]|离开|登车|登船|登机)|迈出了门槛[^。；\n]{0,30}(?:北坡|荒原|郊外|城外|港外|动身|出走))/;
 
 const SKETCH_DEATH_COST_REGEX =
   /(?:(?:死了|死亡|死过)[^。；\n]{0,12}(?:次|回)|死亡回溯|以命换命|连续死亡)/;
 
 const SKETCH_MARK_INCREASE_REGEX =
-  /烙印[^。；\n]{0,16}(?:涨|增|多|到|成|变|暴增|升至)/;
+  /(?:烙印|印记|纹路|代价|诅咒|侵蚀)[^。；\n]{0,16}(?:涨|增|多|到|成|变|暴增|升至|加深)/;
 
 const NO_DEATH_YET_MARK_GREW_REGEX =
-  /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡)[^。；\n]{0,28}(?:烙印|暗红纹路|纹路)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|三道|四道|五道)|(?:烙印|暗红纹路|纹路)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死))/;
+  /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡|未付代价)[^。；\n]{0,28}(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|加深|三道|四道|五道)|(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多|凭空加深)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死|未付代价))/;
 
 const QUANTIFIED_TITLE_OUTCOME_REGEX =
-  /(?!第)([一二两三四五六七八九十\d]+)(道|枚|块|颗|把|件|重|层)([\u4e00-\u9fff]{2,5})/g;
+  /(?!第)([一二两三四五六七八九十\d]+)(道|条|缕|枚|块|片|颗|把|柄|件|套|重|层|阶)([\u4e00-\u9fff]{2,5})/g;
 
 const TRANSITION_TARGET_OUTCOME_REGEX =
-  /([\u4e00-\u9fff]{2,5})?[^。；，\n]{0,10}(?:增至|涨至|涨到|升至|变为|达到|攒到|凑齐|凑到|共得|共有)([一二两三四五六七八九十\d]+)(道|枚|块|颗|把|件|重|层)([\u4e00-\u9fff]{0,5})/g;
+  /([\u4e00-\u9fff]{2,5})?[^。；，\n]{0,10}(?:增至|涨至|涨到|升至|变为|达到|攒到|凑齐|凑到|共得|共有)([一二两三四五六七八九十\d]+)(道|条|缕|枚|块|片|颗|把|柄|件|套|重|层|阶)([\u4e00-\u9fff]{0,5})/g;
 
 const IGNORED_QUANTIFIED_NOUN_REGEX =
   /^(?:山河|江山|天地|人间|风云|沧海|霜雪|星辰|日月|风雨|重围|阴影|迷雾|门户|光影|身影|人影|路口|方向|时候|地方)$/;
 
-const CHINESE_NUM_VARIANTS: Record<number, string[]> = {
-  1: ["一", "1"],
-  2: ["二", "两", "2"],
-  3: ["三", "3"],
-  4: ["四", "4"],
-  5: ["五", "5"],
-  6: ["六", "6"],
-  7: ["七", "7"],
-  8: ["八", "8"],
-  9: ["九", "9"],
-  10: ["十", "10"],
-};
+const CN_DIGIT_CHARS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"] as const;
 
-function buildCountUnitRegex(count: number, unit: string): RegExp {
-  const variants = CHINESE_NUM_VARIANTS[count] ?? [String(count)];
-  const numAlt = variants.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const unitEsc = unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:第?(?:${numAlt}))${unitEsc}`);
+const UNIT_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ["块", "枚", "片", "颗"],
+  ["道", "条", "缕"],
+  ["把", "柄", "口"],
+  ["件", "套"],
+  ["重", "层", "阶"],
+];
+
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Generates all natural Chinese and Arabic numeral representations for `1..99`
+ * (e.g. `2` -> `["二", "两", "2"]`, `12` -> `["十二", "12"]`, `23` -> `["二十三", "廿三", "23"]`).
+ */
+export function formatChineseNumeralVariants(count: number): string[] {
+  const variants = new Set<string>([String(count)]);
+  if (!Number.isInteger(count) || count < 1 || count > 99) {
+    return Array.from(variants);
+  }
+  if (count <= 9) {
+    variants.add(CN_DIGIT_CHARS[count]!);
+    if (count === 2) variants.add("两");
+    return Array.from(variants);
+  }
+  if (count === 10) {
+    variants.add("十");
+    return Array.from(variants);
+  }
+  const tens = Math.floor(count / 10);
+  const ones = count % 10;
+  const onesChar = ones > 0 ? CN_DIGIT_CHARS[ones]! : "";
+  if (tens === 1) {
+    variants.add(`十${onesChar}`);
+    variants.add(`一十${onesChar}`);
+  } else {
+    variants.add(`${CN_DIGIT_CHARS[tens]}十${onesChar}`);
+    if (tens === 2) {
+      variants.add(`廿${onesChar}`);
+      if (ones === 0) variants.add("二十");
+    } else if (tens === 3 && ones === 0) {
+      variants.add("卅");
+    }
+  }
+  return Array.from(variants);
+}
+
+function getInterchangeableUnits(unit: string): string[] {
+  for (const group of UNIT_SYNONYM_GROUPS) {
+    if (group.includes(unit)) {
+      return [...group];
+    }
+  }
+  return [unit];
+}
+
+function buildCountUnitRegex(count: number, unit: string, noun?: string): RegExp {
+  const numAlt = formatChineseNumeralVariants(count).map(escapeRegexLiteral).join("|");
+  const exactUnitEsc = escapeRegexLiteral(unit);
+  if (!noun) {
+    return new RegExp(`(?:第?(?:${numAlt}))${exactUnitEsc}`);
+  }
+  // Accept either exact unit anywhere, OR a natural synonym classifier when followed closely by the target noun
+  const synUnitsAlt = getInterchangeableUnits(unit).map(escapeRegexLiteral).join("|");
+  const nounTail = escapeRegexLiteral(noun.slice(-2));
+  return new RegExp(
+    `(?:(?:第?(?:${numAlt}))${exactUnitEsc}|(?:第?(?:${numAlt}))(?:${synUnitsAlt})[^。；，\n]{0,6}${nounTail})`,
+  );
 }
 
 export interface ExpectedQuantifiedOutcome {
@@ -117,7 +175,7 @@ export function detectDraftQuantifiedDeliverableMismatch(
   const issues: string[] = [];
 
   for (const target of expected) {
-    const matcher = buildCountUnitRegex(target.count, target.unit);
+    const matcher = buildCountUnitRegex(target.count, target.unit, target.noun);
     if (matcher.test(body)) {
       continue;
     }
@@ -219,11 +277,26 @@ export function validateChapterContractGate(input: ChapterContractGateInput): st
   // 2. Next-chapter interface collision check (only enforced when handoff is "aligned")
   const handoffStatus = beats.chapterContract?.nextChapterHandoffStatus ?? "aligned";
   if (nextSketch && handoffStatus !== "replan_next_sketch") {
-    const nextRequiresInTown =
-      NEXT_SKETCH_IN_SETTLEMENT_REGEX.test(nextSketch.summary) &&
-      !NEXT_SKETCH_RETURN_TO_TOWN_REGEX.test(nextSketch.summary);
+    const extractNamedBases = (text: string): Set<string> => {
+      const out = new Set<string>();
+      NAMED_BASE_TOKEN_REGEX.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = NAMED_BASE_TOKEN_REGEX.exec(text)) !== null) {
+        if (m[1]) out.add(m[1]);
+      }
+      return out;
+    };
+    const currentBases = extractNamedBases(
+      `${currentSketch?.summary ?? ""} ${beats.beats[0]?.sceneLocation ?? ""}`,
+    );
+    const nextBases = extractNamedBases(nextSketch.summary);
+    const sharesNamedBase = Array.from(nextBases).some((b) => currentBases.has(b));
 
-    if (nextRequiresInTown) {
+    const nextRequiresInBase =
+      (NEXT_SKETCH_IN_BASE_REGEX.test(nextSketch.summary) || sharesNamedBase) &&
+      !NEXT_SKETCH_RETURN_TO_BASE_REGEX.test(nextSketch.summary);
+
+    if (nextRequiresInBase) {
       const lastBeat = beats.beats[beats.beats.length - 1];
       const closingCorpus = [
         beats.chapterHook ?? "",
@@ -232,9 +305,9 @@ export function validateChapterContractGate(input: ChapterContractGateInput): st
         beats.chapterContract?.handoffNote ?? "",
       ].join("；");
 
-      if (IMMEDIATE_NIGHT_DEPARTURE_REGEX.test(closingCorpus)) {
+      if (IMMEDIATE_BASE_DEPARTURE_REGEX.test(closingCorpus)) {
         errors.push(
-          `章间接口冲突：第 ${nextSketch.chapterNumber} 章《${nextSketch.workingTitle}》卷纲前提仍在镇内/原驻地展开，但本章结尾却提前写成「连夜动身离场」，将迫使下一章开篇强行反悔退回！请二选一：(1) 保留紧张感但将启程留待次日/明早（保持 aligned）；或 (2) 若确需剧情改道提前离场，请显式设置 chapterContract.nextChapterHandoffStatus="replan_next_sketch" 并写明 handoffNote 让下一章顺势改道。`,
+          `章间接口冲突：第 ${nextSketch.chapterNumber} 章《${nextSketch.workingTitle}》卷纲前提仍在当前驻地展开，但本章结尾却提前写成「连夜动身离场」，将迫使下一章开篇强行反悔退回！请二选一：(1) 保留紧张感但将启程留待次日/明早（保持 aligned）；或 (2) 若确需剧情改道提前离场，请显式设置 chapterContract.nextChapterHandoffStatus="replan_next_sketch" 并写明 handoffNote 让下一章顺势改道。`,
         );
       }
     }

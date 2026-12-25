@@ -170,7 +170,12 @@ async function resolveContextRefsBlock(
   return `【作家显式 @引用的上下文】\n${sections.join("\n\n")}`;
 }
 
-function buildModeSystemInstruction(mode: ChatMode): string {
+function buildModeSystemInstruction(mode: ChatMode, degradedNoTools = false): string {
+  if (degradedNoTools) {
+    return `当前模式：【纯上下文对话（当前模型节点不支持 Function Calling 工具调用）】
+- 请直接基于下方提供的【全书核心态势快照】与【作家 @引用的上下文】用自然流畅的中文回答讨论、诊断问题或给出可直接复制的改写段落与修改建议。
+- 严禁在回复中伪造或输出任何 JSON / XML 工具调用代码块（如 read_chapter / propose_chapter_edit）。`;
+  }
   if (mode === "ask") {
     return `当前模式：【Ask · 编剧讨论（只读）】
 - 你只能查阅全书信息并和作家讨论剧情、人设、节奏、伏笔漏洞或细节考据，不要调用写入类工具。
@@ -287,12 +292,13 @@ export async function runNovelChatTurn(
     volumeSummaries,
   });
 
-  const systemPrompt = `你是「墨工坊（Story Forge）」小说 IDE 的常驻 AI 共创编剧与编辑助手，正在辅助作家创作《${config.title}》（题材：${config.genre}，叙事模式：${config.style.narrativeMode}）。
+  const buildSystemPrompt = (degradedNoTools = false) =>
+    `你是「墨工坊（Story Forge）」小说 IDE 的常驻 AI 共创编剧与编辑助手，正在辅助作家创作《${config.title}》（题材：${config.genre}，叙事模式：${config.style.narrativeMode}）。
 
 【核心铁律】
 1. 事实优先：涉及前文剧情、角色位置/生死/随身物品、势力版图与硬事实，必须以当前态势与工具查到的原文为准，严禁编造虚构前文。
 2. 回答务实高效：直接给结论、分析或结构化修改提案，不废话、不说教。
-3. ${buildModeSystemInstruction(mode)}
+3. ${buildModeSystemInstruction(mode, degradedNoTools)}
 ${activeChapterNumber ? `4. 作家当前在编辑器中聚焦的章节是：第 ${activeChapterNumber} 章。` : ""}
 
 【当前全书核心态势快照】
@@ -300,7 +306,7 @@ ${briefingMd.slice(0, 6000)}`;
 
   const refBlock = await resolveContextRefsBlock(repo, contextRefs);
   const recentHistory = session.messages.slice(-MAX_HISTORY_MESSAGES);
-  const llmMessages: ChatMessage[] = [{ role: "system", content: systemPrompt }];
+  const llmMessages: ChatMessage[] = [{ role: "system", content: buildSystemPrompt(false) }];
 
   for (const m of recentHistory) {
     llmMessages.push({
@@ -359,6 +365,7 @@ ${briefingMd.slice(0, 6000)}`;
     } catch (err) {
       if (err instanceof UnsupportedToolsError && toolsEnabledForTurn) {
         toolsEnabledForTurn = false;
+        llmMessages[0] = { role: "system", content: buildSystemPrompt(true) };
         degradedReason = `当前模型 (${effectiveRoute.model}) 或中转节点不支持 Function Calling，已自动降级为纯上下文对话模式。`;
         onEvent?.({ type: "chat_degraded", reason: degradedReason });
         // Retry this round without tools
@@ -389,6 +396,10 @@ ${briefingMd.slice(0, 6000)}`;
     llmMessages.push({
       role: "assistant",
       content: roundContent || null,
+      // DeepSeek-Reasoner requires `reasoning_content` to be echoed back on assistant tool_calls messages
+      ...(result.reasoningContent !== undefined
+        ? { reasoning_content: result.reasoningContent }
+        : {}),
       tool_calls: result.toolCalls,
     });
 

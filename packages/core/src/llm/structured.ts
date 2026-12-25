@@ -36,6 +36,49 @@ export interface StructuredGenerateResult<T> {
   lastCall: LLMCallResult;
 }
 
+function findBalancedJsonSlice(text: string): string | null {
+  let startIdx = -1;
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      if (startIdx !== -1) {
+        inString = true;
+      }
+      continue;
+    }
+
+    if (ch === "{" || ch === "[") {
+      if (startIdx === -1) {
+        startIdx = i;
+      }
+      stack.push(ch === "{" ? "}" : "]");
+    } else if (ch === "}" || ch === "]") {
+      if (stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+        if (stack.length === 0 && startIdx !== -1) {
+          return text.slice(startIdx, i + 1);
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function extractJsonText(raw: string): string {
   const trimmed = stripInlineThinkBlocks(raw).content;
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -44,6 +87,10 @@ export function extractJsonText(raw: string): string {
     if (inner.startsWith("{") || inner.startsWith("[")) {
       return inner;
     }
+  }
+  const balanced = findBalancedJsonSlice(trimmed);
+  if (balanced) {
+    return balanced;
   }
   const firstBrace = trimmed.indexOf("{");
   const lastBrace = trimmed.lastIndexOf("}");
@@ -85,12 +132,13 @@ export async function generateStructured<T>(
 ): Promise<StructuredGenerateResult<T>> {
   const maxRepairAttempts = options.maxRepairAttempts ?? 2;
   const preserveContextOnSemanticError = options.preserveContextOnSemanticError ?? true;
+  let activeMaxTokensOverride = options.maxTokensOverride;
 
   let callResult = await options.gateway.complete({
     role: options.role,
     messages: options.messages,
     jsonMode: true,
-    maxTokensOverride: options.maxTokensOverride,
+    maxTokensOverride: activeMaxTokensOverride,
     label: options.label,
   });
 
@@ -170,12 +218,18 @@ export async function generateStructured<T>(
           },
         ];
 
+    if (callResult.finishReason === "length") {
+      // Scale up token headroom by 50% (up to 32k) when JSON output was truncated by max_tokens
+      const baseLimit = activeMaxTokensOverride ?? Math.max(8192, callResult.completionTokens);
+      activeMaxTokensOverride = Math.min(32_768, Math.ceil(baseLimit * 1.5));
+    }
+
     callResult = await options.gateway.complete({
       role: options.role,
       messages: repairMessages,
       jsonMode: true,
       temperatureOverride: useSemanticRepair ? 0.2 : 0.1,
-      maxTokensOverride: options.maxTokensOverride,
+      maxTokensOverride: activeMaxTokensOverride,
       label: `${options.label ?? options.role}:${lastRepairMode}-repair-${repairAttempt + 1}`,
     });
     rawText = callResult.content;

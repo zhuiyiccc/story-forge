@@ -34,6 +34,7 @@ export type ChatMessage =
   | {
       role: "assistant";
       content: string | null;
+      reasoning_content?: string | null;
       tool_calls?: LLMToolCall[];
     }
   | {
@@ -104,6 +105,7 @@ interface ExtendedUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   prompt_cache_hit_tokens?: number;
+  cache_read_input_tokens?: number;
   prompt_tokens_details?: {
     cached_tokens?: number;
   };
@@ -171,6 +173,12 @@ export function stripInlineThinkBlocks(raw: string): {
   };
 }
 
+export interface ThinkBlockStreamFilterCallbacks {
+  onReasoning?: (delta: string) => void;
+  /** Invoked if a prefilled-`<think>` model emits a closing `</think>` without an opening `<think>`, requiring already-emitted text to be reclassified as reasoning. */
+  onStrayCloseReset?: (reclassifiedReasoning: string) => void;
+}
+
 /**
  * Stateful streaming filter that suppresses <think>...</think> reasoning blocks
  * (even when tag boundaries are split across chunks) and emits only visible prose.
@@ -179,6 +187,9 @@ export class ThinkBlockStreamFilter {
   private inThink = false;
   private buffer = "";
   private hasEmittedVisible = false;
+  private visibleSoFar = "";
+
+  constructor(private readonly callbacks?: ThinkBlockStreamFilterCallbacks) {}
 
   push(chunk: string): string {
     if (!chunk) return "";
@@ -189,12 +200,18 @@ export class ThinkBlockStreamFilter {
       if (this.inThink) {
         const closeMatch = /<\/think>/i.exec(this.buffer);
         if (closeMatch) {
+          const thinkDelta = this.buffer.slice(0, closeMatch.index);
+          if (thinkDelta) {
+            this.callbacks?.onReasoning?.(thinkDelta);
+          }
           this.buffer = this.buffer.slice(closeMatch.index + closeMatch[0].length);
           this.inThink = false;
           continue;
         }
-        // Keep a tiny tail in case "</think>" is split across chunks
+        // Flush safe prefix to reasoning stream, keeping a tiny tail in case "</think>" is split across chunks
         if (this.buffer.length > 12) {
+          const safeThink = this.buffer.slice(0, this.buffer.length - 12);
+          this.callbacks?.onReasoning?.(safeThink);
           this.buffer = this.buffer.slice(-12);
         }
         break;
@@ -209,9 +226,17 @@ export class ThinkBlockStreamFilter {
         continue;
       }
 
-      // Check for stray "</think>" (some models omit opening <think>)
+      // Check for stray "</think>" (prefilled-`<think>` deployments omit opening `<think>`)
       const strayClose = /<\/think>/i.exec(this.buffer);
       if (strayClose) {
+        const beforeStray = this.buffer.slice(0, strayClose.index);
+        const reclassified = `${this.visibleSoFar}${out}${beforeStray}`.trim();
+        out = "";
+        this.visibleSoFar = "";
+        this.hasEmittedVisible = false;
+        if (reclassified) {
+          this.callbacks?.onStrayCloseReset?.(reclassified);
+        }
         this.buffer = this.buffer.slice(strayClose.index + strayClose[0].length);
         continue;
       }
@@ -239,15 +264,22 @@ export class ThinkBlockStreamFilter {
       const trimmed = out.replace(/^\s+/, "");
       if (trimmed.length > 0) {
         this.hasEmittedVisible = true;
+        this.visibleSoFar += trimmed;
         return trimmed;
       }
       return "";
+    }
+    if (out.length > 0) {
+      this.visibleSoFar += out;
     }
     return out;
   }
 
   flush(): string {
     if (this.inThink) {
+      if (this.buffer) {
+        this.callbacks?.onReasoning?.(this.buffer);
+      }
       this.buffer = "";
       return "";
     }
@@ -257,10 +289,12 @@ export class ThinkBlockStreamFilter {
       const trimmed = rem.replace(/^\s+/, "");
       if (trimmed.length > 0) {
         this.hasEmittedVisible = true;
+        this.visibleSoFar += trimmed;
         return trimmed;
       }
       return "";
     }
+    this.visibleSoFar += rem;
     return rem;
   }
 }
@@ -282,16 +316,85 @@ function isUnsupportedStreamingError(err: unknown): boolean {
 }
 
 function isOpenAiReasoningSeriesModel(model: string, baseURL: string): boolean {
-  const isOfficialOpenAi = /(^|\.)api\.openai\.com$/i.test(
-    (() => {
-      try {
-        return new URL(baseURL).hostname;
-      } catch {
-        return "";
-      }
-    })(),
+  const cleanModel = model.trim().replace(/^openai\//i, "");
+  const isReasoningModelName = /^(?:o[134]|gpt-5)(?:[-_.]|$)/i.test(cleanModel);
+  if (!isReasoningModelName) return false;
+  try {
+    const h = new URL(baseURL).hostname.toLowerCase();
+    return (
+      h === "api.openai.com" ||
+      h.endsWith(".openai.com") ||
+      h.endsWith(".openai.azure.com") ||
+      h.endsWith(".cognitiveservices.azure.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isUnsupportedMaxTokensParamError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { status?: number; message?: string };
+  if (anyErr.status !== 400 && anyErr.status !== 422) return false;
+  return /max_tokens/i.test(String(anyErr.message ?? "")) &&
+    /max_completion_tokens|unsupported|not supported/i.test(String(anyErr.message ?? ""));
+}
+
+function isUnsupportedTemperatureParamError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { status?: number; message?: string };
+  if (anyErr.status !== 400 && anyErr.status !== 422) return false;
+  return /temperature/i.test(String(anyErr.message ?? "")) &&
+    /unsupported|not support|does not support|only the default/i.test(String(anyErr.message ?? ""));
+}
+
+function isAlternatingRoleRequiredError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const anyErr = err as { status?: number; message?: string };
+  if (anyErr.status !== 400 && anyErr.status !== 422) return false;
+  return /roles?\s+must\s+alternate|consecutive\s+user|alternate\s+between\s+user\s+and\s+assistant/i.test(
+    String(anyErr.message ?? ""),
   );
-  return isOfficialOpenAi && /^o[134](?:[-_]|$)/i.test(model.trim());
+}
+
+function mergeConsecutiveUserMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (const msg of messages) {
+    const prev = out[out.length - 1];
+    if (prev && prev.role === "user" && msg.role === "user") {
+      out[out.length - 1] = {
+        role: "user",
+        content: `${prev.content}\n\n${msg.content}`,
+      };
+    } else {
+      out.push(msg);
+    }
+  }
+  return out;
+}
+
+function parseRetryAfterDelayMs(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const headers = (err as { headers?: Record<string, string | undefined> | Headers }).headers;
+  if (!headers) return null;
+  const getHeader = (name: string): string | undefined => {
+    if (typeof (headers as Headers).get === "function") {
+      return (headers as Headers).get(name) ?? undefined;
+    }
+    const rec = headers as Record<string, string | undefined>;
+    return rec[name] ?? rec[name.toLowerCase()];
+  };
+  const msRaw = getHeader("retry-after-ms");
+  if (msRaw) {
+    const ms = Number.parseFloat(msRaw);
+    if (Number.isFinite(ms) && ms > 0) return Math.min(60_000, Math.ceil(ms));
+  }
+  const secRaw = getHeader("retry-after");
+  if (secRaw) {
+    const sec = Number.parseFloat(secRaw);
+    if (Number.isFinite(sec) && sec > 0) return Math.min(60_000, Math.ceil(sec * 1000));
+  }
+  return null;
 }
 
 function isUnsupportedJsonResponseFormatError(err: unknown): boolean {
@@ -516,6 +619,9 @@ export class OpenAICompatibleGateway implements LLMGateway {
     const effectiveSignal = request.signal ?? this.abortSignal;
     const wantsStream = Boolean(request.stream && !request.jsonMode);
     let droppedJsonResponseFormat = false;
+    let switchedToMaxCompletionTokens = useMaxCompletionTokens;
+    let droppedTemperature = false;
+    let mergedUserRoles = false;
     let streamDisabled = false;
     let includeUsageOption = true;
     let lastError: unknown;
@@ -544,10 +650,20 @@ export class OpenAICompatibleGateway implements LLMGateway {
             timeout: effectiveTimeoutMs,
             signal: effectiveSignal,
           });
-          const filter = new ThinkBlockStreamFilter();
           let visibleAccumulated = "";
           let pendingDelta = "";
           let lastEmitAt = Date.now();
+          const filter = new ThinkBlockStreamFilter({
+            onReasoning: (thinkDelta) => {
+              request.onReasoningDelta?.(thinkDelta);
+            },
+            onStrayCloseReset: (reclassified) => {
+              visibleAccumulated = "";
+              pendingDelta = "";
+              emittedVisibleChars = 0;
+              request.onReasoningDelta?.(reclassified);
+            },
+          });
           const toolCallMap = new Map<
             number,
             { id: string; name: string; arguments: string }
@@ -670,6 +786,7 @@ export class OpenAICompatibleGateway implements LLMGateway {
         const completionTokens = Math.max(0, rawUsage?.completion_tokens ?? 0);
         const rawCacheHit =
           rawUsage?.prompt_cache_hit_tokens ??
+          rawUsage?.cache_read_input_tokens ??
           rawUsage?.prompt_tokens_details?.cached_tokens ??
           0;
         const cacheHitTokens = Math.max(0, Math.min(rawCacheHit, promptTokens));
@@ -761,8 +878,51 @@ export class OpenAICompatibleGateway implements LLMGateway {
           attempt -= 1;
           continue;
         }
-        if (attempt < maxRetries && isRetryableError(err)) {
-          const delayMs = Math.min(30_000, 1500 * 2 ** attempt + Math.floor(Math.random() * 500));
+        if (
+          !switchedToMaxCompletionTokens &&
+          emittedVisibleChars === 0 &&
+          isUnsupportedMaxTokensParamError(err)
+        ) {
+          delete body.max_tokens;
+          body.max_completion_tokens = tokenLimit;
+          switchedToMaxCompletionTokens = true;
+          attempt -= 1;
+          continue;
+        }
+        if (
+          !droppedTemperature &&
+          emittedVisibleChars === 0 &&
+          body.temperature !== undefined &&
+          isUnsupportedTemperatureParamError(err)
+        ) {
+          delete body.temperature;
+          droppedTemperature = true;
+          attempt -= 1;
+          continue;
+        }
+        if (
+          !mergedUserRoles &&
+          emittedVisibleChars === 0 &&
+          isAlternatingRoleRequiredError(err)
+        ) {
+          body.messages = mergeConsecutiveUserMessages(
+            request.messages,
+          ) as OpenAI.Chat.Completions.ChatCompletionMessageParam[];
+          mergedUserRoles = true;
+          attempt -= 1;
+          continue;
+        }
+        if (
+          attempt < maxRetries &&
+          (!wantsStream || streamDisabled || emittedVisibleChars === 0) &&
+          isRetryableError(err)
+        ) {
+          const retryAfterMs = parseRetryAfterDelayMs(err);
+          const expBackoffMs = Math.min(
+            30_000,
+            1500 * 2 ** attempt + Math.floor(Math.random() * 500),
+          );
+          const delayMs = retryAfterMs !== null ? Math.max(retryAfterMs, expBackoffMs) : expBackoffMs;
           this.listener?.({
             type: "warning",
             message: `LLM request failed (${request.role}, attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${delayMs}ms: ${

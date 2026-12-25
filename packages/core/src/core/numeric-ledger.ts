@@ -38,38 +38,73 @@ export function parseChineseOrArabicNumber(raw: string): number | null {
     sign = -1;
     s = s.slice(1);
   }
-  if (!/^[零〇一二两三四五六七八九十百千万]+$/.test(s)) {
+  if (!/^[零〇一二两三四五六七八九十百千万亿]+$/.test(s)) {
     return null;
   }
 
-  function parseBelowWan(part: string): number {
+  function parseBelowWan(part: string, outerUnitScale = 1): number {
     if (!part) return 0;
+    // Colloquial shorthand after 万/亿: e.g. "一万五" -> tail "五" means 5 * (10000 / 10) = 5000
+    // (whereas "一万零五" starts with 零/〇 and means 5 * 1 = 5)
+    if (part.length === 1 && part in CN_DIGITS && outerUnitScale >= 100) {
+      const d = CN_DIGITS[part]!;
+      return d * (outerUnitScale / 10);
+    }
+
     let total = 0;
     let currentDigit: number | null = null;
+    let lastUnit = 0;
+    let hadZeroAfterUnit = false;
     for (const ch of part) {
-      if (ch in CN_DIGITS) {
+      if (ch === "零" || ch === "〇") {
+        currentDigit = 0;
+        if (lastUnit > 0) {
+          hadZeroAfterUnit = true;
+        }
+      } else if (ch in CN_DIGITS) {
         currentDigit = CN_DIGITS[ch]!;
       } else if (ch in CN_UNITS) {
         const unit = CN_UNITS[ch]!;
         const mult = currentDigit ?? (ch === "十" ? 1 : 0);
         total += mult * unit;
+        lastUnit = unit;
+        hadZeroAfterUnit = false;
         currentDigit = null;
       }
     }
-    if (currentDigit !== null) {
-      total += currentDigit;
+    if (currentDigit !== null && currentDigit > 0) {
+      // Colloquial shorthand after 百/千: e.g. "两千五" -> 2500, "一百五" -> 150 (unless "零" intervened: "两千零五" -> 2005)
+      if (!hadZeroAfterUnit && lastUnit >= 100) {
+        total += currentDigit * (lastUnit / 10);
+      } else {
+        total += currentDigit;
+      }
     }
     return total;
   }
 
-  const wanIdx = s.indexOf("万");
+  function parseBelowYi(part: string, outerUnitScale = 1): number {
+    if (!part) return 0;
+    if (part.length === 1 && part in CN_DIGITS && outerUnitScale >= 100_000_000) {
+      return CN_DIGITS[part]! * (outerUnitScale / 10);
+    }
+    const wanIdx = part.indexOf("万");
+    if (wanIdx >= 0) {
+      const high = part.slice(0, wanIdx);
+      const low = part.slice(wanIdx + 1);
+      return (high ? parseBelowWan(high) : 1) * 10_000 + parseBelowWan(low, 10_000);
+    }
+    return parseBelowWan(part);
+  }
+
+  const yiIdx = s.indexOf("亿");
   let value = 0;
-  if (wanIdx >= 0) {
-    const high = s.slice(0, wanIdx);
-    const low = s.slice(wanIdx + 1);
-    value = (high ? parseBelowWan(high) : 1) * 10000 + parseBelowWan(low);
+  if (yiIdx >= 0) {
+    const high = s.slice(0, yiIdx);
+    const low = s.slice(yiIdx + 1);
+    value = (high ? parseBelowYi(high) : 1) * 100_000_000 + parseBelowYi(low, 100_000_000);
   } else {
-    value = parseBelowWan(s);
+    value = parseBelowYi(s);
   }
   return sign * value;
 }

@@ -2,6 +2,7 @@ import type {
   CanonicalFact,
   CharacterState,
   ForeshadowingItem,
+  NumericResourceEntry,
   WorldLedger,
 } from "../schemas/index.js";
 import type { NovelRepository } from "../storage/novel-repository.js";
@@ -36,6 +37,12 @@ export interface ConsistencyCheckInput {
   body: string;
   characters: CharacterState[];
   worldLedger?: WorldLedger | null;
+  /**
+   * Optional post-chapter numeric resource balances (e.g. after applying `plannedLedgerDeltas` during generation,
+   * or from `snapshot ch-N` / current ledger when auditing an already-committed chapter N).
+   * Allows prose in chapter N to legitimately state either the pre-delta or post-delta balance.
+   */
+  ledgerAfterResources?: NumericResourceEntry[];
   canonicalFacts?: CanonicalFact[];
   foreshadowing?: ForeshadowingItem[];
   /**
@@ -70,6 +77,7 @@ export interface ConsistencyCheckReport {
 export interface ResolvedConsistencyState {
   characters: CharacterState[];
   worldLedger: WorldLedger;
+  ledgerAfterResources?: NumericResourceEntry[];
   canonicalFacts: CanonicalFact[];
   foreshadowing: ForeshadowingItem[];
   stateAsOfChapter: number;
@@ -101,9 +109,12 @@ export async function resolveConsistencyStateForChapter(
   if (chapterNumber < runState.completedChapters && chapterNumber >= 1) {
     const preChapterSnapshot = await repo.readSnapshotState(chapterNumber - 1);
     if (preChapterSnapshot) {
+      const postLedger =
+        (await repo.readSnapshotState(chapterNumber))?.worldLedger ?? (await repo.readWorldLedger());
       return {
         characters: preChapterSnapshot.characters,
         worldLedger: preChapterSnapshot.worldLedger ?? createEmptyWorldLedger(),
+        ...(postLedger?.resources ? { ledgerAfterResources: postLedger.resources } : {}),
         canonicalFacts: preChapterSnapshot.canonicalFacts,
         foreshadowing: preChapterSnapshot.foreshadowing,
         stateAsOfChapter: chapterNumber - 1,
@@ -119,6 +130,58 @@ export async function resolveConsistencyStateForChapter(
     repo.readCanonicalFacts(),
     repo.readForeshadowing(),
   ]);
+
+  if (chapterNumber === runState.completedChapters && chapterNumber >= 1) {
+    const preSnap = await repo.readSnapshotState(chapterNumber - 1);
+    if (preSnap) {
+      const preActiveByCharId = new Map<string, Set<string>>();
+      for (const preChar of preSnap.characters) {
+        const norms = new Set<string>();
+        for (const raw of preChar.inventory ?? []) {
+          const norm = normalizeInventoryName(raw.trim());
+          if (norm) norms.add(norm);
+        }
+        preActiveByCharId.set(preChar.id, norms);
+      }
+
+      const mergedCharacters = characters.map((ch) => {
+        const preNorms = preActiveByCharId.get(ch.id);
+        if (!preNorms || preNorms.size === 0 || !ch.archivedItems?.length) return ch;
+        const activeInThisChapter: string[] = [];
+        const stillArchived: string[] = [];
+        for (const raw of ch.archivedItems) {
+          const clean = raw.replace(/[（(][^）)]*[）)]$/g, "").trim();
+          const norm = normalizeInventoryName(clean);
+          if (norm && preNorms.has(norm)) {
+            activeInThisChapter.push(clean);
+          } else {
+            stillArchived.push(raw);
+          }
+        }
+        if (activeInThisChapter.length === 0) return ch;
+        return {
+          ...ch,
+          inventory: [...new Set([...(ch.inventory ?? []), ...activeInThisChapter])],
+          archivedItems: stillArchived,
+        };
+      });
+
+      const preResources = preSnap.worldLedger?.resources;
+      return {
+        characters: mergedCharacters,
+        worldLedger:
+          preResources && preResources.length > 0
+            ? { ...worldLedger, resources: preResources }
+            : worldLedger,
+        ...(worldLedger.resources?.length ? { ledgerAfterResources: worldLedger.resources } : {}),
+        canonicalFacts,
+        foreshadowing,
+        stateAsOfChapter: runState.completedChapters,
+        chapterVolumeNumber,
+        usedHistoricalSnapshot: false,
+      };
+    }
+  }
 
   return {
     characters,
@@ -384,8 +447,15 @@ export function checkChapterConsistency(
   const resources = (input.worldLedger?.resources ?? []).filter(
     (res) => res.lastUpdatedChapter <= input.chapterNumber,
   );
-  if (resources.length > 0) {
-    const mismatches = verifyProseAgainstLedger(paragraphs, resources, resources);
+  const afterResources = input.ledgerAfterResources
+    ? input.ledgerAfterResources.filter((res) => res.lastUpdatedChapter <= input.chapterNumber)
+    : resources;
+  if (resources.length > 0 || afterResources.length > 0) {
+    const mismatches = verifyProseAgainstLedger(
+      paragraphs,
+      resources.length > 0 ? resources : afterResources,
+      afterResources.length > 0 ? afterResources : resources,
+    );
     for (const mm of mismatches) {
       pushUnique({
         code: "numeric_ledger_mismatch",

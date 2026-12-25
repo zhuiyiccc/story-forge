@@ -4,16 +4,20 @@ import type {
   CharacterState,
   CriticReview,
   EngineEvent,
+  LintIssueCode,
   NovelConfig,
   NumericResourceEntry,
   RunStage,
   StyleLintReport,
   StyleReferenceProfile,
+  VolumeOutline,
   WorldLedger,
 } from "../../schemas/index.js";
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
 import { polishChapter } from "../../agents/line-editor.js";
+import { checkDraftContractConsistency } from "../chapter-contract.js";
+import { detectDraftSpoilerLeaks, type LockedSpoilerTerm } from "../spoiler-guard.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords } from "../../quality/text-utils.js";
 import {
@@ -31,14 +35,14 @@ export interface PolishStageResult {
   warnings: string[];
 }
 
-const CLEANUP_ACTIONABLE_LINT_CODES = new Set([
+const CLEANUP_ACTIONABLE_LINT_CODES: ReadonlySet<LintIssueCode> = new Set([
   "intra_ngram_repeat",
   "rolling_ban_hit",
   "micro_tic_over_budget",
   "tier1_cliche",
-  "tier2_cliche",
+  "tier2_cliche_over_budget",
   "cross_chapter_echo",
-  "ending_motif_echo",
+  "ending_motif_repeat",
 ]);
 
 /**
@@ -107,6 +111,8 @@ export async function runPolishStage(params: {
   styleReference: StyleReferenceProfile | null;
   worldLedger: WorldLedger | null | undefined;
   directorDirectivesText?: string;
+  volumeOutline?: VolumeOutline;
+  lockedSpoilers?: LockedSpoilerTerm[];
 }): Promise<PolishStageResult> {
   const {
     repo,
@@ -131,7 +137,30 @@ export async function runPolishStage(params: {
     styleReference,
     worldLedger,
     directorDirectivesText,
+    volumeOutline,
+    lockedSpoilers,
   } = params;
+
+  const evaluateHardGates = (body: string): { count: number; reason?: string } => {
+    const reasons: string[] = [];
+    if (lockedSpoilers && lockedSpoilers.length > 0) {
+      const leaks = detectDraftSpoilerLeaks(body, lockedSpoilers);
+      for (const leak of leaks) {
+        reasons.push(`提前泄露未解锁词「${leak.term}」`);
+      }
+    }
+    if (volumeOutline) {
+      const contractIssues = checkDraftContractConsistency({
+        body,
+        volumeOutline,
+        chapterNumber,
+        beats,
+      });
+      reasons.push(...contractIssues);
+    }
+    return { count: reasons.length, reason: reasons[0] };
+  };
+  const beforeHardGates = evaluateHardGates(draftBody);
 
   const warnings: string[] = [];
   let finalBody = draftBody;
@@ -365,6 +394,7 @@ export async function runPolishStage(params: {
     }
     const cleanedWords = countChineseWords(cleaned.body);
     const cleanedLint = runLint(cleaned.body);
+    const cleanedHardGates = evaluateHardGates(cleaned.body);
     const cleanedGuard = evaluateLineEditorGuard({
       beforeLint: lintReport,
       candidateLint: cleanedLint,
@@ -374,6 +404,9 @@ export async function runPolishStage(params: {
       maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
       maxScoreDrop,
       targetMinWords: config.style.targetWords.min,
+      beforeHardGateViolations: beforeHardGates.count,
+      candidateHardGateViolations: cleanedHardGates.count,
+      candidateHardGateReason: cleanedHardGates.reason,
     });
     if (cleanedGuard.allow && cleanedLint.score > candidateLint.score) {
       candidateBody = cleaned.body;
@@ -389,6 +422,7 @@ export async function runPolishStage(params: {
     report: candidateLint,
   });
 
+  const candidateHardGates = evaluateHardGates(candidateBody);
   const guard = evaluateLineEditorGuard({
     beforeLint: lintReport,
     candidateLint,
@@ -398,6 +432,9 @@ export async function runPolishStage(params: {
     maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
     maxScoreDrop,
     targetMinWords: config.style.targetWords.min,
+    beforeHardGateViolations: beforeHardGates.count,
+    candidateHardGateViolations: candidateHardGates.count,
+    candidateHardGateReason: candidateHardGates.reason,
   });
 
   if (!guard.allow) {

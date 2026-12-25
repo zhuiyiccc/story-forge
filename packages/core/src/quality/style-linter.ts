@@ -58,8 +58,8 @@ function computeEffectiveBeatUnits(beatCount?: number, beatWeights?: BeatWeight[
   return Math.max(1, beatCount ?? 4);
 }
 
-const VALID_ENDING_CHARS = /[。！？…”」』’）》"—…!?"'\u4e00-\u9fff]$/;
-const STRONG_TERMINAL_CHARS = /[。！？…”」』’）》"!?\)\—…]$/;
+const VALID_ENDING_CHARS = /[。！？…”」』’）》】\]"—…!?"'\u4e00-\u9fff]$/;
+const STRONG_TERMINAL_CHARS = /[。！？…”」』’）》】\]"!?\)\—…]$/;
 
 export function lintChapter(input: LintChapterInput): StyleLintReport {
   const { body, styleConfig } = input;

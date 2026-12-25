@@ -23,6 +23,7 @@ import { extractEntityWhitelist } from "../quality/text-utils.js";
 import { resolveVolumeClosingContext } from "./closing-mode.js";
 import { classifyChapterTier, shouldPauseAfterOutline } from "./chapter-tier.js";
 import { resolveActiveDirectorNotes } from "./director-notes.js";
+import { extractLockedFutureSpoilerTerms } from "./spoiler-guard.js";
 import {
   selectActiveCharactersForContext,
   selectRelevantForeshadowing,
@@ -732,6 +733,15 @@ export class StoryOrchestrator {
       directorDirectivesText,
     });
 
+    const lockedSpoilersForChapter = extractLockedFutureSpoilerTerms({
+      bookOutline,
+      volumeOutline,
+      chapterNumber,
+      canonicalFacts: effectiveCanonicalFacts,
+      recentSummaries: pinnedRecentSummaries,
+      directorDirectivesText,
+    });
+
     // 6. Surgical LineEditor (POLISH) + Post-Polish Safety Guard
     const polishResult = await runPolishStage({
       repo: this.repo,
@@ -756,6 +766,8 @@ export class StoryOrchestrator {
       styleReference,
       worldLedger,
       directorDirectivesText,
+      volumeOutline,
+      lockedSpoilers: lockedSpoilersForChapter,
     });
 
     // 7–8. EXTRACT + Idempotent COMMIT

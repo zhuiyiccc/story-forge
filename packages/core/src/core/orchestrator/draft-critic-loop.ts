@@ -153,8 +153,41 @@ export async function runDraftLintCriticStage(params: {
     return { draftBody, lintReport, criticReview, attemptsUsed: 1, warnings };
   }
 
+  const buildFallbackCriticReview = (
+    lint: StyleLintReport,
+    hardIssueDetails: string[] = [],
+  ): CriticReview => ({
+    pass: false,
+    overallScore: Math.max(40, lint.score - 15 - hardIssueDetails.length * 10),
+    naturalnessScore: 70,
+    continuityErrors: hardIssueDetails.map((detail) => ({
+      severity: "critical" as const,
+      paragraphIndex: 0,
+      description: detail,
+      fixSuggestion: "修正硬门禁违规并确保设定与交付物前后一致",
+    })),
+    oocIssues: [],
+    bloatIssues: [],
+    naturalnessIssues: [],
+    engagementIssues: [],
+    beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
+    revisionInstructions:
+      hardIssueDetails.length > 0
+        ? `【0-Token 硬门禁必改项】${hardIssueDetails.join("；")}`
+        : "修正 Linter HARD_FAIL 项并保持剧情完整。",
+  });
+
+  const lockedSpoilers = extractLockedFutureSpoilerTerms({
+    bookOutline,
+    volumeOutline,
+    chapterNumber,
+    canonicalFacts,
+    recentSummaries,
+    directorDirectivesText,
+  });
+
   let bestCandidate:
-    | { body: string; lint: StyleLintReport; critic?: CriticReview; score: number }
+    | { body: string; lint: StyleLintReport; critic: CriticReview; score: number }
     | undefined;
 
   const requestedResumeAttempt = Math.max(0, Math.min(maxRewrites, resumeRewriteAttempt ?? 0));
@@ -162,14 +195,16 @@ export async function runDraftLintCriticStage(params: {
   if (requestedResumeAttempt > 0 && cachedDraft) {
     draftBody = cachedDraft;
     lintReport = runLint(draftBody);
-    if (cachedCritic) {
-      criticReview = CriticReviewSchema.parse(JSON.parse(cachedCritic));
-    }
+    criticReview = cachedCritic
+      ? CriticReviewSchema.parse(JSON.parse(cachedCritic))
+      : buildFallbackCriticReview(lintReport);
     bestCandidate = {
       body: draftBody,
       lint: lintReport,
       critic: criticReview,
-      score: computeCompositeScore(lintReport, criticReview),
+      score:
+        computeCompositeScore(lintReport, cachedCritic ? criticReview : undefined) -
+        (lintReport.verdict === "HARD_FAIL" ? 25 : 0),
     };
     startAttempt = requestedResumeAttempt;
   }
@@ -331,10 +366,33 @@ export async function runDraftLintCriticStage(params: {
       report: lintReport,
     });
 
+    const draftLeaks = detectDraftSpoilerLeaks(draftBody, lockedSpoilers);
+    const draftContractIssues = checkDraftContractConsistency({
+      body: draftBody,
+      volumeOutline,
+      chapterNumber,
+      beats,
+    });
+
     if (lintReport.verdict === "HARD_FAIL" && attempt < maxRewrites) {
-      const candidateScore = computeCompositeScore(lintReport);
+      const hardDetails = [
+        ...draftLeaks.map(
+          (leak) =>
+            `正文提前泄露了尚未解锁的后期关键揭示词「${leak.term}」（原定于 ${leak.source} 揭示）`,
+        ),
+        ...draftContractIssues,
+      ];
+      // Penalize unreviewed HARD_FAIL drafts (-25) plus any deterministic spoiler/contract violations (-15 each)
+      // and attach a draft-aligned fallback CriticReview so LineEditor never receives a review from a different draft.
+      const candidateScore =
+        computeCompositeScore(lintReport) - 25 - hardDetails.length * 15;
       if (!bestCandidate || candidateScore > bestCandidate.score) {
-        bestCandidate = { body: draftBody, lint: lintReport, score: candidateScore };
+        bestCandidate = {
+          body: draftBody,
+          lint: lintReport,
+          critic: buildFallbackCriticReview(lintReport, hardDetails),
+          score: candidateScore,
+        };
       }
       continue;
     }
@@ -347,21 +405,13 @@ export async function runDraftLintCriticStage(params: {
       body: draftBody,
       characters,
       worldLedger,
+      ledgerAfterResources,
       canonicalFacts,
       foreshadowing: relevantForeshadowing,
       stateAsOfChapter: Math.max(0, chapterNumber - 1),
       chapterVolumeNumber: volumeOutline.volumeNumber,
       usedHistoricalSnapshot: true,
     });
-    const lockedSpoilers = extractLockedFutureSpoilerTerms({
-      bookOutline,
-      volumeOutline,
-      chapterNumber,
-      canonicalFacts,
-      recentSummaries,
-      directorDirectivesText,
-    });
-    const draftLeaks = detectDraftSpoilerLeaks(draftBody, lockedSpoilers);
     for (const leak of draftLeaks) {
       consistencyReport.issues.push({
         code: "premature_spoiler_leak",
@@ -373,12 +423,6 @@ export async function runDraftLintCriticStage(params: {
         suggestion: `删除「${leak.term}」并保持当下悬念边界`,
       });
     }
-    const draftContractIssues = checkDraftContractConsistency({
-      body: draftBody,
-      volumeOutline,
-      chapterNumber,
-      beats,
-    });
     for (const detail of draftContractIssues) {
       consistencyReport.issues.push({
         code: "chapter_contract_conflict",
@@ -447,8 +491,11 @@ export async function runDraftLintCriticStage(params: {
     await repo.writeTempFile(chapterNumber, "critic.json", JSON.stringify(criticReview, null, 2));
     emit({ type: "critic_completed", chapterNumber, review: criticReview });
 
+    const hardFailPenalty = lintReport.verdict === "HARD_FAIL" ? 25 : 0;
     const composite =
-      computeCompositeScore(lintReport, criticReview) - deterministicHardIssues.length * 15;
+      computeCompositeScore(lintReport, criticReview) -
+      deterministicHardIssues.length * 15 -
+      hardFailPenalty;
     if (!bestCandidate || composite >= bestCandidate.score) {
       bestCandidate = {
         body: draftBody,
@@ -504,7 +551,7 @@ export async function runDraftLintCriticStage(params: {
     if (attempt === maxRewrites && bestCandidate) {
       draftBody = bestCandidate.body;
       lintReport = bestCandidate.lint;
-      if (bestCandidate.critic) criticReview = bestCandidate.critic;
+      criticReview = bestCandidate.critic;
       const warnMsg = `第 ${chapterNumber} 章达到最大重写上限 (${maxRewrites + 1} 次)，已择优放行（Linter=${lintReport.score}, Critic=${criticReview.overallScore}, Naturalness=${criticReview.naturalnessScore}）`;
       warnings.push(warnMsg);
       emit({ type: "warning", chapterNumber, message: warnMsg });

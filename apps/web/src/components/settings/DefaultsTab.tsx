@@ -38,7 +38,7 @@ export function DefaultsTab({
 
       <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-4 text-xs text-stone-600">
         新建小说与双栏共创续写将自动套用此三档默认方案：可单独给<strong>正文执笔（Writer）</strong>
-        指定文笔最强的模型，同时让归档与精修保持高性价比（建书弹窗内也可临场修改；建好后仍可在「设定大纲 → 多模型路由」为 7 个角色逐一微调）。
+        指定文笔最强的模型，同时让归档与精修保持高性价比（建书弹窗内也可临场修改；建好后仍可在「蓝本大纲 → 多模型路由」为 7 个角色逐一微调）。
       </div>
 
       {/* Pro Tier */}

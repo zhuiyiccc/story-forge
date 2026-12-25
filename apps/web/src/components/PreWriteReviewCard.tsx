@@ -7,6 +7,7 @@ interface PreWriteReviewCardProps {
   slug: string;
   onOpenBible?: () => void;
   onOpenMemory?: () => void;
+  onPlanFirstChapter?: () => void;
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -32,6 +33,7 @@ export function PreWriteReviewCard({
   slug,
   onOpenBible,
   onOpenMemory,
+  onPlanFirstChapter,
 }: PreWriteReviewCardProps) {
   const storageKey = `sf_prewrite_review_dismissed_${slug}`;
   const [dismissed, setDismissed] = useState<boolean>(() => {
@@ -126,7 +128,7 @@ export function PreWriteReviewCard({
                 文风手册摘要（bible/style-guide.md）
               </div>
               <p className="whitespace-pre-line text-xs leading-relaxed text-stone-600">
-                {stylePreview || "尚未填写文风手册，可前往设定大纲补充你偏好的叙事口吻。"}
+                {stylePreview || "尚未填写文风手册，可前往蓝本大纲补充你偏好的叙事口吻。"}
               </p>
             </div>
             {onOpenBible && (
@@ -136,7 +138,7 @@ export function PreWriteReviewCard({
                   onClick={onOpenBible}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
                 >
-                  <BookMarked className="h-3.5 w-3.5" />
+                  <BookMarked className="h-3.5 w-3.5" aria-hidden="true" />
                   微调文风手册与世界观
                 </button>
               </div>
@@ -147,7 +149,7 @@ export function PreWriteReviewCard({
           <div className="flex flex-col justify-between rounded-xl border border-stone-200/80 bg-white p-3.5">
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-stone-800">
-                <Users className="h-3.5 w-3.5 text-amber-600" />
+                <Users className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
                 初始核心人设（{characters.length} 位）
               </div>
               {characters.length > 0 ? (
@@ -166,7 +168,7 @@ export function PreWriteReviewCard({
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-stone-500">暂无初始人物档案，可前往设定与档案添加。</p>
+                <p className="text-xs text-stone-500">暂无初始人物档案，可前往记忆档案添加。</p>
               )}
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-2">
@@ -176,20 +178,31 @@ export function PreWriteReviewCard({
                   onClick={onOpenMemory}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 hover:bg-stone-50"
                 >
-                  <Users className="h-3.5 w-3.5" />
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
                   微调初始人设与势力
                 </button>
               ) : (
                 <span />
               )}
-              <button
-                type="button"
-                onClick={handleDismiss}
-                className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
-              >
-                <Check className="h-3.5 w-3.5" />
-                确认无误，准备开写
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onPlanFirstChapter && (
+                  <button
+                    type="button"
+                    onClick={onPlanFirstChapter}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    先规划第 1 章细纲
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDismiss}
+                  className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  确认无误，准备开写
+                </button>
+              </div>
             </div>
           </div>
         </div>

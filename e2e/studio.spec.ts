@@ -201,7 +201,7 @@ test.describe("书架与全局设置中心", () => {
     await expect(page.getByText(/篇幅已更新/)).toBeVisible();
 
     // Open Memory -> Living World & Saga tab, edit stage & save
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByRole("button", { name: /活世界与篇章/ }).click();
     await expect(page.getByText(/活世界与势力格局/)).toBeVisible();
     await page.getByPlaceholder("例如：北境裂谷 → 帝都议会").fill("雾港三号码头 → 省港总署");
@@ -487,12 +487,12 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       page.getByText(/已按「网文爽文 · 强爽点快节奏」一键重塑并写入 bible\/style-guide\.md/),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "设定大纲" }).click();
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
     await expect(page.getByText("世界观", { exact: false }).first()).toBeVisible();
     await page.getByRole("button", { name: "文风规范" }).click();
     await expect(page.locator("textarea").first()).toHaveValue(/high_payoff重塑版/);
 
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
     await expect(page.getByRole("heading", { name: /作家态势总览/ })).toBeVisible();
     await expect(page.locator("span, p, h3").filter({ hasText: "陈砚" }).first()).toBeVisible();
 
@@ -502,7 +502,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByText("→ 邵家栋").click();
     await expect(page.getByText("拖延理赔调查直到货船离港")).toBeVisible();
 
-    await page.getByRole("button", { name: "阅读器" }).click();
+    await page.getByRole("button", { name: "阅读写作" }).click();
     await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
 
     expect(errors).toEqual([]);
@@ -709,7 +709,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     });
 
     await page.goto("/");
-    const harborCard = page.locator("div.group").filter({ hasText: "《雾港测试卷》" }).first();
+    const harborCard = page.locator("article.group").filter({ hasText: "《雾港测试卷》" }).first();
     await expect(harborCard).toBeVisible();
 
     // 1. Trigger one-click offline cache on bookshelf card
@@ -789,7 +789,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByTitle("关闭听书条").click();
 
     // 2. Style Reference Cloning inside Bible -> 样章克隆
-    await page.getByRole("button", { name: "设定大纲" }).click();
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
     await page.getByRole("button", { name: "样章克隆" }).click();
     await expect(page.getByText("样章文风克隆（Style Reference · 学神不抄形）")).toBeVisible();
 
@@ -968,7 +968,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     // Jump directly into Writer Briefing from the bookshelf card shortcut
     const harborCard = page
-      .locator("div.group")
+      .locator("article.group")
       .filter({ has: page.getByRole("heading", { name: "《雾港测试卷》" }) });
     await harborCard.getByRole("button", { name: "态势总览" }).click();
 
@@ -1116,7 +1116,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.goto("/");
 
     const harborCard = page
-      .locator("div.group")
+      .locator("article.group")
       .filter({ has: page.getByRole("heading", { name: "《雾港测试卷》" }) });
     await harborCard.getByRole("button", { name: "态势总览" }).click();
 
@@ -1148,7 +1148,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(page.getByText(/0-Token 一致性体检：/)).toBeVisible();
 
     // Also trigger 0-Token Consistency Check from the Reader/Writer toolbar
-    await page.getByRole("button", { name: "阅读器" }).click();
+    await page.getByRole("button", { name: "阅读写作" }).click();
     await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
     await page.getByRole("button", { name: "冲突体检" }).click();
     await expect(page.getByTestId("consistency-report-banner")).toBeVisible();
@@ -1200,7 +1200,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.keyboard.press("Escape");
 
     // 6. Switch to 设定与档案 -> verify grouped sidebar navigation renders cleanly
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
     const sidebarNav = page.getByTestId("memory-sidebar-nav");
     await expect(sidebarNav).toBeVisible();
     await expect(sidebarNav.getByText("创作编排")).toBeVisible();
@@ -1344,7 +1344,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.unroute(`**/api/novels/${importSlug}`);
 
     // 3. Navigate to 设定与档案 -> 快照回滚 -> rollback from 2 chapters back to baseline Chapter 0
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByTestId("memory-tab-rollback").click();
     await expect(page.getByText("第 0 章（刚完成 init 的初始状态）")).toBeVisible();
 

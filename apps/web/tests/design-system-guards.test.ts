@@ -90,4 +90,17 @@ describe("Story Forge Design System Phase 1 Guards", () => {
     expect(src).not.toContain("<aside");
     expect(src).not.toMatch(/lg:w-80|xl:w-96/);
   });
+
+  it("propagates 3-theme tokens globally across Studio views and uses distinct Studio tab names", () => {
+    const appSrc = fs.readFileSync(path.join(webSrcDir, "App.tsx"), "utf8");
+    const css = fs.readFileSync(path.join(webSrcDir, "index.css"), "utf8");
+    expect(appSrc).toContain("document.documentElement.dataset.studioTheme = readingTheme");
+    expect(appSrc).toContain("const shellPalette = THEME_CLASSES[readingTheme]");
+    expect(appSrc).toContain('label: "阅读写作"');
+    expect(appSrc).toContain('label: "自动创作"');
+    expect(appSrc).toContain('label: "蓝本大纲"');
+    expect(appSrc).toContain('label: "记忆档案"');
+    expect(css).toContain('[data-studio-theme="sepia"] .sf-studio-surface');
+    expect(css).toContain('[data-studio-theme="dark"] .sf-studio-surface');
+  });
 });

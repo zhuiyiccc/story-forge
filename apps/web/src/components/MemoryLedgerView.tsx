@@ -259,7 +259,17 @@ export function MemoryLedgerView({
         </div>
       );
     }
-    return <div className="py-16 text-center text-sm text-stone-500">正在加载设定档案...</div>;
+    return (
+      <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6" aria-label="正在加载记忆档案">
+        <div className="flex flex-col gap-6 lg:flex-row">
+          <div className="h-12 w-full animate-pulse rounded-2xl border border-stone-200 bg-white lg:h-96 lg:w-56 lg:shrink-0" />
+          <div className="min-w-0 flex-1 space-y-4">
+            <div className="h-32 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+            <div className="h-64 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const navGroups: Array<{
@@ -322,54 +332,72 @@ export function MemoryLedgerView({
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        {/* Grouped Left Sidebar (Desktop) / Horizontal Scroll Strip (Mobile) */}
-        <nav
-          aria-label="设定与档案分类导航"
-          data-testid="memory-sidebar-nav"
-          className="flex gap-2 overflow-x-auto rounded-2xl border border-stone-200/90 bg-white p-2 shadow-xs lg:sticky lg:top-20 lg:w-56 lg:shrink-0 lg:flex-col lg:gap-4 lg:overflow-visible lg:p-3"
-        >
-          {navGroups.map((group, gIdx) => (
-            <div
-              key={group.groupLabel}
-              className={`flex shrink-0 items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5 ${
-                gIdx > 0 ? "border-l border-stone-200/80 pl-2 lg:border-l-0 lg:border-t lg:pt-3 lg:pl-0" : ""
-              }`}
-            >
-              <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 lg:block">
-                {group.groupLabel}
-              </div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`memory-tab-${item.id}`}
-                    onClick={() => setTab(item.id)}
-                    className={`inline-flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition lg:w-full ${
-                      active
-                        ? "bg-stone-900 text-amber-50 shadow-xs"
-                        : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 truncate">
-                      <Icon
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          active ? "text-amber-300" : "text-stone-400"
-                        }`}
-                      />
-                      <span className="truncate">
-                        {item.label}
-                        {item.count !== undefined ? ` (${item.count})` : ""}
+        {/* Grouped Left Sidebar (Desktop) / Horizontal Scroll Strip with Fade Cue (Mobile) */}
+        <div className="relative lg:sticky lg:top-20 lg:w-56 lg:shrink-0">
+          <nav
+            aria-label="记忆档案分类导航"
+            data-testid="memory-sidebar-nav"
+            className="flex scroll-px-3 gap-2 overflow-x-auto rounded-2xl border border-stone-200/90 bg-white p-2 pr-8 shadow-xs lg:flex-col lg:gap-4 lg:overflow-visible lg:p-3"
+          >
+            {navGroups.map((group, gIdx) => (
+              <div
+                key={group.groupLabel}
+                className={`flex shrink-0 items-center gap-1 lg:flex-col lg:items-stretch lg:gap-0.5 ${
+                  gIdx > 0 ? "border-l border-stone-200/80 pl-2 lg:border-l-0 lg:border-t lg:pt-3 lg:pl-0" : ""
+                }`}
+              >
+                <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400 lg:block">
+                  {group.groupLabel}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`memory-tab-${item.id}`}
+                      aria-current={active ? "page" : undefined}
+                      onClick={(e) => {
+                        setTab(item.id);
+                        if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                          e.currentTarget.scrollIntoView({
+                            inline: "center",
+                            block: "nearest",
+                            behavior: "smooth",
+                          });
+                        }
+                      }}
+                      className={`inline-flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition lg:w-full ${
+                        active
+                          ? "bg-stone-900 text-amber-50 shadow-xs"
+                          : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 truncate tabular-nums">
+                        <Icon
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            active ? "text-amber-300" : "text-stone-400"
+                          }`}
+                        />
+                        <span className="truncate">
+                          {item.label}
+                          {item.count !== undefined ? ` (${item.count})` : ""}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+          {/* Right scroll-fade hint on narrow viewports */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-1 right-1 w-8 rounded-r-xl bg-gradient-to-l from-[var(--sf-card)] to-transparent lg:hidden"
+          />
+        </div>
 
         {/* Main Panel Canvas */}
         <div className="min-w-0 flex-1 space-y-5">
@@ -696,16 +724,17 @@ export function MemoryLedgerView({
 
           <div className="space-y-3">
             {searchHits.map((hit) => (
-              <div
+              <button
                 key={hit.chapterNumber}
+                type="button"
                 onClick={() => onJumpToChapter(hit.chapterNumber)}
-                className="cursor-pointer rounded-2xl border border-stone-200 bg-white p-4 transition hover:border-amber-300"
+                className="block w-full rounded-2xl border border-stone-200 bg-white p-4 text-left transition hover:border-amber-300"
               >
                 <div className="text-sm font-bold text-stone-900">
                   第 {hit.chapterNumber} 章《{hit.title}》
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-stone-600">{hit.excerpt}</p>
-              </div>
+              </button>
             ))}
           </div>
         </div>

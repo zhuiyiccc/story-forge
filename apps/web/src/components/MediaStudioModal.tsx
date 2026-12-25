@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Image as ImageIcon, KeyRound, Loader2, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
+import { ModalShell } from "./ui/ModalShell";
 
 interface MediaStudioModalProps {
   open: boolean;
@@ -126,8 +127,12 @@ export function MediaStudioModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+    <ModalShell
+      open={open}
+      label={target === "cover" ? "小说封面设置" : "章节名场面插画"}
+      onClose={onClose}
+      panelClassName="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 text-stone-900 shadow-2xl"
+    >
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
@@ -307,7 +312,6 @@ export function MediaStudioModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

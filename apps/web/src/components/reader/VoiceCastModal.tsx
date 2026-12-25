@@ -6,6 +6,7 @@ import type {
   VoiceCastCharacterHint,
   VoiceCastConfigData,
 } from "../../types";
+import { ModalShell } from "../ui/ModalShell";
 
 export interface VoiceCastModalProps {
   open: boolean;
@@ -107,8 +108,12 @@ export function VoiceCastModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl">
+    <ModalShell
+      open={open}
+      label="多角色分声线 AI 听书配音"
+      onClose={onClose}
+      panelClassName="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl"
+    >
         <div className="flex items-center justify-between border-b border-stone-100 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
@@ -157,7 +162,7 @@ export function VoiceCastModal({
                 <button
                   type="button"
                   onClick={handleAutoCast}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   按性别/定位一键自动配角
@@ -326,7 +331,6 @@ export function VoiceCastModal({
             保存配音方案
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

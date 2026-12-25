@@ -179,7 +179,7 @@ export function AnalyticsDashboard({
   return (
     <div className="space-y-5">
       {/* KPI Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
             <BookOpen className="h-3.5 w-3.5 text-amber-600" />
@@ -284,18 +284,30 @@ export function AnalyticsDashboard({
                 ))}
               </select>
             )}
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-4 rounded-full bg-stone-900" /> 综合分
+            <span className="inline-flex items-center gap-1.5">
+              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+                <line x1="1" y1="4" x2="17" y2="4" stroke="var(--sf-text)" strokeWidth="2.4" strokeLinecap="round" />
+              </svg>
+              综合分
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-4 rounded-full bg-emerald-500" /> Linter
+            <span className="inline-flex items-center gap-1.5">
+              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+                <line x1="1" y1="4" x2="17" y2="4" stroke="#10b981" strokeWidth="2" strokeDasharray="6 3" />
+              </svg>
+              Linter
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-4 rounded-full bg-amber-500" /> 自然度
+            <span className="inline-flex items-center gap-1.5">
+              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+                <line x1="1" y1="4" x2="17" y2="4" stroke="#f59e0b" strokeWidth="2" strokeDasharray="2.5 2.5" />
+              </svg>
+              自然度
             </span>
             {hookPullChapters.length > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-4 rounded-full bg-violet-500" /> 追读拉力
+              <span className="inline-flex items-center gap-1.5">
+                <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+                  <line x1="1" y1="4" x2="17" y2="4" stroke="#8b5cf6" strokeWidth="2" strokeDasharray="8 3 2 3" />
+                </svg>
+                追读拉力
               </span>
             )}
           </div>
@@ -304,7 +316,13 @@ export function AnalyticsDashboard({
         {scoredChapters.length === 0 ? (
           <div className="py-10 text-center text-xs text-stone-400">暂无章节审校得分数据</div>
         ) : (
-          <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full">
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            role="group"
+            aria-label="每章质量得分走势折线图"
+            data-testid="quality-trend-chart"
+            className="h-auto w-full"
+          >
             {[60, 70, 80, 90, 100].map((tick) => (
               <g key={tick}>
                 <line
@@ -312,7 +330,8 @@ export function AnalyticsDashboard({
                   x2={W - PAD_R}
                   y1={yFor(tick)}
                   y2={yFor(tick)}
-                  stroke={tick === 80 ? "#d6d3d1" : "#f5f5f4"}
+                  stroke="var(--sf-border)"
+                  strokeOpacity={tick === 80 ? 1 : 0.65}
                   strokeDasharray={tick === 80 ? "4 3" : undefined}
                 />
                 <text
@@ -321,7 +340,7 @@ export function AnalyticsDashboard({
                   textAnchor="end"
                   dominantBaseline="central"
                   fontSize={10}
-                  fill="#a8a29e"
+                  fill="var(--sf-muted)"
                 >
                   {tick}
                 </text>
@@ -333,14 +352,16 @@ export function AnalyticsDashboard({
               fill="none"
               stroke="#10b981"
               strokeWidth={1.8}
-              strokeOpacity={0.75}
+              strokeOpacity={0.85}
+              strokeDasharray="6 3"
             />
             <path
               d={natPath}
               fill="none"
               stroke="#f59e0b"
               strokeWidth={1.8}
-              strokeOpacity={0.85}
+              strokeOpacity={0.9}
+              strokeDasharray="2.5 2.5"
             />
             {hookPullChapters.length > 0 && (
               <path
@@ -348,11 +369,11 @@ export function AnalyticsDashboard({
                 fill="none"
                 stroke="#8b5cf6"
                 strokeWidth={1.8}
-                strokeOpacity={0.85}
-                strokeDasharray="4 2"
+                strokeOpacity={0.9}
+                strokeDasharray="8 3 2 3"
               />
             )}
-            <path d={finalPath} fill="none" stroke="#1c1917" strokeWidth={2.4} />
+            <path d={finalPath} fill="none" stroke="var(--sf-text)" strokeWidth={2.4} />
 
             {lineChapters.map((c, idx) => {
               const x = xFor(idx, lineChapters.length);
@@ -368,7 +389,7 @@ export function AnalyticsDashboard({
                       y={H - 8}
                       textAnchor="middle"
                       fontSize={9.5}
-                      fill="#78716c"
+                      fill="var(--sf-muted)"
                     >
                       {c.chapterNumber}
                     </text>
@@ -384,13 +405,24 @@ export function AnalyticsDashboard({
                             ? 2.8
                             : 4
                       }
-                      fill="#1c1917"
-                      stroke="#ffffff"
+                      fill="var(--sf-text)"
+                      stroke="var(--sf-card)"
                       strokeWidth={lineChapters.length > 80 ? 0.9 : 1.5}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`第 ${c.chapterNumber} 章《${c.title}》，综合 ${c.finalScore} 分，点击跳转阅读`}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredCh(c)}
                       onMouseLeave={() => setHoveredCh(null)}
+                      onFocus={() => setHoveredCh(c)}
+                      onBlur={() => setHoveredCh(null)}
                       onClick={() => onJumpToChapter(c.chapterNumber)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onJumpToChapter(c.chapterNumber);
+                        }
+                      }}
                     />
                   )}
                 </g>
@@ -434,12 +466,13 @@ export function AnalyticsDashboard({
                     onClick={() => onJumpToChapter(item.jumpChapter)}
                     className="group relative flex h-full min-w-[20px] flex-1 flex-col items-center justify-end"
                     title={`${item.titleText} · ${emo.label}`}
+                    aria-label={`${item.titleText} · ${emo.label}`}
                   >
                     <div
                       className="w-full max-w-[32px] rounded-t-md transition group-hover:opacity-80"
                       style={{ height: `${hPct}%`, backgroundColor: emo.color }}
                     />
-                    <span className="mt-1 font-mono text-[9.5px] text-stone-500">
+                    <span className="mt-1 font-mono text-[9.5px] tabular-nums text-stone-500">
                       {item.label}
                     </span>
                   </button>
@@ -463,7 +496,7 @@ export function AnalyticsDashboard({
                       <span className="ml-1 text-[10px] font-normal text-stone-400">(已退场)</span>
                     )}
                   </span>
-                  <span className="font-mono text-[11px] text-stone-500">
+                  <span className="font-mono text-[11px] tabular-nums text-stone-500">
                     Ch.{ch.lastAppearedChapter} · 物品 {ch.inventory.length}/18
                   </span>
                 </div>

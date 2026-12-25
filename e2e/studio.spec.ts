@@ -1348,13 +1348,16 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByTestId("memory-tab-rollback").click();
     await expect(page.getByText("第 0 章（刚完成 init 的初始状态）")).toBeVisible();
 
-    page.once("dialog", (dialog) => void dialog.accept());
     const rbPromise = page.waitForResponse(
       (res) =>
         res.url().includes(`/api/novels/${importSlug}/rollback`) &&
         res.request().method() === "POST",
     );
     await page.getByRole("button", { name: "回滚至此" }).first().click();
+    const confirmDlg = page.getByTestId("app-confirm-dialog");
+    await expect(confirmDlg).toBeVisible();
+    await page.getByTestId("app-confirm-ok").click();
+    await expect(confirmDlg).toBeHidden();
     expect((await rbPromise).status()).toBe(200);
     await expect(page.getByText(/已成功回滚至第 0 章快照/)).toBeVisible();
 

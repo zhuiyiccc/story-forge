@@ -103,4 +103,73 @@ describe("Story Forge Design System Phase 1 Guards", () => {
     expect(css).toContain('[data-studio-theme="sepia"] .sf-studio-surface');
     expect(css).toContain('[data-studio-theme="dark"] .sf-studio-surface');
   });
+
+  it("forbids native window.confirm and alert dialogs in favor of themed in-app feedback", () => {
+    const files = walkFiles(webSrcDir, [".tsx", ".ts"]);
+    const violations: string[] = [];
+
+    for (const file of files) {
+      const src = fs.readFileSync(file, "utf8");
+      const stripped = src
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      if (/\b(?:window\.(?:confirm|alert)|(?<!\.)(?:confirm|alert))\s*\(/.test(stripped)) {
+        violations.push(path.relative(process.cwd(), file));
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("routes all standalone modal components through the accessible ModalShell", () => {
+    const files = walkFiles(path.join(webSrcDir, "components"), [".tsx"]);
+    const modalFiles = files.filter((f) => {
+      const base = path.basename(f);
+      return base.endsWith("Modal.tsx") && base !== "ModalShell.tsx";
+    });
+    expect(modalFiles.length).toBeGreaterThanOrEqual(12);
+
+    const missingShell = modalFiles
+      .filter((f) => !fs.readFileSync(f, "utf8").includes("<ModalShell"))
+      .map((f) => path.relative(process.cwd(), f));
+
+    expect(missingShell).toEqual([]);
+  });
+
+  it("forbids raw structural emojis (🎙 / ⚠) inside web UI components", () => {
+    const files = walkFiles(webSrcDir, [".tsx", ".ts"]);
+    const violations: string[] = [];
+
+    for (const file of files) {
+      const src = fs.readFileSync(file, "utf8");
+      if (/[🎙⚠]/.test(src)) {
+        violations.push(path.relative(process.cwd(), file));
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("keeps multi-channel SVG patterns, theme tokens, and keyboard focusability in charts & graphs", () => {
+    const analytics = fs.readFileSync(
+      path.join(webSrcDir, "components/AnalyticsDashboard.tsx"),
+      "utf8",
+    );
+    const graph = fs.readFileSync(
+      path.join(webSrcDir, "components/RelationshipGraph.tsx"),
+      "utf8",
+    );
+
+    expect(analytics).toContain('strokeDasharray="6 3"');
+    expect(analytics).toContain('strokeDasharray="2.5 2.5"');
+    expect(analytics).toContain('stroke="var(--sf-text)"');
+    expect(analytics).toContain("tabIndex={0}");
+    expect(analytics).toContain("onKeyDown");
+
+    expect(graph).toContain('fill="var(--sf-card)"');
+    expect(graph).toContain('fill="var(--sf-text)"');
+    expect(graph).toContain('fill="var(--sf-muted)"');
+    expect(graph).toContain("tabIndex={0}");
+    expect(graph).toContain("aria-pressed={isSelected}");
+  });
 });

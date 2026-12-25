@@ -167,4 +167,68 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("统一 ModalShell 无障碍弹窗焦点管理与图表/关系图键盘交互及多通道编码", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+
+    // 1. Open ModelSettingsModal -> verify role="dialog" + aria-modal="true" + focus inside + Esc focus restoration
+    const triggerBtn = page.getByRole("button", { name: /模型与 API|配置模型 API Key/ }).first();
+    await triggerBtn.focus();
+    await triggerBtn.click();
+
+    const dialog = page.getByRole("dialog", { name: "模型、API 与语音设置" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute("aria-modal", "true");
+    await page.keyboard.press("Tab");
+    const focusInsideDialog = await dialog.evaluate((el) => el.contains(document.activeElement));
+    expect(focusInsideDialog).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(triggerBtn).toBeFocused();
+
+    // 2. Open book -> Memory Ledger -> Quality Dashboard: verify multi-channel dash patterns + keyboard chapter jump
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
+    await page.getByRole("button", { name: /质量仪表盘/ }).click();
+
+    const trendChart = page.getByTestId("quality-trend-chart");
+    await expect(trendChart).toBeVisible();
+    expect(await trendChart.locator('path[stroke-dasharray="6 3"]').count()).toBeGreaterThan(0);
+    expect(await trendChart.locator('path[stroke-dasharray="2.5 2.5"]').count()).toBeGreaterThan(0);
+
+    const firstDataPoint = trendChart.locator('circle[role="button"][tabindex="0"]').first();
+    await expect(firstDataPoint).toBeVisible();
+    await firstDataPoint.focus();
+    await page.keyboard.press("Enter");
+    // Pressing Enter on a chart data point jumps straight to Reader view
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+
+    // 3. Relationship Graph: verify keyboard focusable character nodes & selection toggle
+    await page.getByRole("button", { name: "记忆档案" }).click();
+    await page.getByRole("button", { name: /关系图谱/ }).click();
+
+    const graphSvg = page.getByTestId("relationship-graph-svg");
+    await expect(graphSvg).toBeVisible();
+    const graphNodes = graphSvg.locator('g[role="button"][tabindex="0"]');
+    const nodeCount = await graphNodes.count();
+    expect(nodeCount).toBeGreaterThan(0);
+
+    if (nodeCount > 1) {
+      const targetLabel = await graphSvg
+        .locator('g[role="button"][aria-pressed="false"]')
+        .first()
+        .getAttribute("aria-label");
+      expect(targetLabel).toBeTruthy();
+      const targetNode = graphSvg.locator(`g[role="button"][aria-label="${targetLabel}"]`);
+      await targetNode.focus();
+      await page.keyboard.press("Enter");
+      await expect(targetNode).toHaveAttribute("aria-pressed", "true");
+    }
+
+    expect(errors).toEqual([]);
+  });
 });

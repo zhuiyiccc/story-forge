@@ -295,6 +295,9 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
         <svg
           ref={svgRef}
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          role="group"
+          aria-label="人物关系图谱"
+          data-testid="relationship-graph-svg"
           className="h-auto w-full select-none rounded-xl border border-stone-100 bg-stone-50/70 touch-none"
           onPointerMove={(e) => {
             if (!draggingId) return;
@@ -327,7 +330,7 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
                 <path
                   d={`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`}
                   fill="none"
-                  stroke={isHighlighted && selectedId ? "#d97706" : "#a8a29e"}
+                  stroke={isHighlighted && selectedId ? "#d97706" : "var(--sf-muted)"}
                   strokeWidth={isHighlighted && selectedId ? 2 : 1.3}
                   strokeDasharray={edge.bidirectional ? undefined : "5 3"}
                 />
@@ -339,15 +342,15 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
                       width={shortLabel.length * 10.4 + 12}
                       height={18}
                       rx={6}
-                      fill="#ffffff"
-                      fillOpacity={0.92}
-                      stroke="#e7e5e4"
+                      fill="var(--sf-card)"
+                      fillOpacity={0.94}
+                      stroke="var(--sf-border)"
                     />
                     <text
                       textAnchor="middle"
                       dominantBaseline="central"
                       fontSize={10}
-                      fill="#44403c"
+                      fill="var(--sf-text)"
                     >
                       {shortLabel}
                     </text>
@@ -371,7 +374,18 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
                 key={char.id}
                 transform={`translate(${pos.x}, ${pos.y})`}
                 opacity={isConnected ? 1 : 0.35}
+                tabIndex={0}
+                role="button"
+                aria-label={`${char.name}（${st.label}）`}
+                aria-pressed={isSelected}
                 className="cursor-grab active:cursor-grabbing"
+                onFocus={() => setSelectedId(char.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedId(char.id);
+                  }
+                }}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   setSelectedId(char.id);
@@ -407,7 +421,7 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
                   y={radius + 14}
                   textAnchor="middle"
                   fontSize={9.5}
-                  fill="#78716c"
+                  fill="var(--sf-muted)"
                 >
                   {st.label}
                 </text>
@@ -433,7 +447,20 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-full border border-dashed border-stone-500 bg-stone-200" /> 已退场
           </span>
-          <span className="ml-auto">实线 = 双向关系 · 虚线 = 单向关系</span>
+          <span className="ml-auto inline-flex items-center gap-2">
+            <span className="inline-flex items-center gap-1">
+              <svg width="16" height="6" aria-hidden="true">
+                <line x1="0" y1="3" x2="16" y2="3" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+              双向关系
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <svg width="16" height="6" aria-hidden="true">
+                <line x1="0" y1="3" x2="16" y2="3" stroke="currentColor" strokeWidth="1.6" strokeDasharray="4 2" />
+              </svg>
+              单向关系
+            </span>
+          </span>
         </div>
       </div>
 
@@ -494,23 +521,32 @@ export function RelationshipGraph({ characters }: RelationshipGraphProps) {
                   {Object.entries(selectedChar.relationships).map(([targetKey, desc]) => {
                     const resolvedId = allIdByRef.get(targetKey);
                     const target = resolvedId ? allCharById.get(resolvedId) : undefined;
+                    if (target) {
+                      return (
+                        <button
+                          key={targetKey}
+                          type="button"
+                          onClick={() => {
+                            if (activeOnly && !charById.has(target.id)) {
+                              setActiveOnly(false);
+                            }
+                            setSelectedId(target.id);
+                          }}
+                          className="block w-full rounded-lg border border-stone-200 bg-stone-50/70 px-2.5 py-2 text-left transition hover:border-amber-300 hover:bg-amber-50/40"
+                        >
+                          <div className="font-semibold text-stone-800">→ {target.name}</div>
+                          <div className="mt-0.5 text-[11px] leading-relaxed text-stone-600">
+                            {desc}
+                          </div>
+                        </button>
+                      );
+                    }
                     return (
                       <div
                         key={targetKey}
-                        onClick={() => {
-                          if (!target) return;
-                          if (activeOnly && !charById.has(target.id)) {
-                            setActiveOnly(false);
-                          }
-                          setSelectedId(target.id);
-                        }}
-                        className={`rounded-lg border border-stone-200 bg-stone-50/70 px-2.5 py-2 ${
-                          target ? "cursor-pointer hover:border-amber-300 hover:bg-amber-50/40" : ""
-                        }`}
+                        className="rounded-lg border border-stone-200 bg-stone-50/70 px-2.5 py-2"
                       >
-                        <div className="font-semibold text-stone-800">
-                          → {target ? target.name : targetKey}
-                        </div>
+                        <div className="font-semibold text-stone-800">→ {targetKey}</div>
                         <div className="mt-0.5 text-[11px] leading-relaxed text-stone-600">
                           {desc}
                         </div>

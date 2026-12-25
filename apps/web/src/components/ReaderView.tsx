@@ -17,6 +17,7 @@ import {
   type LocalDraftRecord,
 } from "../utils/draftStorage";
 import { isImeComposing } from "../utils/keyboard";
+import { confirmDialog } from "../utils/appFeedback";
 import type {
   ChapterDetail,
   ChapterListItem,
@@ -620,14 +621,16 @@ export function ReaderView({
     setDirtyTabIds(new Set());
   }, [slug]);
 
-  const confirmLeaveNewChapterIfDirty = useCallback((): boolean => {
-    if (
-      isNewChapterDirty &&
-      !window.confirm("当前新建章节有未保存的正文内容，确定退出并暂存草稿吗？")
-    ) {
-      return false;
-    }
+  const confirmLeaveNewChapterIfDirty = useCallback(async (): Promise<boolean> => {
     if (isNewChapterDirty) {
+      const ok = await confirmDialog({
+        title: "新建章节有未保存的正文内容",
+        message: "确定退出新建章节并暂存草稿吗？",
+        confirmLabel: "暂存并退出",
+        cancelLabel: "继续编写",
+        tone: "warning",
+      });
+      if (!ok) return false;
       saveLocalDraft(buildNewChapterDraftKey(slug, nextNewChapterNum), {
         title: newChapterTitle,
         body: newChapterBody,
@@ -637,14 +640,19 @@ export function ReaderView({
   }, [isNewChapterDirty, slug, nextNewChapterNum, newChapterTitle, newChapterBody]);
 
   const handleOpenProjectDoc = useCallback(
-    (kind: ProjectDocKind) => {
-      if (!confirmLeaveNewChapterIfDirty()) return;
+    async (kind: ProjectDocKind) => {
+      if (!(await confirmLeaveNewChapterIfDirty())) return;
       const curTab = openTabs.find((t) => t.id === activeTabId);
       const nextId = kind === "chapter_beats" ? `beats:${selectedChapter}` : kind;
       if (curTab && curTab.id !== nextId && curTab.kind !== "chapter" && dirtyTabIds.has(curTab.id)) {
-        if (!window.confirm("当前文档标签页有未保存的修改，确定切换标签吗？（草稿已自动暂存）")) {
-          return;
-        }
+        const ok = await confirmDialog({
+          title: "当前文档标签页有未保存的修改",
+          message: "确定切换标签吗？（未保存内容已自动暂存至本地草稿）",
+          confirmLabel: "切换标签",
+          cancelLabel: "继续编辑",
+          tone: "warning",
+        });
+        if (!ok) return;
         setDirtyTabIds((prev) => {
           const next = new Set(prev);
           next.delete(curTab.id);
@@ -670,14 +678,19 @@ export function ReaderView({
   );
 
   const handleSelectWorkspaceTab = useCallback(
-    (tab: IdeWorkspaceTab) => {
+    async (tab: IdeWorkspaceTab) => {
       if (tab.id === activeTabId && !creatingChapter) return;
-      if (!confirmLeaveNewChapterIfDirty()) return;
+      if (!(await confirmLeaveNewChapterIfDirty())) return;
       const curTab = openTabs.find((t) => t.id === activeTabId);
       if (curTab && curTab.id !== tab.id && curTab.kind !== "chapter" && dirtyTabIds.has(curTab.id)) {
-        if (!window.confirm("当前文档标签页有未保存的修改，确定切换标签吗？（草稿已自动暂存）")) {
-          return;
-        }
+        const ok = await confirmDialog({
+          title: "当前文档标签页有未保存的修改",
+          message: "确定切换标签吗？（未保存内容已自动暂存至本地草稿）",
+          confirmLabel: "切换标签",
+          cancelLabel: "继续编辑",
+          tone: "warning",
+        });
+        if (!ok) return;
         setDirtyTabIds((prev) => {
           const next = new Set(prev);
           next.delete(curTab.id);
@@ -685,7 +698,7 @@ export function ReaderView({
         });
       }
       if (tab.kind === "chapter" && tab.chapterNumber !== selectedChapter) {
-        if (!navigateToChapter(tab.chapterNumber)) return;
+        if (!(await navigateToChapter(tab.chapterNumber))) return;
         setCreatingChapter(false);
         setActiveTabId(tab.id);
         return;
@@ -705,16 +718,20 @@ export function ReaderView({
   );
 
   const handleCloseWorkspaceTab = useCallback(
-    (tabId: string) => {
+    async (tabId: string) => {
       if (openTabs.length <= 1) return;
       const isClosingDirtyDoc = dirtyTabIds.has(tabId);
       const isClosingDirtyActiveChapter =
         tabId === `chapter:${selectedChapter}` && isEditDirty;
-      if (
-        (isClosingDirtyDoc || isClosingDirtyActiveChapter) &&
-        !window.confirm("该标签页有未保存的修改，确定关闭吗？（已自动暂存本地草稿）")
-      ) {
-        return;
+      if (isClosingDirtyDoc || isClosingDirtyActiveChapter) {
+        const ok = await confirmDialog({
+          title: "该标签页有未保存的修改",
+          message: "确定关闭该标签页吗？（内容已自动暂存本地草稿）",
+          confirmLabel: "关闭标签",
+          cancelLabel: "继续编辑",
+          tone: "warning",
+        });
+        if (!ok) return;
       }
       if (isClosingDirtyActiveChapter && detail) {
         saveLocalDraft(buildChapterDraftKey(slug, detail.chapterNumber), {
@@ -1159,12 +1176,16 @@ export function ReaderView({
     setEditing(false);
   }, [detail, isEditDirty, slug, editTitle, editBody]);
 
-  const openNewChapterComposer = () => {
-    if (
-      isEditDirty &&
-      !window.confirm("当前章节有未保存的手改内容，确定退出手改并新建章节吗？（草稿已自动暂存）")
-    ) {
-      return;
+  const openNewChapterComposer = async () => {
+    if (isEditDirty) {
+      const ok = await confirmDialog({
+        title: "当前章节有未保存的手改内容",
+        message: "确定退出手改并新建章节吗？（草稿已自动暂存至本地）",
+        confirmLabel: "暂存并新建",
+        cancelLabel: "继续编辑",
+        tone: "warning",
+      });
+      if (!ok) return;
     }
     if (isEditDirty && detail) {
       saveLocalDraft(buildChapterDraftKey(slug, detail.chapterNumber), {
@@ -1318,7 +1339,7 @@ export function ReaderView({
         {!isOffline && (
           <button
             type="button"
-            onClick={openNewChapterComposer}
+            onClick={() => void openNewChapterComposer()}
             className={`mt-5 inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-xs transition ${palette.accentBtn}`}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1356,12 +1377,14 @@ export function ReaderView({
         onOpenProjectDoc={handleOpenProjectDoc}
         onToggleTocDesktop={toggleTocDesktop}
         onSelectChapter={(num, chTitle) => {
-          if (!confirmLeaveNewChapterIfDirty()) return;
-          if (!navigateToChapter(num, chTitle)) return;
-          setCreatingChapter(false);
-          setActiveTabId(`chapter:${num}`);
+          void (async () => {
+            if (!(await confirmLeaveNewChapterIfDirty())) return;
+            if (!(await navigateToChapter(num, chTitle))) return;
+            setCreatingChapter(false);
+            setActiveTabId(`chapter:${num}`);
+          })();
         }}
-        onCreateChapter={openNewChapterComposer}
+        onCreateChapter={() => void openNewChapterComposer()}
         onResizeStart={startResizeLeftToc}
         onResetWidth={() => {
           setLeftTocWidth(256);
@@ -1423,24 +1446,26 @@ export function ReaderView({
           onToggleReviseBox={() => setShowReviseBox((v) => !v)}
           onSaveEdit={() => void handleSaveEdit()}
           onToggleEditing={() => {
-            if (editing) {
-              cancelEditing();
-              return;
-            }
-            if (!confirmLeaveNewChapterIfDirty()) return;
-            setCreatingChapter(false);
-            setActiveTabId(`chapter:${selectedChapter}`);
-            if (detail) {
-              const saved = loadLocalDraft(buildChapterDraftKey(slug, detail.chapterNumber));
-              if (
-                saved &&
-                (saved.body !== detail.body ||
-                  (saved.title !== undefined && saved.title.trim() !== detail.title))
-              ) {
-                setRecoverableChapterDraft(saved);
+            void (async () => {
+              if (editing) {
+                cancelEditing();
+                return;
               }
-            }
-            setEditing(true);
+              if (!(await confirmLeaveNewChapterIfDirty())) return;
+              setCreatingChapter(false);
+              setActiveTabId(`chapter:${selectedChapter}`);
+              if (detail) {
+                const saved = loadLocalDraft(buildChapterDraftKey(slug, detail.chapterNumber));
+                if (
+                  saved &&
+                  (saved.body !== detail.body ||
+                    (saved.title !== undefined && saved.title.trim() !== detail.title))
+                ) {
+                  setRecoverableChapterDraft(saved);
+                }
+              }
+              setEditing(true);
+            })();
           }}
           onToggleInspector={() => {
             if (isOffline) {
@@ -2041,13 +2066,15 @@ export function ReaderView({
         onOpenProjectDoc={handleOpenProjectDoc}
         onClose={() => setShowTocMobile(false)}
         onSelectChapter={(num, chTitle) => {
-          if (!confirmLeaveNewChapterIfDirty()) return;
-          if (!navigateToChapter(num, chTitle)) return;
-          setCreatingChapter(false);
-          setActiveTabId(`chapter:${num}`);
-          setShowTocMobile(false);
+          void (async () => {
+            if (!(await confirmLeaveNewChapterIfDirty())) return;
+            if (!(await navigateToChapter(num, chTitle))) return;
+            setCreatingChapter(false);
+            setActiveTabId(`chapter:${num}`);
+            setShowTocMobile(false);
+          })();
         }}
-        onCreateChapter={openNewChapterComposer}
+        onCreateChapter={() => void openNewChapterComposer()}
       />
 
       {/* Floating Audio / TTS Player Bar */}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Save, X } from "lucide-react";
 import { api } from "../api";
 import type { LibrarySettingsInfo } from "../types";
+import { ModalShell } from "./ui/ModalShell";
 
 interface LibrarySettingsModalProps {
   open: boolean;
@@ -99,8 +100,12 @@ export function LibrarySettingsModal({ open, onClose, onChanged }: LibrarySettin
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white p-6 text-stone-900 shadow-2xl">
+    <ModalShell
+      open={open}
+      label="本地书库目录设置"
+      onClose={onClose}
+      panelClassName="w-full max-w-xl overflow-hidden rounded-2xl bg-white p-6 text-stone-900 shadow-2xl"
+    >
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
@@ -238,7 +243,6 @@ export function LibrarySettingsModal({ open, onClose, onChanged }: LibrarySettin
             </div>
           </form>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -18,6 +18,7 @@ import { THEME_CLASSES } from "./components/reader/readerTheme";
 import { ReaderView } from "./components/ReaderView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import { confirmDialog } from "./utils/appFeedback";
 import {
   appendLiveStreamDelta,
   finishLiveStreamPreview,
@@ -422,11 +423,15 @@ export function App() {
     }
   };
 
-  const confirmDiscardUnsavedChanges = useCallback((): boolean => {
+  const confirmDiscardUnsavedChanges = useCallback(async (): Promise<boolean> => {
     if (!hasUnsavedChanges) return true;
-    const confirmed = window.confirm(
-      "当前页面有未保存的编辑内容，确定离开当前视图吗？（手改草稿已自动暂存在本地）",
-    );
+    const confirmed = await confirmDialog({
+      title: "当前页面有未保存的编辑内容",
+      message: "确定离开当前视图吗？（手改草稿已自动暂存在本地，下次打开可一键恢复）",
+      confirmLabel: "暂存离开",
+      cancelLabel: "继续编辑",
+      tone: "warning",
+    });
     if (confirmed) {
       setHasUnsavedChanges(false);
     }
@@ -434,9 +439,9 @@ export function App() {
   }, [hasUnsavedChanges]);
 
   const handleSwitchStudioTab = useCallback(
-    (nextTab: StudioTab) => {
+    async (nextTab: StudioTab) => {
       if (nextTab === activeTab) return;
-      if (!confirmDiscardUnsavedChanges()) return;
+      if (!(await confirmDiscardUnsavedChanges())) return;
       if (nextTab === "reader") {
         setSkipReaderRestore(false);
       }
@@ -586,10 +591,12 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                if (!confirmDiscardUnsavedChanges()) return;
-                chapterInitSlugRef.current = null;
-                setSelectedSlug(null);
-                void refreshLibrary();
+                void (async () => {
+                  if (!(await confirmDiscardUnsavedChanges())) return;
+                  chapterInitSlugRef.current = null;
+                  setSelectedSlug(null);
+                  void refreshLibrary();
+                })();
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-medium transition ${shellPalette.muted} ${shellPalette.hover}`}
               title="返回书架"
@@ -638,7 +645,7 @@ export function App() {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => handleSwitchStudioTab(t.id)}
+                  onClick={() => void handleSwitchStudioTab(t.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? shellPalette.activeTab
@@ -700,8 +707,8 @@ export function App() {
             readingLeading={readingLeading}
             onReadingLeadingChange={handleReadingLeadingChange}
             onChapterEdited={() => void refreshOverview(selectedSlug)}
-            onOpenBriefing={() => handleSwitchStudioTab("memory")}
-            onOpenBible={() => handleSwitchStudioTab("bible")}
+            onOpenBriefing={() => void handleSwitchStudioTab("memory")}
+            onOpenBible={() => void handleSwitchStudioTab("bible")}
             onUnsavedChangesChange={setHasUnsavedChanges}
           />
         </ErrorBoundary>

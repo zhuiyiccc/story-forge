@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Edit3, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { api } from "../../api";
+import { confirmDialog } from "../../utils/appFeedback";
 import type { CharacterItem } from "../../types";
 
 interface CharactersEditorPanelProps {
@@ -134,7 +135,14 @@ export function CharactersEditorPanel({
   };
 
   const handleDeleteCharacter = async (char: CharacterItem) => {
-    if (!window.confirm(`确认删除角色「${char.name}」？`)) return;
+    const confirmed = await confirmDialog({
+      title: `删除角色「${char.name}」？`,
+      message: "删除后将从人物档案列表中移除该角色及其当前物品清单记录。",
+      confirmLabel: "确认删除",
+      cancelLabel: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const nextList = characters.filter((c) => c.id !== char.id);

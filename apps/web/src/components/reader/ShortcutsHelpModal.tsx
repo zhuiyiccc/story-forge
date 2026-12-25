@@ -1,5 +1,5 @@
-import { useEffect } from "react";
 import { Keyboard, X } from "lucide-react";
+import { ModalShell } from "../ui/ModalShell";
 import type { ReaderPalette } from "./readerTheme";
 
 interface ShortcutsHelpModalProps {
@@ -40,33 +40,17 @@ const SHORTCUT_GROUPS: Array<{
 ];
 
 export function ShortcutsHelpModal({ open, palette, onClose }: ShortcutsHelpModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="快捷键速查"
-      data-testid="shortcuts-help-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <ModalShell
+      open={open}
+      label="快捷键速查"
+      testId="shortcuts-help-modal"
+      onClose={onClose}
+      preservePanelTheme
+      panelClassName={`w-full max-w-lg overflow-hidden rounded-2xl border shadow-2xl ${palette.border} ${palette.card} ${palette.text}`}
     >
-      <div
-        className={`sf-pop-in w-full max-w-lg overflow-hidden rounded-2xl border shadow-2xl ${palette.border} ${palette.card} ${palette.text}`}
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className={`flex items-center justify-between border-b px-5 py-3.5 ${palette.border}`}>
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600">
@@ -118,7 +102,6 @@ export function ShortcutsHelpModal({ open, palette, onClose }: ShortcutsHelpModa
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

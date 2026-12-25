@@ -4,6 +4,7 @@ import { api } from "../api";
 import { searchOfflineChapters } from "../offline/offlineStore";
 import type { SearchHitItem } from "../types";
 import { isImeComposing } from "../utils/keyboard";
+import { ModalShell } from "./ui/ModalShell";
 
 interface BookSearchModalProps {
   open: boolean;
@@ -107,15 +108,12 @@ export function BookSearchModal({
     };
   }, [open, slug, query, isOffline]);
 
-  // Keyboard navigation
+  // Keyboard navigation (Escape is handled by ModalShell)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "ArrowDown") {
+      if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIdx((i) => (hits.length > 0 ? (i + 1) % hits.length : 0));
       } else if (e.key === "ArrowUp") {
@@ -137,22 +135,20 @@ export function BookSearchModal({
   if (!open) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`全书检索 · ${bookTitle}`}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-stone-950/60 p-4 pt-[10vh]"
-      onClick={onClose}
+    <ModalShell
+      open={open}
+      label={`全书检索 · ${bookTitle}`}
+      onClose={onClose}
+      align="top"
+      preservePanelTheme
+      panelClassName="flex max-h-[76vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl dark:bg-stone-900 dark:text-stone-100"
     >
-      <div
-        className="flex max-h-[76vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-transparent bg-white text-stone-900 shadow-2xl dark:border-stone-700/80 dark:bg-stone-900 dark:text-stone-100"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Search Input */}
         <div className="flex items-center gap-3 border-b border-stone-200 px-4 py-3.5 dark:border-stone-800">
           <Search className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
           <input
             ref={inputRef}
+            data-autofocus
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -237,7 +233,6 @@ export function BookSearchModal({
           </span>
           <span className="hidden sm:inline">↑↓ 选择 · Enter 跳转并高亮</span>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

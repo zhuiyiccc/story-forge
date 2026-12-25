@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../api";
+import { confirmDialog } from "../../utils/appFeedback";
 import type { ForeshadowingItem } from "../../types";
 
 interface ForeshadowingEditorPanelProps {
@@ -85,7 +86,14 @@ export function ForeshadowingEditorPanel({
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm(`确认删除伏笔 ${id}？`)) return;
+    const confirmed = await confirmDialog({
+      title: `删除伏笔 ${id}？`,
+      message: "删除后该条伏笔追踪记录将从档案中移除。",
+      confirmLabel: "确认删除",
+      cancelLabel: "取消",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     await persist(
       foreshadowing.filter((f) => f.id !== id),
       `已删除伏笔 ${id}。`,

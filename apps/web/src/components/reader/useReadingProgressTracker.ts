@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { api } from "../../api";
+import { confirmDialog } from "../../utils/appFeedback";
 import { queuePendingReadingProgress } from "../../offline/offlineStore";
 import {
   loadLocalReadingProgress,
@@ -176,13 +177,16 @@ export function useReadingProgressTracker({
   );
 
   const navigateToChapter = useCallback(
-    (num: number, nextTitle?: string): boolean => {
-      if (
-        num !== selectedChapter &&
-        isEditDirty &&
-        !window.confirm("当前章节有未保存的手改内容，确定放弃修改并切换章节吗？")
-      ) {
-        return false;
+    async (num: number, nextTitle?: string): Promise<boolean> => {
+      if (num !== selectedChapter && isEditDirty) {
+        const ok = await confirmDialog({
+          title: "当前章节有未保存的手改内容",
+          message: "确定放弃当前编辑并切换章节吗？（手改草稿已自动暂存在本地）",
+          confirmLabel: "切换章节",
+          cancelLabel: "继续编辑",
+          tone: "warning",
+        });
+        if (!ok) return false;
       }
       shouldRestoreRef.current = false;
       if (num !== selectedChapter) {

@@ -6,11 +6,18 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.15.0 确定性创作底座、分级自动驾驶、写作质量四阶段引擎、超长篇架构、AI 原生小说 IDE、性能分包与全栈安全加固演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.15.1 确定性创作底座、分级自动驾驶、写作质量四阶段引擎、超长篇架构、AI 原生小说 IDE、性能分包与全栈安全加固演进记录）
 
 ---
 
-## 核心能力（v0.15.0）
+## 核心能力（v0.15.1）
+
+- **全栈防丢稿并发锁、多模型流式兼容、首屏分包压缩 78% 与纵深安全加固（v0.15.1 稳定性、性能与安全升级）**：
+  - **编辑器草稿零丢失与中文 IME 保护（#66）**：全栈补齐中文拼音组合态 `Enter` 防误触与 macOS `Option + ←/→` 快捷键保护；接入 `500ms` 防抖 `localStorage` 本地草稿自动暂存与崩溃恢复横幅，统一拦截未保存切页与 PWA 更新强刷，并修复移动端项目文档抽屉与夜间主题对比度。
+  - **小说级并发互斥锁、增量提案合并与局域网零断连重绑（#67）**：引入小说级与会话级异步互斥锁（`createKeyedAsyncMutex`），防止后台流水线与 AI 对话改稿互踩；记忆提案升级为实体级增量 Patch，正文 Hunk 支持 `beforeText` 段落位移重定位与单章 `wordCount` 同步；`PUT /api/network/lan` 失败自动回滚回 `127.0.0.1` 监听，杜绝服务失联。
+  - **双态一致性校验、中文大数泛化与多模型推理流兼容（#68）**：`ConsistencyChecker` 精确分离章前物品/历史快照与章后数值账本（`ledgerAfterResources`），泛化 `亿` 与口语简写（`一百五`、`两万五`）及 `1–99` 契约对账，对齐润色阶段硬门禁；网关完整支持 `reasoning_content` 工具链回传、流式 `<think>` 过滤、`Retry-After` 退避与 400 参数自适应降级。
+  - **首屏入口包缩减 78% 与千章级存储/导出加速（#69）**：按需懒加载重视图与 CodeMirror 将首屏入口包从 `1,269 kB` 降至 `284 kB`（gzip `76 kB`），`useSyncExternalStore` 隔离 30–60Hz 流式 Token 渲染；升级 LRU 持久化 SQLite FTS5 连接与事务索引、IndexedDB 游标检索及异步线程池 ZIP/EPUB/DOCX 打包。
+  - **桌面更新完整性、局域网纵深防御与 CLI 全栈对齐（#70 / #71）**：收紧 macOS 自更新 `.app` 符号链接边界与 `codesign --deep --strict` 验签，补齐回退安装包 SHA-512 校验与 GitHub Release 原子发布；服务端统一 SSRF + DNS Rebinding 拦截、悬空软链越界防护、CSP 安全头、局域网 PIN 15 分钟轮换 + 防爆破限流及本机破坏性接口限权；CLI 对齐 `--autonomy / --proposal / --api-key-env`、两段式 `Ctrl+C` 优雅暂停并统一全仓 14 处版本号门禁。
 
 - **确定性创作底座、分级自动驾驶（L2/L3/L4）与核心提示词大瘦身（v0.15.0 架构跃迁）**：
   - **物理信息隔离与远期剧透硬门禁（#62）**：`buildStaticSystemPrefix` 为 Outliner / Writer / Critic / CoWriter 按卷物理剥离 `endingAnchor`、后续卷高潮/转折及 `world.md` 中后期终局真相段（同时保持卷内跨角色静态前缀字节一致，零损 DeepSeek 前缀缓存）；自动抽取未解锁远期揭示词，在 Outliner Zod 硬门禁与 Critic 0-Token 预检中硬拦截提前泄题。

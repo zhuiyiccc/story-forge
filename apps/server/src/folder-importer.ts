@@ -1,4 +1,4 @@
-import { existsSync, promises as fs, realpathSync } from "node:fs";
+import { existsSync, lstatSync, promises as fs, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
@@ -38,28 +38,35 @@ export const ALLOWED_PROJECT_ROOT_ENTRIES = new Set([
 
 export const SAFE_ASSET_FILE_REGEX = /^[A-Za-z0-9._-]+\.(?:png|jpg|jpeg|webp|json)$/i;
 
-function resolveRealHostPathWithAncestors(resolvedPath: string): string {
+function resolveRealHostPathWithAncestors(resolvedPath: string, depth = 0): string {
+  if (depth > 16) return resolvedPath;
   try {
     if (existsSync(resolvedPath)) {
       return realpathSync(resolvedPath);
     }
   } catch {
-    return resolvedPath;
+    // fall through to ancestor walk
   }
   const suffixParts: string[] = [];
   let cursor = resolvedPath;
   while (true) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    suffixParts.unshift(path.basename(cursor));
-    cursor = parent;
     try {
+      const st = lstatSync(cursor);
+      if (st.isSymbolicLink()) {
+        const linkTarget = readlinkSync(cursor);
+        const nextTarget = path.resolve(path.dirname(cursor), linkTarget, ...suffixParts);
+        return resolveRealHostPathWithAncestors(nextTarget, depth + 1);
+      }
       if (existsSync(cursor)) {
         return path.join(realpathSync(cursor), ...suffixParts);
       }
     } catch {
-      break;
+      // cursor does not exist yet; step up to parent
     }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    suffixParts.unshift(path.basename(cursor));
+    cursor = parent;
   }
   return resolvedPath;
 }

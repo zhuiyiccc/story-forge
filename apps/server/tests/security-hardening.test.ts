@@ -122,6 +122,11 @@ describe("Server SSRF, symlink, CSP, open-redirect & LAN privilege hardening", (
       const sneakySshSubpath = path.join(tmpDir, "sneaky-ssh-link", "id_rsa");
       await fs.symlink(path.join(os.homedir(), ".ssh"), path.join(tmpDir, "sneaky-ssh-link"));
       expect(checkForbiddenHostDirectory(sneakySshSubpath)).toMatch(/禁止访问敏感配置或密钥目录/);
+
+      // Even a dangling symlink pointing into a not-yet-created sensitive directory must be blocked
+      const danglingLink = path.join(tmpDir, "dangling-gnupg-link");
+      await fs.symlink(path.join(os.homedir(), ".gnupg", "nonexistent-subdir"), danglingLink);
+      expect(checkForbiddenHostDirectory(danglingLink)).toMatch(/禁止访问敏感配置或密钥目录/);
     }
 
     const settingsStore = new GlobalSettingsStore(

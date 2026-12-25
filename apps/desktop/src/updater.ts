@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -19,9 +19,10 @@ import {
   isSafeExternalHttpUrl,
   isTrustedGithubReleaseUrl,
   launchMacSelfReplaceHelper,
-  parseLatestMacYmlSha512,
+  parseReleaseYmlSha512,
   resolveMacAppBundlePath,
   resolveSafeDownloadFileName,
+  verifyFileSha512,
 } from "./self-replace.js";
 
 const { autoUpdater } = electronUpdater;
@@ -149,13 +150,24 @@ export class DesktopUpdater {
   private preparedMacAppPath: string | null = null;
   private preparedStagingDir: string | null = null;
   private latestMacYmlUrl: string | null = null;
+  private latestReleaseYmlUrl: string | null = null;
   private matchedAssetName: string | null = null;
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private ipcRegistered = false;
   private activeInteractiveCheck = false;
+  private readonly hasRunningJobs?: () => boolean;
+  private readonly prepareForUpdateQuit?: () => void;
 
-  constructor(private readonly getMainWindow: () => BrowserWindow | null) {
+  constructor(
+    private readonly getMainWindow: () => BrowserWindow | null,
+    lifecycleHooks?: {
+      hasRunningJobs?: () => boolean;
+      prepareForUpdateQuit?: () => void;
+    },
+  ) {
+    this.hasRunningJobs = lifecycleHooks?.hasRunningJobs;
+    this.prepareForUpdateQuit = lifecycleHooks?.prepareForUpdateQuit;
     this.nativeEnabled = canUseNativeAutoUpdater();
     this.macAppBundlePath = process.platform === "darwin" ? resolveMacAppBundlePath() : null;
     this.macSelfReplaceEligible =
@@ -413,7 +425,17 @@ export class DesktopUpdater {
     const latestMacYmlAsset = remote.assets.find(
       (a) => a.name.toLowerCase() === "latest-mac.yml",
     );
+    const platformYmlName =
+      process.platform === "darwin"
+        ? "latest-mac.yml"
+        : process.platform === "win32"
+          ? "latest.yml"
+          : "latest-linux.yml";
+    const platformYmlAsset = remote.assets.find(
+      (a) => a.name.toLowerCase() === platformYmlName,
+    );
     this.latestMacYmlUrl = latestMacYmlAsset?.downloadUrl ?? null;
+    this.latestReleaseYmlUrl = platformYmlAsset?.downloadUrl ?? null;
     this.matchedAssetName = matchedAsset?.name ?? null;
 
     const canSelfReplaceThisRelease =
@@ -521,7 +543,15 @@ export class DesktopUpdater {
       },
     });
 
-    await pipeline(nodeStream, createWriteStream(targetPath));
+    const partPath = `${targetPath}.part`;
+    rmSync(partPath, { force: true });
+    try {
+      await pipeline(nodeStream, createWriteStream(partPath));
+      renameSync(partPath, targetPath);
+    } catch (err) {
+      rmSync(partPath, { force: true });
+      throw err;
+    }
     return { transferred, total: total || transferred };
   }
 
@@ -597,7 +627,7 @@ export class DesktopUpdater {
         const assetFileName =
           this.matchedAssetName ||
           resolveSafeDownloadFileName(downloadUrl, "Story-Forge-mac.zip");
-        const expectedDigest = parseLatestMacYmlSha512(ymlText, assetFileName);
+        const expectedDigest = parseReleaseYmlSha512(ymlText, assetFileName);
         if (!expectedDigest?.sha512) {
           throw new Error(`latest-mac.yml 中未找到 ${assetFileName} 的 SHA-512 校验值`);
         }
@@ -678,9 +708,15 @@ export class DesktopUpdater {
     try {
       const downloadsDir = path.resolve(app.getPath("downloads"));
       mkdirSync(downloadsDir, { recursive: true });
+      const fallbackExt =
+        process.platform === "win32"
+          ? ".exe"
+          : process.platform === "linux"
+            ? ".AppImage"
+            : ".dmg";
       const safeFileName = resolveSafeDownloadFileName(
         downloadUrl,
-        `Story-Forge-${this.state.latestVersion ?? "latest"}.dmg`,
+        `Story-Forge-${this.state.latestVersion ?? "latest"}${fallbackExt}`,
       );
       const ext = path.extname(safeFileName).toLowerCase();
       if (!SAFE_INSTALLER_EXTS.has(ext)) {
@@ -691,13 +727,42 @@ export class DesktopUpdater {
         throw new Error("安装包目标保存路径非法");
       }
 
-      const { transferred, total } = await this.streamDownloadFile(downloadUrl, targetPath, 99);
+      let expectedInstallerDigest: { sha512: string; size?: number } | null = null;
+      if (this.latestReleaseYmlUrl && isTrustedGithubReleaseUrl(this.latestReleaseYmlUrl)) {
+        const ymlRes = await fetch(this.latestReleaseYmlUrl, {
+          headers: { "User-Agent": `Story-Forge/${this.state.currentVersion}` },
+        });
+        if (!ymlRes.ok) {
+          throw new Error(`获取官方安装包校验清单失败（HTTP ${ymlRes.status}）`);
+        }
+        const ymlText = await ymlRes.text();
+        expectedInstallerDigest = parseReleaseYmlSha512(
+          ymlText,
+          this.matchedAssetName || safeFileName,
+        );
+      }
 
-      if (process.platform === "darwin") {
+      const { transferred, total } = await this.streamDownloadFile(downloadUrl, targetPath, 96);
+
+      if (expectedInstallerDigest) {
+        if (expectedInstallerDigest.size && transferred !== expectedInstallerDigest.size) {
+          rmSync(targetPath, { force: true });
+          throw new Error(
+            `安装包字节大小校验不匹配（期望 ${expectedInstallerDigest.size}，实际 ${transferred}）`,
+          );
+        }
+        const hashOk = await verifyFileSha512(targetPath, expectedInstallerDigest.sha512);
+        if (!hashOk) {
+          rmSync(targetPath, { force: true });
+          throw new Error("安装包 SHA-512 完整性校验不匹配，已删除不安全文件");
+        }
+      }
+
+      if (process.platform === "darwin" && expectedInstallerDigest) {
         try {
-          execFileSync("xattr", ["-cr", targetPath], { stdio: "ignore" });
+          execFileSync("/usr/bin/xattr", ["-cr", targetPath], { stdio: "ignore" });
         } catch {
-          // Best-effort only
+          // Best-effort only after SHA-512 verification succeeds
         }
       }
 
@@ -723,8 +788,28 @@ export class DesktopUpdater {
     }
   }
 
+  private async confirmQuitIfJobsRunning(): Promise<boolean> {
+    if (!this.hasRunningJobs?.()) return true;
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      buttons: ["安全中断任务并立即更新", "稍后再更新"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "创作任务正在运行",
+      message: "当前有小说生成或修订任务正在后台运行。",
+      detail: "立即重启更新将安全中断当前模型请求并保留已提交的章节检查点；也可选择稍后再点击安装更新。",
+    });
+    if (response !== 0) {
+      this.setState({ autoInstallOnReady: false });
+      return false;
+    }
+    this.prepareForUpdateQuit?.();
+    return true;
+  }
+
   async installUpdate(): Promise<boolean> {
     if (this.state.mode === "native" && this.nativeEnabled) {
+      if (!(await this.confirmQuitIfJobsRunning())) return false;
       autoUpdater.quitAndInstall(false, true);
       return true;
     }
@@ -736,6 +821,7 @@ export class DesktopUpdater {
       this.preparedStagingDir &&
       existsSync(this.preparedMacAppPath)
     ) {
+      if (!(await this.confirmQuitIfJobsRunning())) return false;
       try {
         const logFile = path.join(app.getPath("userData"), "last-update.log");
         this.setState({ detail: "正在关闭旧版本并替换重启…" });

@@ -29,7 +29,7 @@ const RunNovelBodySchema = z.object({
   outlineOnly: z.boolean().default(false),
   autonomyMode: AutonomyModeSchema.optional(),
   directorNote: z.string().max(1500).optional(),
-  maxBudgetUsd: z.number().positive().optional(),
+  maxBudgetUsd: z.number().positive().max(1000).optional(),
 });
 
 const CreateDirectorNoteBodySchema = z.object({
@@ -711,6 +711,12 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
 
     const config = await repo.readConfig();
     if (parsed.data.maxBudgetUsd !== undefined) {
+      if (!ctx.isLoopbackClient(c) && parsed.data.maxBudgetUsd > config.limits.maxBudgetUsd) {
+        return c.json(
+          { error: "安全限制：局域网设备不可上调超过小说当前配置的预算上限，请在电脑本机调整。" },
+          403,
+        );
+      }
       config.limits.maxBudgetUsd = parsed.data.maxBudgetUsd;
     }
 

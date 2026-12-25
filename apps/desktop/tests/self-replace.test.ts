@@ -12,6 +12,7 @@ import {
   isSafeExternalHttpUrl,
   isTrustedGithubReleaseUrl,
   parseLatestMacYmlSha512,
+  parseReleaseYmlSha512,
   resolveMacAppBundlePath,
   resolveSafeDownloadFileName,
   verifyFileSha512,
@@ -212,6 +213,26 @@ describe("macOS self-replace auto-updater helpers", () => {
     ).rejects.toThrow(/应用标识校验失败/);
 
     if (process.platform !== "win32") {
+      // Intra-bundle relative symlink (standard macOS Electron Frameworks layout) is allowed
+      await fs.mkdir(path.join(validApp, "Contents", "Frameworks"), { recursive: true });
+      await fs.symlink(
+        "../MacOS/Story Forge",
+        path.join(validApp, "Contents", "Frameworks", "HelperLink"),
+      );
+      await expect(
+        assertSafeExtractedMacBundle(validApp, extractDir, "com.storyforge.desktop"),
+      ).resolves.toBeUndefined();
+
+      // Symlink escaping .app into sibling file inside extractDir MUST be rejected!
+      const siblingInsideExtract = path.join(extractDir, "sibling-payload.txt");
+      await fs.writeFile(siblingInsideExtract, "payload");
+      const siblingLink = path.join(validApp, "Contents", "sibling-escape-link");
+      await fs.symlink(siblingInsideExtract, siblingLink);
+      await expect(
+        assertSafeExtractedMacBundle(validApp, extractDir, "com.storyforge.desktop"),
+      ).rejects.toThrow(/符号链接/);
+      await fs.unlink(siblingLink);
+
       const outsideTarget = path.join(tmp, "outside-secret.txt");
       await fs.writeFile(outsideTarget, "secret");
       await fs.symlink(outsideTarget, path.join(validApp, "Contents", "escape-link"));
@@ -220,7 +241,24 @@ describe("macOS self-replace auto-updater helpers", () => {
       ).rejects.toThrow(/符号链接/);
     }
 
-    // 5. Shell swap script pins trusted system PATH
-    expect(buildMacSelfReplaceScript()).toContain('export PATH="/usr/bin:/bin:/usr/sbin:/sbin"');
+    // 5. Cross-platform latest.yml SHA-512 parsing & single-instance relaunch command
+    const winYml = [
+      "version: 0.15.0",
+      "files:",
+      "  - url: Story-Forge-Setup-0.15.0.exe",
+      `    sha512: ${expectedSha512}`,
+      "    size: 4096",
+      "path: Story-Forge-Setup-0.15.0.exe",
+      `sha512: ${expectedSha512}`,
+    ].join("\n");
+    expect(parseReleaseYmlSha512(winYml, "Story-Forge-Setup-0.15.0.exe")).toEqual({
+      sha512: expectedSha512,
+      size: 4096,
+    });
+
+    const script = buildMacSelfReplaceScript();
+    expect(script).toContain('export PATH="/usr/bin:/bin:/usr/sbin:/sbin"');
+    expect(script).toContain('/usr/bin/open "$TARGET_APP"');
+    expect(script).not.toContain("open -n");
   });
 });

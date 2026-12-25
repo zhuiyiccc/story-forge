@@ -70,10 +70,10 @@ export function resolveSafeDownloadFileName(downloadUrl: string, fallbackName: s
 }
 
 /**
- * Parses `electron-builder`'s `latest-mac.yml` manifest and extracts the expected SHA-512
- * digest (and optional byte size) for the given release `.zip` filename.
+ * Parses `electron-builder`'s `latest*.yml` (`latest-mac.yml`, `latest.yml`, `latest-linux.yml`)
+ * manifest and extracts the expected SHA-512 digest (and optional byte size) for `targetAssetName`.
  */
-export function parseLatestMacYmlSha512(
+export function parseReleaseYmlSha512(
   ymlContent: string,
   targetAssetName: string,
 ): { sha512: string; size?: number } | null {
@@ -157,6 +157,8 @@ export function parseLatestMacYmlSha512(
   return null;
 }
 
+export const parseLatestMacYmlSha512 = parseReleaseYmlSha512;
+
 /**
  * Computes the streaming SHA-512 hash of `filePath` and compares it in constant time
  * against an expected base64 or hex SHA-512 string from `latest-mac.yml`.
@@ -187,15 +189,23 @@ export async function verifyFileSha512(
 }
 
 /**
- * Verifies that an extracted `.app` bundle contains no symlinks escaping `extractRoot`
- * and (if `expectedBundleId` is present in `Info.plist`) matches the expected bundle ID.
+ * Verifies that an extracted `.app` bundle resides inside `extractRoot`, contains no symlinks
+ * escaping the `.app` bundle boundary itself, and (if `expectedBundleId` is provided) matches
+ * `CFBundleIdentifier` in `Contents/Info.plist`.
  */
 export async function assertSafeExtractedMacBundle(
   appPath: string,
   extractRoot: string,
   expectedBundleId?: string,
 ): Promise<void> {
-  const resolvedRoot = path.resolve(extractRoot);
+  const resolvedExtractRoot = path.resolve(extractRoot);
+  const resolvedAppRoot = path.resolve(appPath);
+  if (
+    resolvedAppRoot !== resolvedExtractRoot &&
+    !resolvedAppRoot.startsWith(resolvedExtractRoot + path.sep)
+  ) {
+    throw new Error(`解压出的应用路径超出暂存目录边界：${appPath}`);
+  }
 
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir);
@@ -206,10 +216,10 @@ export async function assertSafeExtractedMacBundle(
         const linkTarget = await readlink(fullPath);
         const resolvedTarget = path.resolve(path.dirname(fullPath), linkTarget);
         if (
-          resolvedTarget !== resolvedRoot &&
-          !resolvedTarget.startsWith(resolvedRoot + path.sep)
+          resolvedTarget !== resolvedAppRoot &&
+          !resolvedTarget.startsWith(resolvedAppRoot + path.sep)
         ) {
-          throw new Error(`更新包包含指向解压目录外部的非法符号链接：${name} -> ${linkTarget}`);
+          throw new Error(`更新包包含指向应用包 (.app) 外部的非法符号链接：${name} -> ${linkTarget}`);
         }
       } else if (st.isDirectory()) {
         await walk(fullPath);
@@ -217,7 +227,7 @@ export async function assertSafeExtractedMacBundle(
     }
   };
 
-  await walk(appPath);
+  await walk(resolvedAppRoot);
 
   if (expectedBundleId) {
     const plistPath = path.join(appPath, "Contents", "Info.plist");
@@ -341,7 +351,11 @@ export function findExtractedAppBundle(extractDir: string): string | null {
 export async function extractMacZipAndStripQuarantine(
   zipPath: string,
   extractDir: string,
-  options?: { expectedSha512?: string; expectedBundleId?: string },
+  options?: {
+    expectedSha512?: string;
+    expectedBundleId?: string;
+    requireValidCodesign?: boolean;
+  },
 ): Promise<string> {
   const validZip = await verifyZipHeader(zipPath);
   if (!validZip) {
@@ -366,6 +380,17 @@ export async function extractMacZipAndStripQuarantine(
   }
 
   await assertSafeExtractedMacBundle(appPath, extractDir, options?.expectedBundleId);
+
+  const requireCodesign =
+    Boolean(options?.requireValidCodesign) || process.env.STORY_FORGE_SIGNED_MAC === "1";
+  const hasEmbeddedSignature = existsSync(path.join(appPath, "Contents", "_CodeSignature"));
+  if (process.platform === "darwin" && (requireCodesign || hasEmbeddedSignature)) {
+    try {
+      await execFileAsync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
+    } catch {
+      throw new Error("更新包代码签名完整性校验失败（二进制或资源可能被篡改），已拒绝安装更新");
+    }
+  }
 
   // Strip any quarantine attributes ahead of swap so relaunched app opens cleanly
   try {
@@ -453,7 +478,7 @@ export function buildMacSelfReplaceScript(): string {
     'rm -rf "$BACKUP_APP" "$STAGING_DIR"',
     'echo "[$(date)] Self-replace update succeeded."',
     'if [ "${SF_SKIP_RELAUNCH:-0}" != "1" ]; then',
-    '  /usr/bin/open -n "$TARGET_APP"',
+    '  /usr/bin/open "$TARGET_APP"',
     "fi",
     "",
   ].join("\n");

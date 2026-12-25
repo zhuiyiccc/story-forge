@@ -45,7 +45,7 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await page.getByLabel("关键章执笔模型升级策略").selectOption("explicit_route");
 
     // 2. BibleEditor -> Multi-Model Routing: enable & disable optional writerKeyChapter route
-    await page.getByRole("button", { name: "设定大纲" }).click();
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
     await page.getByRole("button", { name: "多模型路由" }).click();
     await expect(page.getByText("★ Writer（关键章专属 · 可选）")).toBeVisible();
     await page.getByRole("button", { name: "启用关键章专属模型" }).click();
@@ -58,7 +58,7 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await expect(page.getByText("已通过 Zod 校验并原子写入本地仓库文件")).toBeVisible();
 
     // 3. Memory -> World Ledger: add a Reader Promise, save, and verify it surfaces in Briefing
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByRole("button", { name: /活世界/ }).click();
     await expect(page.getByText(/读者核心期待清单/)).toBeVisible();
     await page.getByRole("button", { name: "新增读者期待" }).click();
@@ -143,10 +143,27 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await expect(saveBtn).toBeVisible();
     await page.getByRole("button", { name: "取消编辑" }).click();
 
-    // Restore light theme cleanly for subsequent tests
-    await page.getByTestId("toolbar-appearance-btn").click();
-    await page.getByTestId("reader-appearance-popover").getByTitle("纸白主题").click();
-    await page.keyboard.press("Escape");
+    // 5. Global 3-theme propagation: dark theme persists across 自动创作 / 蓝本大纲 / 记忆档案 / 书架
+    await page.getByRole("button", { name: "自动创作" }).click();
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
+    await page.getByRole("button", { name: "记忆档案" }).click();
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
+
+    // Return to Bookshelf -> dark theme persists & bookshelf theme toggle cycles dark -> light
+    await page.getByTitle("返回书架").click();
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
+    await page.getByTestId("bookshelf-theme-toggle").click();
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("light");
+
+    // 6. Bookshelf no-cover card has single heading (no duplicate title) + direct "继续创作" entry
+    const harborHeadings = page.getByRole("heading", { name: "《雾港测试卷》" });
+    await expect(harborHeadings).toHaveCount(1);
+    const continueCreateBtn = page.getByRole("button", { name: "继续创作" }).first();
+    await expect(continueCreateBtn).toBeVisible();
+    await continueCreateBtn.click();
+    await expect(page.getByRole("heading", { name: "全自动创作控制台" })).toBeVisible();
 
     expect(errors).toEqual([]);
   });

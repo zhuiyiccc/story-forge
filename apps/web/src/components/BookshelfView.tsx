@@ -16,7 +16,9 @@ import {
   Image as ImageIcon,
   KeyRound,
   Loader2,
+  Moon,
   MoreHorizontal,
+  PenLine,
   Pencil,
   Plus,
   QrCode,
@@ -24,6 +26,7 @@ import {
   Search,
   Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   WifiOff,
   X,
@@ -42,7 +45,8 @@ import {
   loadLocalReadingProgress,
   resolveLatestReadingProgress,
 } from "../readingProgress";
-import type { HealthInfo, NovelListItem, ReadingProgress } from "../types";
+import type { HealthInfo, NovelListItem, ReadingProgress, ReadingTheme } from "../types";
+import { THEME_CLASSES } from "./reader/readerTheme";
 import { UpdateBanner } from "./UpdateBanner";
 
 const CreateNovelWizardModal = lazy(() =>
@@ -75,6 +79,8 @@ interface BookshelfViewProps {
   offlineCacheMap: Record<string, OfflineBookBadgeInfo>;
   syncedOfflineNotice?: string | null;
   updater: AppUpdaterController;
+  theme: ReadingTheme;
+  onThemeChange: (t: ReadingTheme) => void;
   onRefresh: () => void;
   onOfflineCacheUpdated: () => void;
   onSelectNovel: (slug: string, initialTab?: "reader" | "run" | "memory" | "bible") => void;
@@ -91,6 +97,8 @@ export function BookshelfView({
   offlineCacheMap,
   syncedOfflineNotice,
   updater,
+  theme,
+  onThemeChange,
   onRefresh,
   onOfflineCacheUpdated,
   onSelectNovel,
@@ -293,15 +301,30 @@ export function BookshelfView({
     () => novels.reduce((sum, n) => sum + n.totalWords, 0),
     [novels],
   );
+  const shelfPalette = THEME_CLASSES[theme];
+  const nextTheme: ReadingTheme =
+    theme === "light" ? "sepia" : theme === "sepia" ? "dark" : "light";
+  const themeLabelMap: Record<ReadingTheme, string> = {
+    light: "纸白",
+    sepia: "护眼",
+    dark: "夜间",
+  };
 
   return (
-    <div className="min-h-screen bg-[#faf8f4] text-stone-900">
+    <div
+      className={`sf-studio-surface min-h-screen transition-colors duration-200 ${shelfPalette.bg} ${shelfPalette.text}`}
+    >
       <UpdateBanner updater={updater} />
-      <header className="sticky top-0 z-20 border-b border-stone-200/80 bg-[#faf8f4]/92 backdrop-blur-md">
+      <header
+        className={`sticky top-0 z-20 border-b backdrop-blur-md transition-colors duration-200 ${shelfPalette.border} ${shelfPalette.header}`}
+      >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-stone-900 via-stone-800 to-amber-950 text-amber-300 shadow-sm ring-1 ring-stone-900/10">
-              <BookOpen className="h-5 w-5" />
+            <div
+              data-sf-static-surface
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-stone-900 via-stone-800 to-amber-950 text-amber-300 shadow-sm ring-1 ring-stone-900/10"
+            >
+              <BookOpen className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -376,6 +399,22 @@ export function BookshelfView({
                 </span>
                 {hasPendingUpdate && (
                   <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="bookshelf-theme-toggle"
+                onClick={() => onThemeChange(nextTheme)}
+                aria-label={`切换界面主题（当前：${themeLabelMap[theme]}）`}
+                title={`当前：${themeLabelMap[theme]}主题，点击切换为${themeLabelMap[nextTheme]}模式`}
+                className="rounded-lg p-1.5 text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+              >
+                {theme === "dark" ? (
+                  <Moon className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                ) : theme === "sepia" ? (
+                  <BookOpen className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                ) : (
+                  <Sun className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
                 )}
               </button>
               <button
@@ -626,12 +665,35 @@ export function BookshelfView({
           </section>
         )}
 
-        {novels.length === 0 && !loading ? (
+        {loading && novels.length === 0 ? (
+          <div
+            data-testid="bookshelf-skeleton"
+            className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3"
+            aria-label="正在加载书架作品"
+          >
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xs"
+              >
+                <div className="h-44 w-full animate-pulse bg-stone-100" />
+                <div className="space-y-3 p-5">
+                  <div className="h-5 w-2/3 animate-pulse rounded-lg bg-stone-100" />
+                  <div className="h-3.5 w-full animate-pulse rounded bg-stone-100" />
+                  <div className="h-3.5 w-4/5 animate-pulse rounded bg-stone-100" />
+                  <div className="pt-2">
+                    <div className="h-1.5 w-full animate-pulse rounded-full bg-stone-100" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : novels.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-stone-300 bg-white px-6 py-20 text-center shadow-2xs">
             <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-amber-200/80">
-              <Sparkles className="h-7 w-7" />
+              <Sparkles className="h-7 w-7" aria-hidden="true" />
             </div>
-            <h2 className="reader-serif text-xl font-bold text-stone-900">书房尚空，执笔开卷</h2>
+            <h2 className="reader-serif text-balance text-xl font-bold text-stone-900">书房尚空，执笔开卷</h2>
             <p className="mt-2 max-w-lg text-sm leading-relaxed text-stone-500">
               新建一本小说从大纲起笔，或导入本地已有小说文件夹与草稿续写，也可以把书库目录直接切换到已有{" "}
               <code className="rounded bg-stone-100 px-1.5 py-0.5 text-xs">novels/</code> 文件夹。
@@ -701,39 +763,52 @@ export function BookshelfView({
               const isMenuOpen = openMenuSlug === novel.slug;
 
               return (
-                <div
+                <article
                   key={novel.slug}
+                  tabIndex={0}
+                  aria-label={`打开小说《${novel.title}》`}
                   onClick={() => onSelectNovel(novel.slug, "reader")}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectNovel(novel.slug, "reader");
+                    }
+                  }}
                   className="group relative flex cursor-pointer flex-col justify-between overflow-visible rounded-2xl border border-stone-200/90 bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-amber-300/80 hover:shadow-md"
                 >
                   {/* Cover art header */}
-                  <div className="relative h-44 w-full overflow-hidden rounded-t-2xl bg-gradient-to-br from-[#231f1c] via-[#2f2822] to-[#4a2e14]">
+                  <div
+                    data-sf-static-surface
+                    className="relative h-44 w-full overflow-hidden rounded-t-2xl bg-gradient-to-br from-[#231f1c] via-[#2f2822] to-[#4a2e14]"
+                  >
                     {novel.coverUrl ? (
                       <img
                         src={novel.coverUrl}
                         alt={novel.title}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                       />
                     ) : (
                       <div className="relative flex h-full w-full flex-col justify-between p-4 text-white/95">
                         {/* Decorative vertical book spine line */}
                         <div className="pointer-events-none absolute inset-y-0 left-3 w-px bg-amber-200/15" />
-                        <div className="flex items-center justify-between pl-2">
+                        <div className="flex items-center justify-between gap-2 pl-2">
                           <span className="rounded-lg bg-white/12 px-2 py-0.5 text-[11px] font-medium text-amber-100 backdrop-blur-xs ring-1 ring-white/10">
                             {novel.genre}
                           </span>
-                          <span className="font-mono text-[10px] text-amber-200/60">
+                          <span className="truncate font-mono text-[10px] text-amber-200/65">
                             {novel.slug}
                           </span>
                         </div>
                         <div className="pl-2">
-                          <div className="reader-serif text-xl font-bold tracking-wide text-amber-50 drop-shadow-xs">
+                          <h2 className="reader-serif text-balance text-xl font-bold tracking-wide text-amber-50 drop-shadow-xs transition group-hover:text-amber-200">
                             《{novel.title}》
-                          </div>
-                          <div className="mt-1 text-[11px] text-amber-100/70">
-                            {novel.completedChapters} / {novel.targetTotalChapters} 章 ·{" "}
-                            {(novel.totalWords / 10000).toFixed(2)} 万字
-                          </div>
+                          </h2>
+                          {!isRunning && !isDone && (
+                            <div className="mt-1 text-[11px] text-amber-100/70">连载中</div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -752,13 +827,13 @@ export function BookshelfView({
 
                     <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
                       {isRunning ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/90 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-xs backdrop-blur-xs">
-                          <Loader2 className="h-3 w-3 animate-spin" />
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/90 px-2.5 py-0.5 text-[11px] font-semibold text-stone-950 shadow-xs backdrop-blur-xs">
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                           创作中
                         </span>
                       ) : isDone ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/90 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-xs backdrop-blur-xs">
-                          <CheckCircle2 className="h-3 w-3" />
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                           已完结
                         </span>
                       ) : null}
@@ -771,7 +846,7 @@ export function BookshelfView({
                         className="inline-flex items-center gap-1 rounded-lg bg-black/55 px-2 py-1 text-[11px] font-medium text-white opacity-90 backdrop-blur-xs transition hover:bg-black/80 sm:opacity-0 sm:group-hover:opacity-100"
                         title="AI 配封面或上传自定义封面"
                       >
-                        <ImageIcon className="h-3 w-3 text-amber-300" />
+                        <ImageIcon className="h-3 w-3 text-amber-300" aria-hidden="true" />
                         {novel.coverUrl ? "换封面" : "配封面"}
                       </button>
                     </div>
@@ -779,24 +854,30 @@ export function BookshelfView({
 
                   <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
                     <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <h2 className="reader-serif text-lg font-bold tracking-tight text-stone-900 transition group-hover:text-amber-700">
-                          《{novel.title}》
-                        </h2>
-                        {!isRunning && !isDone && (
-                          <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
-                            连载中
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-stone-500 sm:text-[13px]">
+                      {novel.coverUrl && (
+                        <div className="mb-1.5 flex items-start justify-between gap-2">
+                          <h2 className="reader-serif text-lg font-bold tracking-tight text-stone-900 transition group-hover:text-amber-700">
+                            《{novel.title}》
+                          </h2>
+                          {!isRunning && !isDone && (
+                            <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
+                              连载中
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <p
+                        className={`${
+                          novel.coverUrl ? "line-clamp-2" : "line-clamp-3"
+                        } text-xs leading-relaxed text-stone-500 sm:text-[13px]`}
+                      >
                         {novel.premise}
                       </p>
                     </div>
 
                     <div className="mt-4 space-y-3 border-t border-stone-100 pt-3.5">
                       <div>
-                        <div className="flex items-center justify-between text-xs text-stone-600">
+                        <div className="flex items-center justify-between tabular-nums text-xs text-stone-600">
                           <span>
                             进度 <strong className="text-stone-900">{novel.completedChapters}</strong> /{" "}
                             {novel.targetTotalChapters} 章
@@ -818,19 +899,19 @@ export function BookshelfView({
                       {readProgress && (
                         <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-50/75 px-2.5 py-1.5 text-[11px] text-amber-900 ring-1 ring-amber-200/70">
                           <span className="flex min-w-0 items-center gap-1.5 truncate">
-                            <Bookmark className="h-3 w-3 shrink-0 text-amber-600" />
+                            <Bookmark className="h-3 w-3 shrink-0 text-amber-600" aria-hidden="true" />
                             <span className="truncate">
                               读至第 {readProgress.chapterNumber} 章
                               {readProgress.chapterTitle ? ` · ${readProgress.chapterTitle}` : ""}
                             </span>
                           </span>
-                          <span className="shrink-0 font-semibold text-amber-700">
+                          <span className="shrink-0 tabular-nums font-semibold text-amber-700">
                             {readProgress.scrollPercent}%
                           </span>
                         </div>
                       )}
 
-                      <div className="flex items-center justify-between text-[11px] text-stone-500">
+                      <div className="flex items-center justify-between tabular-nums text-[11px] text-stone-500">
                         <span>未回收伏笔 {novel.openForeshadowing} 条</span>
                         {offlineInfo && offlineInfo.cachedChapters > 0 ? (
                           <span
@@ -840,13 +921,13 @@ export function BookshelfView({
                                 : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
                             }`}
                           >
-                            <CloudDownload className="h-3 w-3" />
+                            <CloudDownload className="h-3 w-3" aria-hidden="true" />
                             已离线 {offlineInfo.cachedChapters}/
                             {Math.max(novel.completedChapters, offlineInfo.cachedChapters)} 章
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1">
-                            <Coins className="h-3 w-3 text-stone-400" />$
+                            <Coins className="h-3 w-3 text-stone-400" aria-hidden="true" />$
                             {novel.estimatedCostUsd.toFixed(3)}
                           </span>
                         )}
@@ -858,6 +939,17 @@ export function BookshelfView({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {!isOffline && !isDone && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectNovel(novel.slug, "run")}
+                              className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-800 transition hover:bg-stone-200"
+                              title="直达自动创作控制台继续生成新章"
+                            >
+                              <PenLine className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                              继续创作
+                            </button>
+                          )}
                           {!isOffline && (
                             <button
                               type="button"
@@ -865,7 +957,7 @@ export function BookshelfView({
                               className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100"
                               title="打开作家态势总览（势力格局、人物物品与 AI 上下文编排）"
                             >
-                              <Compass className="h-3 w-3" />
+                              <Compass className="h-3 w-3" aria-hidden="true" />
                               态势总览
                             </button>
                           )}
@@ -988,7 +1080,7 @@ export function BookshelfView({
                       </div>
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
@@ -998,9 +1090,9 @@ export function BookshelfView({
         {!isOffline && health?.novelsRootDir && (
           <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/70 pt-4 text-[11px] text-stone-500">
             <div className="flex min-w-0 items-center gap-2">
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
               <span className="shrink-0">本地书库：</span>
-              <code className="truncate font-mono text-[11px] text-stone-600">
+              <code className="min-w-0 truncate wrap-anywhere font-mono text-[11px] text-stone-600">
                 {health.novelsRootDir}
               </code>
               <button
@@ -1011,7 +1103,7 @@ export function BookshelfView({
                 切换目录
               </button>
             </div>
-            <div className="flex items-center gap-3 text-stone-400">
+            <div className="flex items-center gap-3 tabular-nums text-stone-400">
               <span>共 {novels.length} 部作品</span>
               <span>·</span>
               <span>累计 {(totalLibraryWords / 10000).toFixed(2)} 万字</span>

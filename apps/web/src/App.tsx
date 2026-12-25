@@ -144,15 +144,13 @@ export function App() {
     localStorage.setItem("sf_leading", l);
   };
 
-  // Sync root dataset theme & browser/PWA theme-color bar with active studio theme
+  // Sync root dataset theme & browser/PWA theme-color bar globally across Bookshelf + all Studio views
   useEffect(() => {
-    const activeTheme: ReadingTheme =
-      selectedSlug && activeTab === "reader" ? readingTheme : "light";
-    document.documentElement.dataset.studioTheme = activeTheme;
+    document.documentElement.dataset.studioTheme = readingTheme;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) return;
-    meta.content = THEME_CLASSES[activeTheme].themeColorHex;
-  }, [selectedSlug, activeTab, readingTheme]);
+    meta.content = THEME_CLASSES[readingTheme].themeColorHex;
+  }, [readingTheme]);
 
   const refreshLibrary = useCallback(async () => {
     setLoadingList(true);
@@ -449,7 +447,7 @@ export function App() {
 
   if (lanDisabledMessage) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-50 p-4">
+      <div className="sf-studio-surface flex min-h-screen items-center justify-center bg-[var(--sf-bg)] p-4 text-[var(--sf-text)]">
         <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 text-center shadow-lg">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
             <ShieldAlert className="h-6 w-6" />
@@ -470,7 +468,7 @@ export function App() {
 
   if (requiresPairing) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-50 p-4">
+      <div className="sf-studio-surface flex min-h-screen items-center justify-center bg-[var(--sf-bg)] p-4 text-[var(--sf-text)]">
         <form
           onSubmit={handleSubmitPairingCode}
           className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-xl"
@@ -525,6 +523,8 @@ export function App() {
         offlineCacheMap={offlineCacheMap}
         syncedOfflineNotice={syncedOfflineNotice}
         updater={updater}
+        theme={readingTheme}
+        onThemeChange={handleThemeChange}
         onRefresh={() => void refreshLibrary()}
         onOfflineCacheUpdated={() => void refreshOfflineMap()}
         onSelectNovel={(slug, initialTab) => {
@@ -541,13 +541,13 @@ export function App() {
 
   const isRunning = liveJob?.status === "running";
   const tabs: Array<{ id: StudioTab; label: string; icon: typeof BookOpen }> = [
-    { id: "reader", label: "阅读器", icon: BookOpen },
+    { id: "reader", label: "阅读写作", icon: BookOpen },
     { id: "run", label: "自动创作", icon: Activity },
-    { id: "bible", label: "设定大纲", icon: BookMarked },
-    { id: "memory", label: "设定与档案", icon: Database },
+    { id: "bible", label: "蓝本大纲", icon: BookMarked },
+    { id: "memory", label: "记忆档案", icon: Database },
   ];
-  const shellPalette = activeTab === "reader" ? THEME_CLASSES[readingTheme] : THEME_CLASSES.light;
-  const isDarkShell = activeTab === "reader" && readingTheme === "dark";
+  const shellPalette = THEME_CLASSES[readingTheme];
+  const isDarkShell = readingTheme === "dark";
 
   return (
     <div
@@ -656,7 +656,7 @@ export function App() {
 
       {/* Main Content */}
       {!overview ? (
-        <div className="mx-auto max-w-3xl px-4 py-12">
+        <div className="sf-studio-surface mx-auto max-w-3xl px-4 py-12">
           <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center">
             <Loader2 className="mx-auto mb-3 h-7 w-7 animate-spin text-amber-600" />
             <h2 className="text-base font-bold text-stone-900">正在初始化小说蓝本...</h2>
@@ -664,7 +664,10 @@ export function App() {
               Architect 正在按你选定的大纲构建专属世界观、文风规范、总纲、卷一大纲与角色声线档案（约 30–90 秒）。
             </p>
             {streamEvents.length > 0 && (
-              <div className="mt-4 max-h-48 overflow-y-auto rounded-xl bg-stone-950 p-3 text-left font-mono text-xs text-stone-300">
+              <div
+                data-sf-static-surface
+                className="mt-4 max-h-48 overflow-y-auto rounded-xl bg-stone-950 p-3 text-left font-mono text-xs text-stone-300"
+              >
                 {streamEvents.map((e) => (
                   <div key={`${e.jobId ?? "job"}:${e.seq}`}>{JSON.stringify(e.event)}</div>
                 ))}
@@ -673,7 +676,7 @@ export function App() {
           </div>
         </div>
       ) : activeTab === "reader" ? (
-        <ErrorBoundary key={`reader-${selectedSlug}`} fallbackTitle="阅读器视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+        <ErrorBoundary key={`reader-${selectedSlug}`} fallbackTitle="阅读写作视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
           <ReaderView
             slug={selectedSlug}
             title={overview.config.title}
@@ -703,70 +706,76 @@ export function App() {
           />
         </ErrorBoundary>
       ) : isOffline ? (
-        <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <div className="sf-studio-surface mx-auto max-w-xl px-4 py-16 text-center">
           <div className="rounded-2xl border border-amber-200 bg-white p-8 shadow-xs">
             <WifiOff className="mx-auto mb-3 h-8 w-8 text-amber-600" />
             <h2 className="text-base font-bold text-stone-900">离线模式下仅支持阅读已缓存章节</h2>
             <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-              自动创作、设定大纲与设定档案需要连接电脑宿主服务。你可以先在阅读器里离线追更，待连回局域网后自动同步进度。
+              自动创作、蓝本大纲与记忆档案需要连接电脑宿主服务。你可以先在阅读写作台离线追更，待连回局域网后自动同步进度。
             </p>
             <button
               type="button"
               onClick={() => setActiveTab("reader")}
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800"
             >
-              <BookOpen className="h-3.5 w-3.5" />
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
               回到离线阅读器
             </button>
           </div>
         </div>
       ) : activeTab === "run" ? (
-        <ErrorBoundary key={`run-${selectedSlug}`} fallbackTitle="创作控制台渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <Suspense fallback={<StudioViewFallback />}>
-            <RunConsoleView
-              slug={selectedSlug}
-              overview={overview}
-              job={liveJob}
-              events={streamEvents}
-              onRefreshOverview={() => void refreshOverview(selectedSlug)}
-              onOpenBible={() => setActiveTab("bible")}
-              onOpenMemory={() => setActiveTab("memory")}
-              onJumpToChapter={(num) => {
-                chapterInitSlugRef.current = selectedSlug;
-                setSkipReaderRestore(true);
-                setSelectedChapter(num);
-                setActiveTab("reader");
-              }}
-            />
-          </Suspense>
-        </ErrorBoundary>
+        <div className="sf-studio-surface">
+          <ErrorBoundary key={`run-${selectedSlug}`} fallbackTitle="创作控制台渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+            <Suspense fallback={<StudioViewFallback />}>
+              <RunConsoleView
+                slug={selectedSlug}
+                overview={overview}
+                job={liveJob}
+                events={streamEvents}
+                onRefreshOverview={() => void refreshOverview(selectedSlug)}
+                onOpenBible={() => setActiveTab("bible")}
+                onOpenMemory={() => setActiveTab("memory")}
+                onJumpToChapter={(num) => {
+                  chapterInitSlugRef.current = selectedSlug;
+                  setSkipReaderRestore(true);
+                  setSelectedChapter(num);
+                  setActiveTab("reader");
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       ) : activeTab === "bible" ? (
-        <ErrorBoundary key={`bible-${selectedSlug}`} fallbackTitle="设定大纲视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <Suspense fallback={<StudioViewFallback />}>
-            <BibleEditorView
-              slug={selectedSlug}
-              onSaved={() => void refreshOverview(selectedSlug)}
-              onUnsavedChangesChange={setHasUnsavedChanges}
-            />
-          </Suspense>
-        </ErrorBoundary>
+        <div className="sf-studio-surface">
+          <ErrorBoundary key={`bible-${selectedSlug}`} fallbackTitle="蓝本大纲视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+            <Suspense fallback={<StudioViewFallback />}>
+              <BibleEditorView
+                slug={selectedSlug}
+                onSaved={() => void refreshOverview(selectedSlug)}
+                onUnsavedChangesChange={setHasUnsavedChanges}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       ) : (
-        <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="设定与档案视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <Suspense fallback={<StudioViewFallback />}>
-            <MemoryLedgerView
-              slug={selectedSlug}
-              overview={overview}
-              chapters={overview.chapters}
-              onRolledBack={() => void refreshOverview(selectedSlug)}
-              onJumpToChapter={(num) => {
-                chapterInitSlugRef.current = selectedSlug;
-                setSkipReaderRestore(true);
-                setSelectedChapter(num);
-                setActiveTab("reader");
-              }}
-            />
-          </Suspense>
-        </ErrorBoundary>
+        <div className="sf-studio-surface">
+          <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="记忆档案视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
+            <Suspense fallback={<StudioViewFallback />}>
+              <MemoryLedgerView
+                slug={selectedSlug}
+                overview={overview}
+                chapters={overview.chapters}
+                onRolledBack={() => void refreshOverview(selectedSlug)}
+                onJumpToChapter={(num) => {
+                  chapterInitSlugRef.current = selectedSlug;
+                  setSkipReaderRestore(true);
+                  setSelectedChapter(num);
+                  setActiveTab("reader");
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </div>
       )}
 
       {/* Mobile Bottom Tab Bar (PWA Native Feel, Theme-Linked) */}

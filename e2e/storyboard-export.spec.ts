@@ -46,15 +46,15 @@ test.describe("出版导出（DOCX / 网文投稿）与剧情板 / 伏笔轴 / E
     expect(errors).toEqual([]);
   });
 
-  test("设定与档案 -> 剧情板与伏笔轴：分卷卡片、情绪筛选、伏笔时间轴与 Eval 2.0 体检", async ({
+  test("记忆档案 -> 剧情板与伏笔轴：分卷卡片、情绪筛选、伏笔时间轴与 Eval 2.0 体检", async ({
     page,
   }) => {
     const errors = trackPageErrors(page);
     await page.goto("/");
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
 
-    // Switch to 设定与档案 -> 剧情板与伏笔轴
-    await page.getByRole("button", { name: "设定与档案" }).click();
+    // Switch to 记忆档案 -> 剧情板与伏笔轴
+    await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByTestId("memory-tab-storyboard").click();
 
     await expect(page.getByTestId("storyboard-view")).toBeVisible();

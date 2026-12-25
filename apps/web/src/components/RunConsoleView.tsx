@@ -1,7 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   Activity,
-  BookMarked,
   ClipboardList,
   Layers,
   Loader2,
@@ -407,6 +406,7 @@ export function RunConsoleView({
           slug={slug}
           onOpenBible={onOpenBible}
           onOpenMemory={onOpenMemory}
+          onPlanFirstChapter={!pendingBeats && remaining > 0 ? () => void handlePlanOutlineOnly() : undefined}
         />
       )}
 
@@ -448,7 +448,7 @@ export function RunConsoleView({
         </div>
 
         {/* Visual KPI Metrics Strip */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-4">
           <div className="rounded-xl border border-stone-200/80 bg-[#faf8f4] p-3">
             <div className="text-[11px] font-medium text-stone-500">章节进度</div>
             <div className="mt-1 flex items-baseline gap-1">
@@ -597,47 +597,6 @@ export function RunConsoleView({
         {notice && (
           <div className="mt-3 rounded-xl bg-amber-50 px-3.5 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
             {notice}
-          </div>
-        )}
-
-        {overview.runState.completedChapters === 0 && !pendingBeats && !isRunning && (
-          <div className="mt-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Sparkles className="h-4 w-4 text-emerald-600" />
-                <span>本书创作蓝本已初始化完成 · 接下来建议按需操作：</span>
-              </div>
-              {onOpenBible && (
-                <button
-                  type="button"
-                  onClick={onOpenBible}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-50"
-                >
-                  <BookMarked className="h-3.5 w-3.5 text-emerald-600" />
-                  查看 / 微调设定大纲
-                </button>
-              )}
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] leading-relaxed text-emerald-900/90 sm:grid-cols-3">
-              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
-                <strong className="text-emerald-950">① 核对本书专属设定</strong>
-                <div>
-                  在「设定大纲」检查世界观、文风规范与第一卷走向，可直接改定再开写。
-                </div>
-              </div>
-              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
-                <strong className="text-emerald-950">② 先看第 1 章细纲（推荐）</strong>
-                <div>
-                  点击下方「先规划细纲」，可先微调第 1 章开局冲突、转折与爽点再写正文。
-                </div>
-              </div>
-              <div className="rounded-lg bg-white/80 px-2.5 py-2 ring-1 ring-emerald-200/70">
-                <strong className="text-emerald-950">③ 一键连续生成</strong>
-                <div>
-                  满意当前大纲也可直接点「开始自动生成」，随时可在右侧调整节奏模式。
-                </div>
-              </div>
-            </div>
           </div>
         )}
 

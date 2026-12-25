@@ -186,6 +186,145 @@
 }
 
 /* ============================================================================
+ * Studio Multi-Theme Surface Adaptation (Bookshelf / RunConsole / Bible / Memory)
+ * Keeps Light theme untouched while seamlessly adapting nested panels to Sepia & Dark.
+ * ============================================================================ */
+[data-studio-theme="sepia"] .sf-studio-surface :is(.bg-white, .bg-white\/85, .bg-white\/90, .bg-white\/80):not([data-sf-static-surface]) {
+  background-color: var(--sf-card);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface :is(.bg-\[\#faf8f4\], .bg-stone-50, .bg-stone-50\/70, .bg-stone-50\/60, .bg-stone-100):not([data-sf-static-surface]) {
+  background-color: var(--sf-surface);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface :is(.border-stone-200, .border-stone-200\/90, .border-stone-200\/80, .border-stone-200\/70, .border-stone-100, .border-stone-300):not([data-sf-static-surface]) {
+  border-color: var(--sf-border);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface :is(.divide-stone-100, .divide-stone-200) > :not(:first-child) {
+  border-color: var(--sf-border);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface :is(.text-stone-900, .text-stone-800):not([data-sf-static-surface]) {
+  color: var(--sf-text);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface :is(.text-stone-700, .text-stone-600, .text-stone-500, .text-stone-400):not([data-sf-static-surface]) {
+  color: var(--sf-muted);
+}
+
+[data-studio-theme="sepia"] .sf-studio-surface .bg-stone-900:not([data-sf-static-surface]) {
+  background-color: var(--sf-primary-fill);
+  color: var(--sf-primary-ink);
+}
+
+/* Dark Theme Surface Mapping */
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-white, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/75):not([data-sf-static-surface]) {
+  background-color: var(--sf-card);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-\[\#faf8f4\], .bg-stone-50, .bg-stone-50\/70, .bg-stone-50\/60, .bg-stone-100, .bg-stone-100\/90, .bg-zinc-50\/60, .bg-zinc-100):not([data-sf-static-surface]) {
+  background-color: var(--sf-surface);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-stone-200, .bg-stone-200\/80):not([data-sf-static-surface]) {
+  background-color: var(--sf-border);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.border-stone-200, .border-stone-200\/90, .border-stone-200\/80, .border-stone-200\/70, .border-stone-100, .border-stone-300, .border-zinc-200):not([data-sf-static-surface]) {
+  border-color: var(--sf-border);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.divide-stone-100, .divide-stone-200) > :not(:first-child) {
+  border-color: var(--sf-border);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-stone-900, .text-stone-800):not([data-sf-static-surface]) {
+  color: var(--sf-text);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-stone-700, .text-stone-600, .text-stone-500, .text-stone-400, .text-zinc-500):not([data-sf-static-surface]) {
+  color: var(--sf-muted);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-stone-900, .bg-stone-800):not([data-sf-static-surface]) {
+  background-color: var(--sf-primary-fill);
+  color: var(--sf-primary-ink);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface .bg-stone-900:not([data-sf-static-surface]):hover {
+  background-color: #ffffff;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-amber-50, .bg-amber-50\/75, .bg-amber-50\/70, .bg-amber-50\/50, .bg-amber-50\/40, .bg-amber-100, .from-amber-50, .from-amber-50\/80):not([data-sf-static-surface]) {
+  background-color: rgba(245, 158, 11, 0.12);
+  background-image: none;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.border-amber-200, .border-amber-200\/90, .border-amber-300):not([data-sf-static-surface]) {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-amber-950, .text-amber-900, .text-amber-800, .text-amber-700):not([data-sf-static-surface]) {
+  color: #fcd34d;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-emerald-50, .bg-emerald-50\/95, .bg-emerald-50\/90, .bg-emerald-50\/70, .bg-emerald-50\/30, .bg-emerald-100):not([data-sf-static-surface]) {
+  background-color: rgba(16, 185, 129, 0.12);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.border-emerald-200, .border-emerald-200\/90, .border-emerald-200\/80, .border-emerald-300):not([data-sf-static-surface]) {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-emerald-950, .text-emerald-900, .text-emerald-800, .text-emerald-700):not([data-sf-static-surface]) {
+  color: #6ee7b7;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-rose-50, .bg-rose-50\/95, .bg-rose-50\/30, .bg-rose-100):not([data-sf-static-surface]) {
+  background-color: rgba(244, 63, 94, 0.13);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.border-rose-200, .border-rose-200\/80, .border-rose-300):not([data-sf-static-surface]) {
+  border-color: rgba(251, 113, 133, 0.35);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-rose-950, .text-rose-900, .text-rose-800, .text-rose-700, .text-rose-600):not([data-sf-static-surface]) {
+  color: #fda4af;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.bg-sky-50, .bg-violet-50):not([data-sf-static-surface]) {
+  background-color: rgba(56, 189, 248, 0.12);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.text-sky-800, .text-sky-700, .text-violet-800, .text-violet-700):not([data-sf-static-surface]) {
+  color: #93c5fd;
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.hover\:bg-stone-100, .hover\:bg-stone-50, .hover\:bg-stone-200):not([data-sf-static-surface]):hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(input, select, textarea):not([data-sf-static-surface]) {
+  background-color: var(--sf-surface);
+  border-color: var(--sf-border-strong);
+  color: var(--sf-text);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface .bg-amber-700:not([data-sf-static-surface]) {
+  background-color: var(--sf-accent-fill);
+  color: var(--sf-accent-ink);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface .bg-amber-700:not([data-sf-static-surface]):hover {
+  background-color: var(--sf-accent-hover);
+}
+
+[data-studio-theme="dark"] .sf-studio-surface :is(.ring-amber-200, .ring-amber-200\/80, .ring-amber-200\/70, .ring-emerald-200, .ring-emerald-200\/70, .ring-rose-200, .ring-stone-200) {
+  --tw-ring-color: rgba(255, 255, 255, 0.14);
+}
+
+/* ============================================================================
  * CodeMirror 6 Novel IDE Styling (Squiggly Diagnostics & Cursor Inline Diff)
  * ============================================================================ */
 .cm-editor.cm-focused {

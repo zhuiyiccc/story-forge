@@ -18,10 +18,13 @@ export function LogStreamSection({
 }: LogStreamSectionProps) {
   return (
     <>
-      <section className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-950 text-stone-200 shadow-xs">
+      <section
+        data-sf-static-surface
+        className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-950 text-stone-200 shadow-xs"
+      >
         <div className="flex items-center justify-between border-b border-stone-800 px-4 py-2.5 text-xs">
           <span className="font-mono font-semibold text-stone-300">实时引擎事件流（SSE）</span>
-          <span className="text-stone-500">{events.length} 条记录</span>
+          <span className="tabular-nums text-stone-400">{events.length} 条记录</span>
         </div>
 
         <div className="h-[420px] overflow-y-auto p-4 font-mono text-xs leading-6">

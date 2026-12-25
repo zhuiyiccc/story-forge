@@ -118,6 +118,19 @@ export function BibleEditorView({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [isBibleDirty]);
 
+  // Support Cmd+S / Ctrl+S shortcut for saving World Bible, Style Guide, YAML, or Model Routing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        if (tab === "outlines" || tab === "styleRef" || saving) return;
+        e.preventDefault();
+        void handleSave();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   const handleSave = async () => {
     setSaving(true);
     setStatusMsg(null);
@@ -233,7 +246,15 @@ export function BibleEditorView({
         </div>
       );
     }
-    return <div className="py-16 text-center text-sm text-stone-500">正在加载设定与大纲...</div>;
+    return (
+      <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6" aria-label="正在加载蓝本与大纲">
+        <div className="h-12 animate-pulse rounded-2xl border border-stone-200 bg-white" />
+        <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5">
+          <div className="h-4 w-56 animate-pulse rounded bg-stone-100" />
+          <div className="h-72 animate-pulse rounded-xl bg-stone-100" />
+        </div>
+      </div>
+    );
   }
 
   const presetById = new Map(presets.map((p) => [p.id, p]));
@@ -280,10 +301,14 @@ export function BibleEditorView({
             type="button"
             disabled={saving}
             onClick={handleSave}
+            title="保存当前蓝本修改 (⌘S / Ctrl+S)"
             className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800 disabled:opacity-50"
           >
-            <Save className="h-3.5 w-3.5" />
-            {saving ? "保存中..." : "保存修改"}
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{saving ? "保存中..." : "保存修改"}</span>
+            {isBibleDirty && !saving && (
+              <span className="h-1.5 w-1.5 rounded-full bg-current opacity-85" aria-hidden="true" />
+            )}
           </button>
         )}
       </div>
@@ -760,6 +785,7 @@ export function BibleEditorView({
           </p>
           <textarea
             rows={26}
+            data-sf-static-surface
             value={configYaml}
             onChange={(e) => setConfigYaml(e.target.value)}
             className="w-full rounded-xl border border-stone-200 bg-stone-950 p-4 font-mono text-xs leading-6 text-stone-100 focus:outline-none"

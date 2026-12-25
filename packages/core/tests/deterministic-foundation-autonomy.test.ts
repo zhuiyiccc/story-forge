@@ -10,8 +10,10 @@ import {
   buildStaticSystemPrefix,
   checkDraftContractConsistency,
   createDefaultNovelConfig,
+  detectDraftQuantifiedDeliverableMismatch,
   detectDraftSpoilerLeaks,
   detectPrematureSpoilerLeak,
+  extractExpectedQuantifiedOutcomes,
   extractLockedFutureSpoilerTerms,
   shouldPauseAfterOutline,
   stripLateRevealWorldBibleBlocks,
@@ -359,6 +361,282 @@ describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
       chapterNumber: 2,
     });
     expect(draftCausalIssues.length).toBeGreaterThan(0);
+  });
+
+  it("0-token detects when Writer draft drops a quantified deliverable or title outcome (e.g. 三道烙印)", () => {
+    const ch2Beats = makeBaseBeats({
+      chapterNumber: 2,
+      title: "三道烙印与一块碎铁",
+      chapterContract: {
+        endLocation: "荒原禁地石缝口",
+        allowsSceneJump: false,
+        nextChapterHandoffStatus: "aligned",
+        handoffNote: "击杀异兽后返回落星镇",
+        requiredDeliverables: ["本章新增死亡回溯一次，烙印从两道增至三道", "剖腹取出碎铁片"],
+      },
+    });
+
+    const expected = extractExpectedQuantifiedOutcomes(ch2Beats);
+    expect(expected.some((e) => e.count === 3 && e.unit === "道")).toBe(true);
+
+    // Draft forgets the 3rd mark ("死两回换一条命", never mentions 三道/第三道) -> MUST catch!
+    const missingDraft =
+      "陆沉双手握死短刀猛捅，异兽瘫倒在地。“死两回换一条命，”他抹了把血，从兽腹摸出一块碎铁片，袖口底下那道暗红纹路微微发烫。";
+    const mismatches = detectDraftQuantifiedDeliverableMismatch(missingDraft, ch2Beats);
+    expect(mismatches.length).toBeGreaterThan(0);
+    expect(mismatches[0]).toContain("3道");
+
+    // Draft fulfills "第三道" / "三道" -> MUST pass cleanly!
+    const fulfilledDraft =
+      "回溯再睁眼，陆沉卡准半息僵直反杀异兽。他撩起袖子，小臂上已是三道暗红烙印，最新那道边缘还在渗血。";
+    expect(detectDraftQuantifiedDeliverableMismatch(fulfilledDraft, ch2Beats)).toEqual([]);
+
+    // Non-quantified/non-deliverable units like "三倍工钱与四个字" MUST NOT false-positive!
+    const ch4Beats = makeBaseBeats({
+      chapterNumber: 4,
+      title: "三倍工钱与四个字",
+      chapterContract: {
+        endLocation: "落星镇陆沉家",
+        allowsSceneJump: false,
+        nextChapterHandoffStatus: "aligned",
+        handoffNote: "准备明早出发",
+        requiredDeliverables: ["套出轮回烙印一词"],
+      },
+    });
+    expect(
+      detectDraftQuantifiedDeliverableMismatch("赵大嘴压低声音吐出轮回烙印一词。", ch4Beats),
+    ).toEqual([]);
+  });
+
+  it("forces a targeted Writer rewrite even if Critic returns pass=true when 0-token deliverable gate fires", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-deliverable-gate-"));
+    try {
+      const repo = new FileSystemNovelRepository(tmpDir);
+      const config = createDefaultNovelConfig({
+        slug: "deliverable-gate-test",
+        title: "交付硬门禁测试",
+        genre: "玄幻",
+        premise: "测试正文交付物硬门禁",
+        targetTotalChapters: 3,
+        chaptersPerVolume: 3,
+      });
+      config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
+      config.style.antiDryness.minWordsPerBeat = 150;
+      config.style.craft.outlinerBakeoff = "off";
+      config.style.antiRepetition.lineEditorMode = "off";
+
+      let writerCalls = 0;
+      let secondDraftPrompt = "";
+
+      const mockGateway: LLMGateway = {
+        setEventListener() {},
+        getUsage: () => ({
+          totalPromptTokens: 100,
+          totalCacheHitTokens: 40,
+          totalCompletionTokens: 80,
+          estimatedCostUsd: 0.001,
+        }),
+        loadUsage() {},
+        async complete(req: LLMCompletionRequest): Promise<LLMCompletionResult> {
+          const label = req.label ?? "";
+          if (label.startsWith("outliner:")) {
+            const beats = makeBaseBeats({
+              chapterNumber: 1,
+              title: "三道烙印与一块碎铁",
+              povCharacter: "陆沉",
+              featuredCharacters: ["陆沉", "陆昭"],
+              targetWordRange: [800, 2000],
+              chapterContract: {
+                endLocation: "荒原石缝口",
+                allowsSceneJump: false,
+                nextChapterHandoffStatus: "aligned",
+                handoffNote: "杀兽后返镇",
+                requiredDeliverables: ["烙印从两道增至三道", "取得碎铁片"],
+              },
+            });
+            return {
+              content: JSON.stringify(beats),
+              promptTokens: 10,
+              cacheHitTokens: 0,
+              completionTokens: 10,
+              estimatedCostUsd: 0.0001,
+              durationMs: 1,
+            };
+          }
+          if (label.startsWith("writer:")) {
+            writerCalls += 1;
+            const userMsg = req.messages.map((m) => m.content).join("\n");
+            if (writerCalls === 2) {
+              secondDraftPrompt = userMsg;
+            }
+            const coreLine =
+              writerCalls === 1
+                ? "“死两回换一条命，”陆沉拔出猎叉，从异兽腹中摸出一块碎铁片，手臂上的纹路隐隐发烫。"
+                : "回溯后再睁眼，陆沉卡准半息僵直捅穿旧疤，小臂上已清晰浮现三道暗红烙印，他从异兽腹中摸出碎铁片。";
+            const prose = [
+              "“哥，别冲过去！”陆昭背靠石壁喊了一声，碎石顺着岩棱哗啦滚落，砸在她脚边溅起一层灰尘，风卷着野草碎屑扑在两人脸上。",
+              coreLine,
+              "“你疯了吗？刚才那一爪差点拍碎你的胸口。”陆昭攥紧旧皮袄袖口，眼眶发红地盯着他，声音发抖，后腰撕裂的布条还在滴血。",
+              "“猜对了它的破绽，就不算疯。”陆沉收起碎铁片，顺着石缝望向暮色沉沉的北坡路口，风里带着草根腥气和一股淡淡的焦炭味。",
+              "两人沿着窄沟边缘往外挪，石缝外头的野草被狂风压倒一片，远处的歪脖子松树在灰白残阳里拉出长影，沟底碎石踩上去咔嚓作响。",
+              "“你手臂底下藏着什么？刚才袖子裂开我都看见了。”陆昭停下步子堵住窄口，伸手想去掀他的布条，指尖擦过渗血的旧麻衣。",
+              "“回去再说，天彻底黑透前得赶回镇子。”陆沉侧身绕开她的手指，把猎叉横在肩头加快了脚程，眼神始终留意北边那条土路。",
+              "“每次都这一句！”陆昭气得跺脚，却还是快步跟上，顺手替他把背后渗血的破布角掖紧了些，嘴里嘟囔着今晚非得问个明白。",
+              "快到镇西土坡时，老槐树下的灯笼已经亮了，风里飘来一阵铁匠铺炉火混着糙米酒的焦香味道，几个晚归的猎户正背着兽皮进巷。",
+              "陆沉放慢脚步，先观察巷口动静，确认街角无人盯梢，才推开自家吱呀作响的旧木门，让陆昭先进院里歇气，自己则把柴堆往门边挪了半尺。",
+              "他反手插上门闩，背靠门板喘了口气，掌心那块带豁口的碎铁片凉得发沉，断茬边缘蹭得指腹生疼，上头歪扭的纹路在昏暗屋里泛着哑光。",
+              "“明早天不亮我得去趟老周那儿打副新叉头。”陆沉把包袱搁在木桌上，低声交代妹妹先去烧锅热水，自己坐到油灯旁把断齿猎叉摆开细看。",
+              "陆昭端着半瓢冷水从灶房出来，往他肩头按了一块干净湿布，力道不轻不重，嘴上依旧不饶人：“你要是明天再敢瞒着我一个人钻禁地，我就把你这套索全剪断。”",
+              "陆沉没接茬，只把湿布往伤口上压实了些，听着窗外北风刮过土墙的呜咽声。院墙外头远处酒肆传来的喧哗渐渐低下去，镇东方向隐约亮起两盏高挑的灯笼。",
+              "他把碎铁片贴肉收进内袋，起身拨亮灯芯，心里算着明早卯时前得先去老槐叔屋里打听清楚那帮灰袍外来人的来头，免得还没摸到谷口就被人先堵在镇子里。",
+            ].join("\n\n");
+            return {
+              content: prose,
+              promptTokens: 10,
+              cacheHitTokens: 0,
+              completionTokens: 10,
+              estimatedCostUsd: 0.0001,
+              durationMs: 1,
+            };
+          }
+          if (label.startsWith("critic:")) {
+            // Deliberately simulate an overly lenient Critic that returns pass=true on attempt 1!
+            return {
+              content: JSON.stringify({
+                pass: true,
+                overallScore: 88,
+                naturalnessScore: 86,
+                clarityScore: 88,
+                engagementScore: 87,
+                hookPullScore: 85,
+                continuityErrors: [],
+                oocIssues: [],
+                bloatIssues: [],
+                naturalnessIssues: [],
+                engagementIssues: [],
+                beatCoverage: { coveredCount: 2, missingBeats: [] },
+                revisionInstructions: "",
+              }),
+              promptTokens: 10,
+              cacheHitTokens: 0,
+              completionTokens: 10,
+              estimatedCostUsd: 0.0001,
+              durationMs: 1,
+            };
+          }
+          return {
+            content: JSON.stringify({
+              characterUpdates: [],
+              newCharacters: [],
+              newForeshadowing: [],
+              foreshadowingUpdates: [],
+              canonicalFactsAdd: [],
+              canonicalFactsSupersede: [],
+              timelineAdvance: { daysElapsed: 0, newTimeOfDay: "日暮", eventSummary: "杀兽得铁片" },
+              chapterSummary: {
+                chapterNumber: 1,
+                title: "三道烙印与一块碎铁",
+                openingType: "tension",
+                endingType: "reveal",
+                emotionalBeat: "payoff",
+                conflictPattern: "以命换命",
+                summary: "陆沉反杀异兽，手臂增至三道烙印并取得碎铁片。",
+                keyEvents: ["反杀异兽", "烙印增至三道"],
+                unresolvedThreads: [],
+                endingState: "石缝口准备返镇",
+                wordCount: 900,
+              },
+            }),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        },
+      };
+
+      await repo.initStructure();
+      await repo.writeConfig(config);
+      await repo.writeWorldBible("落星镇外是荒原。");
+      await repo.writeStyleGuide("短句克制。");
+      await repo.writeBookOutline(SAMPLE_BOOK_OUTLINE);
+      await repo.writeVolumeOutline(SAMPLE_VOLUME_OUTLINE);
+      await repo.writeCharacters([
+        {
+          id: "char_luchen",
+          name: "陆沉",
+          gender: "male",
+          aliases: [],
+          role: "protagonist",
+          status: "alive",
+          location: "荒原石缝",
+          personalityCore: "冷静",
+          speechStyle: "短句",
+          voiceSamples: ["猜对了。"],
+          currentGoal: "救妹妹",
+          inventory: ["猎叉"],
+          knownFacts: [],
+          relationships: {},
+          lastAppearedChapter: 0,
+        },
+        {
+          id: "char_luzhao",
+          name: "陆昭",
+          gender: "female",
+          aliases: [],
+          role: "supporting",
+          status: "alive",
+          location: "荒原石缝",
+          personalityCore: "倔强",
+          speechStyle: "语速快",
+          voiceSamples: ["你疯了！"],
+          currentGoal: "护着哥",
+          inventory: [],
+          knownFacts: [],
+          relationships: {},
+          lastAppearedChapter: 0,
+        },
+      ]);
+      await repo.writeForeshadowing([]);
+      await repo.writeCanonicalFacts([]);
+      await repo.writeDirectorNotes([]);
+      await repo.writeTimeline({
+        currentDay: 1,
+        timeOfDay: "日暮",
+        seasonOrDate: "初秋",
+        recentEvents: [],
+      });
+      await repo.writeVolumeSummaries([]);
+      await repo.writeSagaSummaries([]);
+      await repo.writeChapterSummaries([]);
+      await repo.writeRunState({
+        currentChapter: 1,
+        currentStage: "OUTLINE",
+        completedChapters: 0,
+        rewriteAttempt: 0,
+        usage: {
+          totalPromptTokens: 0,
+          totalCacheHitTokens: 0,
+          totalCompletionTokens: 0,
+          estimatedCostUsd: 0,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+      await repo.saveSnapshot(0);
+
+      const orchestrator = new StoryOrchestrator(repo, mockGateway);
+      const res = await orchestrator.runChapters({ chapters: 1, autonomyMode: "full_auto" });
+      expect(res.chaptersCompletedThisRun).toBe(1);
+      // Attempt 1 dropped "三道" even though Critic returned pass=true -> 0-token gate MUST have forced attempt 2!
+      expect(writerCalls).toBe(2);
+      expect(secondDraftPrompt).toContain("0-Token 硬门禁必改项");
+      expect(secondDraftPrompt).toContain("3道");
+      const finalText = await repo.readChapterText(1);
+      expect(finalText).toContain("三道暗红烙印");
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

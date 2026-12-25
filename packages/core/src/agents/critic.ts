@@ -189,6 +189,11 @@ export async function reviewChapter(
 
   const reviewHint = buildCriticReviewHint(input.narrativeMode);
 
+  const deliverablesCheckLine =
+    (input.beats.chapterContract?.requiredDeliverables?.length ?? 0) > 0
+      ? "（硬验收：若【本章交付契约】中的必达交付物未在正文真正写到，须列入 beatCoverage.missingBeats 并判 pass = false）"
+      : "";
+
   const result = await generateStructured({
     gateway: input.gateway,
     role: "critic",
@@ -211,6 +216,7 @@ export async function reviewChapter(
           numberedDraft,
           "",
           "请严格按以下 JSON 结构输出审校报告（paragraphIndex 请使用上面的 P 编号）：",
+          ...(deliverablesCheckLine ? [deliverablesCheckLine] : []),
           reviewHint,
         ].join("\n"),
       },

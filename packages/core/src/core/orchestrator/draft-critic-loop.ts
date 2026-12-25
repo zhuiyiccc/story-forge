@@ -377,6 +377,7 @@ export async function runDraftLintCriticStage(params: {
       body: draftBody,
       volumeOutline,
       chapterNumber,
+      beats,
     });
     for (const detail of draftContractIssues) {
       consistencyReport.issues.push({
@@ -386,7 +387,7 @@ export async function runDraftLintCriticStage(params: {
         entityName: `第${chapterNumber}章契约`,
         snippet: detail.slice(0, 40),
         detail,
-        suggestion: "严格按既定规则落实因果代价",
+        suggestion: "补齐本章标题与交付契约要求的关键过程与结果，确保前后严格一致",
       });
     }
     const reviewed = await reviewChapter({
@@ -422,10 +423,32 @@ export async function runDraftLintCriticStage(params: {
       );
     }
     criticReview = reviewed.review;
+    const deterministicHardIssues = consistencyReport.issues.filter(
+      (i) => i.code === "chapter_contract_conflict" || i.code === "premature_spoiler_leak",
+    );
+    if (deterministicHardIssues.length > 0) {
+      const injectedErrors = deterministicHardIssues.map((iss) => ({
+        severity: "critical" as const,
+        paragraphIndex: iss.paragraphIndex,
+        description: iss.detail,
+        fixSuggestion: iss.suggestion,
+      }));
+      const hardInstructions = deterministicHardIssues.map((iss) => iss.detail).join("；");
+      criticReview = {
+        ...criticReview,
+        pass: false,
+        continuityErrors: [...injectedErrors, ...criticReview.continuityErrors],
+        revisionInstructions: criticReview.revisionInstructions.trim()
+          ? `【0-Token 硬门禁必改项】${hardInstructions}\n${criticReview.revisionInstructions}`
+          : `【0-Token 硬门禁必改项】${hardInstructions}`,
+      };
+    }
+
     await repo.writeTempFile(chapterNumber, "critic.json", JSON.stringify(criticReview, null, 2));
     emit({ type: "critic_completed", chapterNumber, review: criticReview });
 
-    const composite = computeCompositeScore(lintReport, criticReview);
+    const composite =
+      computeCompositeScore(lintReport, criticReview) - deterministicHardIssues.length * 15;
     if (!bestCandidate || composite >= bestCandidate.score) {
       bestCandidate = {
         body: draftBody,
@@ -452,6 +475,7 @@ export async function runDraftLintCriticStage(params: {
       jumpOrRiddleCount >= 2;
 
     const canRouteLocalCriticalToLineEditor =
+      deterministicHardIssues.length === 0 &&
       !criticReview.pass &&
       !hasSevereReadabilityFailure &&
       lintReport.verdict !== "HARD_FAIL" &&
@@ -464,6 +488,7 @@ export async function runDraftLintCriticStage(params: {
       );
 
     const hasCriticalLogicError =
+      deterministicHardIssues.length > 0 ||
       !criticReview.pass ||
       criticalErrors.length > 0 ||
       criticReview.beatCoverage.missingBeats.length > 0 ||

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, GitCompareArrows, Loader2, X } from "lucide-react";
 import { api } from "../api";
 import type { ChapterDiffRecord } from "../types";
+import { computeInlineDiff, type InlineDiffSpan } from "../utils/textDiff";
 
 interface TextDiffModalProps {
   open: boolean;
@@ -11,7 +12,7 @@ interface TextDiffModalProps {
   onClose: () => void;
 }
 
-type InlineSpan = { kind: "same" | "del" | "ins"; text: string };
+type InlineSpan = InlineDiffSpan;
 
 type ParagraphDiffRow =
   | { kind: "same"; text: string; beforeIdx: number; afterIdx: number }
@@ -63,93 +64,6 @@ function paragraphSimilarity(a: string, b: string): number {
     }
   }
   return shared / maxLen;
-}
-
-/**
- * Character-level LCS diff for a modified paragraph (strips common prefix/suffix and bounds DP).
- */
-function computeInlineDiff(beforeText: string, afterText: string): InlineSpan[] {
-  if (beforeText === afterText) {
-    return beforeText ? [{ kind: "same", text: beforeText }] : [];
-  }
-  const a = Array.from(beforeText);
-  const b = Array.from(afterText);
-
-  let prefix = 0;
-  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
-    prefix++;
-  }
-  let suffix = 0;
-  while (
-    suffix < a.length - prefix &&
-    suffix < b.length - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-  ) {
-    suffix++;
-  }
-
-  const midA = a.slice(prefix, a.length - suffix);
-  const midB = b.slice(prefix, b.length - suffix);
-  const spans: InlineSpan[] = [];
-  const pushSpan = (kind: InlineSpan["kind"], text: string) => {
-    if (!text) return;
-    const last = spans[spans.length - 1];
-    if (last && last.kind === kind) {
-      last.text += text;
-    } else {
-      spans.push({ kind, text });
-    }
-  };
-
-  if (prefix > 0) {
-    pushSpan("same", a.slice(0, prefix).join(""));
-  }
-
-  const n = midA.length;
-  const m = midB.length;
-  if (n === 0) {
-    pushSpan("ins", midB.join(""));
-  } else if (m === 0) {
-    pushSpan("del", midA.join(""));
-  } else if (n > 650 || m > 650 || n * m > 260_000) {
-    pushSpan("del", midA.join(""));
-    pushSpan("ins", midB.join(""));
-  } else {
-    const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) {
-      for (let j = m - 1; j >= 0; j--) {
-        if (midA[i] === midB[j]) {
-          dp[i]![j] = (dp[i + 1]![j + 1] ?? 0) + 1;
-        } else {
-          dp[i]![j] = Math.max(dp[i + 1]![j] ?? 0, dp[i]![j + 1] ?? 0);
-        }
-      }
-    }
-
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-      if (midA[i] === midB[j]) {
-        pushSpan("same", midA[i]!);
-        i++;
-        j++;
-      } else if ((dp[i + 1]![j] ?? 0) >= (dp[i]![j + 1] ?? 0)) {
-        pushSpan("del", midA[i]!);
-        i++;
-      } else {
-        pushSpan("ins", midB[j]!);
-        j++;
-      }
-    }
-    while (i < n) pushSpan("del", midA[i++]!);
-    while (j < m) pushSpan("ins", midB[j++]!);
-  }
-
-  if (suffix > 0) {
-    pushSpan("same", a.slice(a.length - suffix).join(""));
-  }
-
-  return spans;
 }
 
 /**

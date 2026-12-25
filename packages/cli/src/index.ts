@@ -11,8 +11,10 @@ import {
   FileSystemNovelRepository,
   OpenAICompatibleGateway,
   StoryOrchestrator,
+  StoryProposalSchema,
   StyleConfigSchema,
   buildDynamicRollingBanlist,
+  checkChapterConsistency,
   createDefaultNovelConfig,
   evaluateNovelRepository,
   extractEntityWhitelist,
@@ -20,6 +22,10 @@ import {
   formatNovelEvalMarkdown,
   generateStoryProposals,
   lintChapter,
+  resolveConsistencyStateForChapter,
+  type AutonomyMode,
+  type CanonicalFact,
+  type StoryProposal,
 } from "@story-forge/core";
 import { createCliEventRenderer } from "./renderer.js";
 
@@ -28,7 +34,7 @@ dotenv.config();
 const CLI_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SLUG_REGEX = /^[a-z0-9-]+$/;
 
-function resolveCliVersion(): string {
+export function resolveCliVersion(): string {
   const candidates = [
     path.resolve(CLI_DIR, "../../../apps/desktop/package.json"),
     path.resolve(CLI_DIR, "../../../apps/server/package.json"),
@@ -43,10 +49,55 @@ function resolveCliVersion(): string {
       // ignore and try next candidate
     }
   }
-  return "0.7.0";
+  return "0.15.0";
 }
 
-function parseIntArg(raw: unknown, flag: string, min: number, max?: number): number {
+const API_KEY_ENV_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
+
+export function parseApiKeyEnvArg(raw: unknown, flag = "--api-key-env"): string {
+  const str = String(raw ?? "").trim().toUpperCase();
+  if (!API_KEY_ENV_REGEX.test(str)) {
+    throw new Error(`参数 ${flag} 必须为以 _API_KEY 结尾的大写环境变量名（收到 "${str}"）`);
+  }
+  return str;
+}
+
+export function parseAutonomyFlag(raw: unknown, flag = "--autonomy"): AutonomyMode {
+  const normalized = String(raw ?? "").trim().toLowerCase();
+  const aliasMap: Record<string, AutonomyMode> = {
+    l2: "director_every_chapter",
+    director_every_chapter: "director_every_chapter",
+    l3: "director_key_chapters",
+    director_key_chapters: "director_key_chapters",
+    l4: "full_auto",
+    full_auto: "full_auto",
+  };
+  const resolved = aliasMap[normalized];
+  if (!resolved) {
+    throw new Error(
+      `参数 ${flag} 无效（收到 "${raw}"，允许值：L2 | L3 | L4 | director_every_chapter | director_key_chapters | full_auto）`,
+    );
+  }
+  return resolved;
+}
+
+export function formatCanonicalFactLine(f: CanonicalFact): string {
+  const statusBadge =
+    f.status === "active"
+      ? pc.green("active")
+      : f.status === "expired"
+        ? pc.yellow("expired")
+        : pc.dim("superseded");
+  const pinnedTag = f.pinned ? `/${pc.magenta("pinned")}` : "";
+  const expiryParts: string[] = [];
+  if (f.expiresAtChapter !== undefined) expiryParts.push(`至第${f.expiresAtChapter}章`);
+  if (f.expiresAtDay !== undefined) expiryParts.push(`至Day${f.expiresAtDay}`);
+  const expiryNote = expiryParts.length > 0 ? `（有效期${expiryParts.join(" ")}）` : "";
+  const supersededSuffix = f.supersededNote ? `（已更新：${f.supersededNote}）` : "";
+  return `  - [${f.id}/${f.category}/${statusBadge}${pinnedTag}] (第${f.sourceChapter}章) ${f.fact}${expiryNote}${supersededSuffix}`;
+}
+
+export function parseIntArg(raw: unknown, flag: string, min: number, max?: number): number {
   const str = String(raw ?? "").trim();
   if (!/^-?\d+$/.test(str)) {
     throw new Error(`参数 ${flag} 必须为整数（收到 "${str}"）`);
@@ -59,7 +110,7 @@ function parseIntArg(raw: unknown, flag: string, min: number, max?: number): num
   return val;
 }
 
-function parsePositiveFloatArg(raw: unknown, flag: string): number {
+export function parsePositiveFloatArg(raw: unknown, flag: string): number {
   const str = String(raw ?? "").trim();
   const val = Number(str);
   if (!str || !Number.isFinite(val) || val <= 0) {
@@ -68,7 +119,7 @@ function parsePositiveFloatArg(raw: unknown, flag: string): number {
   return val;
 }
 
-function parseEnumArg<T extends string>(
+export function parseEnumArg<T extends string>(
   raw: unknown,
   flag: string,
   allowed: readonly T[],
@@ -99,10 +150,13 @@ program
   .option("--hint <text>", "额外风格或方向偏好（可选）")
   .option("--model <model>", "提案生成模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
   .option("--base-url <url>", "OpenAI 兼容 API Base URL", process.env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com")
+  .option("--api-key-env <envName>", "读取 API Key 的环境变量名（需以 _API_KEY 结尾）", "DEEPSEEK_API_KEY")
+  .option("--out <file>", "将生成的大纲提案数组保存为 JSON 文件（可直接传给 init --proposal）")
   .action(async (opts) => {
     const totalChapters = parseIntArg(opts.chapters, "--chapters", 3, 2000);
     const volSize = parseIntArg(opts.volSize, "--vol-size", 3, 100);
     const count = parseIntArg(opts.count, "--count", 2, 4);
+    const apiKeyEnv = parseApiKeyEnvArg(opts.apiKeyEnv, "--api-key-env");
     const config = createDefaultNovelConfig({
       slug: "proposal-cli",
       title: opts.title ?? "未命名企划",
@@ -115,6 +169,9 @@ program
       proModel: opts.model,
       maxBudgetUsd: 2,
     });
+    if (config.providers.deepseek) {
+      config.providers.deepseek.apiKeyEnv = apiKeyEnv;
+    }
     config.models.outliner.temperature = config.models.outliner.thinking ? undefined : 0.82;
     const gateway = new OpenAICompatibleGateway(config, process.env);
     console.log(pc.cyan("\n▶ 正在构思不同类别的大纲方案..."));
@@ -139,6 +196,16 @@ program
       console.log(`  分卷走向：${p.volumeArcs.join(" ｜ ")}`);
       console.log(pc.dim(`  关键词：${p.toneKeywords.join(" / ")}`));
     });
+    if (opts.out) {
+      const outPath = path.resolve(String(opts.out));
+      await fs.mkdir(path.dirname(outPath), { recursive: true });
+      await fs.writeFile(outPath, `${JSON.stringify(proposals, null, 2)}\n`, "utf8");
+      console.log(
+        pc.green(
+          `\n✔ 已保存提案 JSON 至：${outPath}（初始化时可传入 --proposal "${outPath}" --proposal-index 1）`,
+        ),
+      );
+    }
   });
 
 program
@@ -153,9 +220,17 @@ program
   .option("--serial <mode>", "连载模式（fixed 固定终卷 | ongoing 开放长连载）", "fixed")
   .option("--pov <pov>", "叙事视角（third_limited | first_person）", "third_limited")
   .option("--mode <mode>", "叙事节奏与爽感模式（engaging_plot | high_payoff | literary_suspense）", "engaging_plot")
+  .option(
+    "--autonomy <mode>",
+    "自动驾驶分级（L2 每章审细纲 | L3 关键章审细纲 [默认] | L4 全自动巡航）",
+    "L3",
+  )
+  .option("--proposal <file>", "加载 proposals 命令导出的大纲提案 JSON 文件")
+  .option("--proposal-index <number>", "当 --proposal 文件包含多套方案时选择第几套（1 起算）", "1")
   .option("--model-fast <model>", "常规/正文/精修/抽取模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
   .option("--model-pro <model>", "规划/审校/复盘模型", process.env.STORY_MODEL_PRO ?? "deepseek-reasoner")
   .option("--base-url <url>", "OpenAI 兼容 API Base URL", process.env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com")
+  .option("--api-key-env <envName>", "读取 API Key 的环境变量名（需以 _API_KEY 结尾）", "DEEPSEEK_API_KEY")
   .option("--budget <usd>", "预算熔断上限（USD）", "10")
   .option("--dir <path>", "小说项目根目录（默认 ./novels/<slug>）")
   .option("-v, --verbose", "打印每次 LLM 调用的 Token、缓存命中率与耗时", false)
@@ -173,7 +248,18 @@ program
       "high_payoff",
       "literary_suspense",
     ] as const);
+    const autonomyMode = parseAutonomyFlag(opts.autonomy, "--autonomy");
+    const apiKeyEnv = parseApiKeyEnvArg(opts.apiKeyEnv, "--api-key-env");
     const maxBudgetUsd = parsePositiveFloatArg(opts.budget, "--budget");
+
+    let selectedProposal: StoryProposal | undefined;
+    if (opts.proposal) {
+      const proposalFile = path.resolve(String(opts.proposal));
+      const rawJson = JSON.parse(await fs.readFile(proposalFile, "utf8")) as unknown;
+      const list = Array.isArray(rawJson) ? rawJson : [rawJson];
+      const idx = parseIntArg(opts.proposalIndex, "--proposal-index", 1, Math.max(1, list.length));
+      selectedProposal = StoryProposalSchema.parse(list[idx - 1]);
+    }
 
     const projectDir = path.resolve(opts.dir ?? path.join("novels", slug));
     const repo = new FileSystemNovelRepository(projectDir);
@@ -198,14 +284,36 @@ program
       proModel: opts.modelPro,
       maxBudgetUsd,
     });
+    if (config.providers.deepseek) {
+      config.providers.deepseek.apiKeyEnv = apiKeyEnv;
+    }
+    config.style.craft = {
+      ...(config.style.craft ?? {
+        outlinerBakeoff: "key_chapters",
+        keyChapterWriterUpgrade: "explicit_route",
+      }),
+      autonomyMode,
+    };
 
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
 
-    await orchestrator.initProject(config, renderer);
+    await orchestrator.initProject(
+      config,
+      renderer,
+      selectedProposal ? { selectedProposal } : undefined,
+    );
     console.log(pc.dim(`\n项目目录：${projectDir}`));
-    console.log(pc.dim(`下一步运行：npm run cli -- run "${projectDir}" --chapters 3 -v`));
+    if (autonomyMode === "full_auto") {
+      console.log(pc.dim(`下一步全自动连跑：npm run cli -- run "${projectDir}" --chapters 3 --autonomy L4 -v`));
+    } else {
+      console.log(
+        pc.dim(
+          `下一步（当前为 ${autonomyMode === "director_every_chapter" ? "L2 每章" : "L3 关键章"}细纲拍板模式，首章生成细纲后将暂停供审阅；若需无人值守连写可加 --autonomy L4）：\n  npm run cli -- run "${projectDir}" --chapters 3 -v`,
+        ),
+      );
+    }
   });
 
 program
@@ -241,40 +349,44 @@ program
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
 
-    let autonomyModeOverride:
-      | "director_every_chapter"
-      | "director_key_chapters"
-      | "full_auto"
-      | undefined;
-    if (opts.autonomy !== undefined) {
-      const normalized = String(opts.autonomy).trim().toLowerCase();
-      const aliasMap: Record<
-        string,
-        "director_every_chapter" | "director_key_chapters" | "full_auto"
-      > = {
-        l2: "director_every_chapter",
-        director_every_chapter: "director_every_chapter",
-        l3: "director_key_chapters",
-        director_key_chapters: "director_key_chapters",
-        l4: "full_auto",
-        full_auto: "full_auto",
-      };
-      autonomyModeOverride = aliasMap[normalized];
-      if (!autonomyModeOverride) {
-        throw new Error(
-          `参数 --autonomy 无效（收到 "${opts.autonomy}"，允许值：L2 | L3 | L4 | director_every_chapter | director_key_chapters | full_auto）`,
-        );
-      }
-    }
+    const autonomyModeOverride =
+      opts.autonomy !== undefined ? parseAutonomyFlag(opts.autonomy, "--autonomy") : undefined;
 
-    const summary = await orchestrator.runChapters({
-      chapters: chaptersToRun,
-      resume: Boolean(opts.resume),
-      outlineOnly: Boolean(opts.outlineOnly),
-      autonomyMode: autonomyModeOverride,
-      directorNote: opts.note ? String(opts.note) : undefined,
-      onEvent: renderer,
-    });
+    const gracefulController = new AbortController();
+    const forceController = new AbortController();
+    gateway.setAbortSignal?.(forceController.signal);
+    let sigintCount = 0;
+    const onSigint = () => {
+      sigintCount += 1;
+      if (sigintCount === 1) {
+        console.log(
+          pc.yellow(
+            "\n⏸ 已收到 Ctrl+C：将在当前章节阶段完成后安全保存断点（再次按 Ctrl+C 立即中断当前模型请求）。",
+          ),
+        );
+        gracefulController.abort();
+      } else {
+        console.log(pc.red("\n⏹ 再次收到 Ctrl+C：正在立即中断当前模型请求并退出..."));
+        forceController.abort();
+      }
+    };
+    process.on("SIGINT", onSigint);
+
+    let summary;
+    try {
+      summary = await orchestrator.runChapters({
+        chapters: chaptersToRun,
+        resume: Boolean(opts.resume),
+        outlineOnly: Boolean(opts.outlineOnly),
+        autonomyMode: autonomyModeOverride,
+        directorNote: opts.note ? String(opts.note) : undefined,
+        onEvent: renderer,
+        signal: gracefulController.signal,
+      });
+    } finally {
+      process.off("SIGINT", onSigint);
+      repo.close();
+    }
 
     const usage = gateway.getUsage();
     const hitRate =
@@ -481,9 +593,13 @@ program
     let styleConfig = StyleConfigSchema.parse({});
     let whitelist: string[] = [];
     let beatCount: number | undefined;
+    let beatWeights: Array<"brief" | "normal" | "spotlight"> | undefined;
     let rollingBanlist: string[] = [];
     let recentChapters: Array<{ chapterNumber: number; body: string }> = [];
     let recentChapterEndings: Array<{ chapterNumber: number; tail: string }> = [];
+    let projectRepo: FileSystemNovelRepository | null = null;
+    let projectChNum: number | null = null;
+    let projectChaptersPerVol: number | undefined;
 
     if (stat.isDirectory()) {
       const repo = new FileSystemNovelRepository(targetPath);
@@ -526,6 +642,10 @@ program
       }
       body = loadedBody;
       beatCount = beats?.beats.length;
+      beatWeights = beats?.beats.map((b) => b.weight ?? "normal");
+      projectRepo = repo;
+      projectChNum = chNum;
+      projectChaptersPerVol = config.chaptersPerVolume;
 
       const banWindow = config.style.antiRepetition.rollingBanWindowChapters;
       const endWindow = config.style.antiRepetition.endingEchoWindowChapters;
@@ -562,6 +682,7 @@ program
       body,
       styleConfig,
       beatCount,
+      beatWeights,
       whitelistEntities: whitelist,
       rollingBanlist,
       recentChapters,
@@ -589,6 +710,41 @@ program
         const pTag = iss.paragraphIndex !== undefined ? `[P${iss.paragraphIndex}]` : "[整章]";
         const color = iss.severity === "hard" ? pc.red : pc.yellow;
         console.log(color(`  - (${iss.severity}/${iss.code}/${iss.channel}) ${pTag} ${iss.detail}`));
+      }
+    }
+
+    if (projectRepo && projectChNum !== null) {
+      const consistencyState = await resolveConsistencyStateForChapter(
+        projectRepo,
+        projectChNum,
+        projectChaptersPerVol,
+      );
+      const consistencyReport = checkChapterConsistency({
+        chapterNumber: projectChNum,
+        body,
+        characters: consistencyState.characters,
+        worldLedger: consistencyState.worldLedger,
+        ledgerAfterResources: consistencyState.ledgerAfterResources,
+        canonicalFacts: consistencyState.canonicalFacts,
+        foreshadowing: consistencyState.foreshadowing,
+        stateAsOfChapter: consistencyState.stateAsOfChapter,
+        chapterVolumeNumber: consistencyState.chapterVolumeNumber,
+        usedHistoricalSnapshot: consistencyState.usedHistoricalSnapshot,
+      });
+      projectRepo.close();
+      const cBadge =
+        consistencyReport.verdict === "CLEAN"
+          ? pc.green("CLEAN")
+          : consistencyReport.verdict === "WARNING"
+            ? pc.yellow("WARNING")
+            : pc.red("CONFLICT");
+      console.log(
+        `\n0-Token 一致性体检：${cBadge} | 得分：${pc.bold(String(consistencyReport.score))}/100${consistencyState.usedHistoricalSnapshot ? pc.dim(`（基于 ch-${consistencyState.stateAsOfChapter} 历史快照）`) : ""}`,
+      );
+      for (const iss of consistencyReport.issues) {
+        const pTag = iss.paragraphIndex !== undefined ? `[P${iss.paragraphIndex + 1}]` : "[整章]";
+        const color = iss.severity === "error" ? pc.red : pc.yellow;
+        console.log(color(`  - (${iss.severity}/${iss.code}) ${pTag} ${iss.detail}`));
       }
     }
   });
@@ -767,10 +923,7 @@ program
     }
     console.log(pc.bold(`\n全书硬事实档案（共 ${facts.length} 条）：`));
     for (const f of facts) {
-      const badge = f.status === "active" ? pc.green("active") : pc.dim("superseded");
-      console.log(
-        `  - [${f.id}/${f.category}/${badge}] (第${f.sourceChapter}章) ${f.fact}${f.supersededNote ? `（已更新：${f.supersededNote}）` : ""}`,
-      );
+      console.log(formatCanonicalFactLine(f));
     }
   });
 
@@ -812,7 +965,19 @@ program
     }
   });
 
-program.parseAsync(process.argv).catch((err: unknown) => {
-  console.error(pc.red(err instanceof Error ? err.message : String(err)));
-  process.exitCode = 1;
-});
+export { program };
+
+const invokedScript = process.argv[1] ? path.resolve(process.argv[1]) : "";
+const currentModulePath = fileURLToPath(import.meta.url);
+const isDirectCliExecution =
+  invokedScript === currentModulePath ||
+  path.basename(invokedScript) === "story-forge" ||
+  invokedScript.endsWith(path.join("packages", "cli", "src", "index.ts")) ||
+  invokedScript.endsWith(path.join("packages", "cli", "dist", "index.js"));
+
+if (isDirectCliExecution) {
+  program.parseAsync(process.argv).catch((err: unknown) => {
+    console.error(pc.red(err instanceof Error ? err.message : String(err)));
+    process.exitCode = 1;
+  });
+}

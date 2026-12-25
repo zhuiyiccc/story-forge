@@ -13,7 +13,7 @@ description: Story Forge (墨工坊) 项目专属研发、测试、PR 合入与�
 - `apps/server`：本地 HTTP + SSE 服务（Hono，默认绑定 `127.0.0.1` + 局域网扫码/PIN 配对鉴权）
 - `apps/web`：跨端响应式 Web / PWA 小说 IDE 前端（React + Vite + Tailwind v4 + CodeMirror 6）
 - `apps/desktop`：Electron 桌面客户端（内置 Server + Web + SHA-512 自动更新校验）
-- `scripts/`：发版版本号与 Git Tag 一致性门禁（`verify-versions.mjs`）、0-Token 质量评估脚本（`eval-novels.mjs`）、E2E 前端构建新鲜度守卫（`ensure-web-dist.mjs`）
+- `scripts/`：发版版本号与 Git Tag 一致性门禁（`verify-versions.mjs`）、0-Token 质量评估脚本（`eval-novel.mjs`）、E2E 前端构建新鲜度守卫（`ensure-web-dist.mjs`）
 - `e2e/`：Playwright 端到端 UI 自动化测试（隔离临时书库 + 离线模拟 TTS/Update）
 
 提交前必须在本地完成校验：
@@ -49,12 +49,11 @@ npm run test:e2e        # Playwright 端到端 UI 测试（涉及前端/服务�
 
 当需要发布新版本 `v0.x.y` 时：
 
-1. **在发版 PR 中同步更新版本号与文档**（必须保持以下 4 处版本号一致）：
-   - `apps/desktop/package.json`
-   - `apps/server/package.json`
+1. **在发版 PR 中同步更新版本号与文档**（必须保持全工作区版本号一致）：
+   - `package.json`、`packages/core/package.json`、`packages/cli/package.json`、`apps/web/package.json`、`apps/desktop/package.json`、`apps/server/package.json`
    - `apps/server/src/update-check.ts`（`APP_VERSION`）
-   - `package-lock.json`（`apps/desktop` 与 `apps/server` 对应条目）
-   - 运行 `node scripts/verify-versions.mjs v0.x.y` 确认 4 处版本号与目标 Tag 完全一致。
+   - `package-lock.json`（根版本及全部工作区包对应条目）
+   - 运行 `node scripts/verify-versions.mjs v0.x.y` 确认全部版本号锚点与目标 Tag 完全一致。
    - 如有重要用户可见能力变化，同步更新 `README.md` 与 `docs/`。
 2. **先通过 PR 合入 `main`**：等 `CI / build-and-test` 全绿后将发版 PR 合入 `main`。
 3. **在最新 `main` 上打 tag 并推送触发构建**：

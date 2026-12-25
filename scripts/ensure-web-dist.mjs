@@ -26,10 +26,17 @@ const srcMaxMtime = Math.max(
   newestMtimeMs(path.join(webDir, "public")),
   newestMtimeMs(path.join(webDir, "index.html")),
   newestMtimeMs(path.join(webDir, "vite.config.ts")),
+  newestMtimeMs(path.join(webDir, "package.json")),
+  newestMtimeMs(path.join(webDir, "tsconfig.json")),
 );
 
 if (distMtime === 0 || srcMaxMtime > distMtime) {
-  console.log("[ensure-web-dist] Building fresh apps/web/dist before Playwright E2E...");
+  console.log("[ensure-web-dist] Typechecking and building fresh apps/web/dist before Playwright E2E...");
+  const tscJs = path.join(rootDir, "node_modules", "typescript", "bin", "tsc");
+  execFileSync(process.execPath, [tscJs, "--noEmit"], {
+    cwd: webDir,
+    stdio: "inherit",
+  });
   const viteJs = path.join(rootDir, "node_modules", "vite", "bin", "vite.js");
   execFileSync(process.execPath, [viteJs, "build"], {
     cwd: webDir,

@@ -3,6 +3,9 @@
   "version": "0.15.0",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "main": "./dist/index.js",
   "exports": {
     ".": "./dist/index.js",

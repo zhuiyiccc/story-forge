@@ -1,8 +1,11 @@
 {
   "name": "@story-forge/cli",
-  "version": "0.1.0",
+  "version": "0.15.0",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "bin": {
     "story-forge": "./dist/index.js"
   },

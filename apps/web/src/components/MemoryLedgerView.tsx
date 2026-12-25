@@ -20,6 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../api";
+import { confirmDialog } from "../utils/appFeedback";
 import type {
   CanonicalFactItem,
   ChapterListItem,
@@ -145,9 +146,13 @@ export function MemoryLedgerView({
   };
 
   const handleRollback = async (targetChapter: number) => {
-    const confirmed = window.confirm(
-      `确认将《${slug}》安全回滚至第 ${targetChapter} 章快照？\n第 ${targetChapter + 1} 章及之后的所有正文与状态变更将被清除，角色/伏笔/时间线将精确恢复到第 ${targetChapter} 章提交后的状态。`,
-    );
+    const confirmed = await confirmDialog({
+      title: `确认安全回滚至第 ${targetChapter} 章快照？`,
+      message: `将把《${slug}》恢复至第 ${targetChapter} 章提交后的状态。\n第 ${targetChapter + 1} 章及之后的所有正文与状态变更将被清除，角色/伏笔/时间线也会同步回退。`,
+      confirmLabel: "确认回滚",
+      cancelLabel: "取消",
+      tone: "danger",
+    });
     if (!confirmed) return;
     setRollbackBusy(true);
     setRollbackMsg(null);

@@ -22,6 +22,7 @@ import { ProvidersTab } from "./settings/ProvidersTab";
 import { DefaultsTab } from "./settings/DefaultsTab";
 import { ImageSettingsTab } from "./settings/ImageSettingsTab";
 import { TtsSettingsTab } from "./settings/TtsSettingsTab";
+import { ModalShell } from "./ui/ModalShell";
 
 interface ModelSettingsModalProps {
   open: boolean;
@@ -454,8 +455,12 @@ export function ModelSettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-3 backdrop-blur-xs sm:p-5">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <ModalShell
+      open={open}
+      label="模型、API 与语音设置"
+      onClose={onClose}
+      panelClassName="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl"
+    >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -662,7 +667,6 @@ export function ModelSettingsModal({
           </span>
           <span>与命令行 CLI 共享同一份密钥配置</span>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -19,6 +19,7 @@ import type {
   SerialMode,
   StoryProposalItem,
 } from "../../types";
+import { ModalShell } from "../ui/ModalShell";
 
 const GENRE_PRESETS = [
   "男频升级爽文",
@@ -394,12 +395,16 @@ export function CreateNovelWizardModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs">
-      <div
-        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl transition-all ${
-          createStep === 2 ? "max-w-5xl" : "max-w-2xl"
-        }`}
-      >
+    <ModalShell
+      open={open}
+      label="新建小说向导"
+      onClose={closeCreateModal}
+      closeOnBackdrop={!generatingProposals && !submitting}
+      closeOnEscape={!generatingProposals && !submitting}
+      panelClassName={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl transition-all ${
+        createStep === 2 ? "max-w-5xl" : "max-w-2xl"
+      }`}
+    >
         {/* Wizard Header + Stepper */}
         <div className="shrink-0 border-b border-stone-100 px-6 pb-4 pt-5">
           <div className="flex items-start justify-between gap-3">
@@ -1191,7 +1196,7 @@ export function CreateNovelWizardModal({
                             ]
                         ).map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                            {p.id}（{p.envDetected ? "已就绪" : "未配Key"}）
                           </option>
                         ))}
                       </select>
@@ -1249,7 +1254,7 @@ export function CreateNovelWizardModal({
                             ]
                         ).map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                            {p.id}（{p.envDetected ? "已就绪" : "未配Key"}）
                           </option>
                         ))}
                       </select>
@@ -1312,7 +1317,7 @@ export function CreateNovelWizardModal({
                             ]
                         ).map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.id} {p.envDetected ? "✓" : "⚠"}
+                            {p.id}（{p.envDetected ? "已就绪" : "未配Key"}）
                           </option>
                         ))}
                       </select>
@@ -1454,7 +1459,6 @@ export function CreateNovelWizardModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -13,6 +13,7 @@ import type {
   InlineRewriteResponse,
   LintReport,
 } from "../../types";
+import { ModalShell } from "../ui/ModalShell";
 
 interface InlineRewriteModalProps {
   open: boolean;
@@ -122,13 +123,12 @@ export function InlineRewriteModal({
   const deltaWords = result ? editedRewrite.trim().length - result.originalText.trim().length : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-3 backdrop-blur-xs sm:p-6">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="AI 局部精修"
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white text-stone-900 shadow-2xl"
-      >
+    <ModalShell
+      open={open}
+      label="AI 局部精修"
+      onClose={onClose}
+      panelClassName="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white text-stone-900 shadow-2xl"
+    >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -279,7 +279,7 @@ export function InlineRewriteModal({
               type="button"
               disabled={!result || !editedRewrite.trim() || generating || applying}
               onClick={() => void handleApply()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-40"
             >
               {applying ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -290,7 +290,6 @@ export function InlineRewriteModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

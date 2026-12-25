@@ -3,6 +3,7 @@ import { ArrowRight, GitCompareArrows, Loader2, X } from "lucide-react";
 import { api } from "../api";
 import type { ChapterDiffRecord } from "../types";
 import { computeInlineDiff, type InlineDiffSpan } from "../utils/textDiff";
+import { ModalShell } from "./ui/ModalShell";
 
 interface TextDiffModalProps {
   open: boolean;
@@ -308,8 +309,12 @@ export function TextDiffModal({
   const meta = diff ? SOURCE_LABELS[diff.source] : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-3 sm:p-5">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl">
+    <ModalShell
+      open={open}
+      label={`精修与修订对比 · 第 ${chapterNumber} 章`}
+      onClose={onClose}
+      panelClassName="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white text-stone-900 shadow-2xl"
+    >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -509,7 +514,6 @@ export function TextDiffModal({
             关闭
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

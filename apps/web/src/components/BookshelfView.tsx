@@ -46,7 +46,9 @@ import {
   resolveLatestReadingProgress,
 } from "../readingProgress";
 import type { HealthInfo, NovelListItem, ReadingProgress, ReadingTheme } from "../types";
+import { notifyToast } from "../utils/appFeedback";
 import { THEME_CLASSES } from "./reader/readerTheme";
+import { ModalShell } from "./ui/ModalShell";
 import { UpdateBanner } from "./UpdateBanner";
 
 const CreateNovelWizardModal = lazy(() =>
@@ -161,7 +163,7 @@ export function BookshelfView({
       });
       onOfflineCacheUpdated();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      notifyToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setCachingProgressBySlug((prev) => {
         const next = { ...prev };
@@ -199,7 +201,7 @@ export function BookshelfView({
       setRenameTarget(null);
       onRefresh();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      notifyToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setActionBusy(false);
     }
@@ -213,7 +215,7 @@ export function BookshelfView({
       setDeleteTarget(null);
       onRefresh();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      notifyToast(err instanceof Error ? err.message : String(err), "error");
     } finally {
       setActionBusy(false);
     }
@@ -1189,12 +1191,18 @@ export function BookshelfView({
         )}
       </Suspense>
 
-      {renameTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-          <form
-            onSubmit={handleRenameSubmit}
-            className="sf-pop-in w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl"
-          >
+      <ModalShell
+        open={Boolean(renameTarget)}
+        label="重命名小说"
+        onClose={() => {
+          if (!actionBusy) setRenameTarget(null);
+        }}
+        closeOnBackdrop={!actionBusy}
+        closeOnEscape={!actionBusy}
+        panelClassName="w-full max-w-sm rounded-2xl bg-white p-5 text-stone-900 shadow-2xl"
+      >
+        {renameTarget && (
+          <form onSubmit={handleRenameSubmit}>
             <h3 className="text-base font-bold text-stone-900">重命名小说</h3>
             <p className="mt-0.5 text-xs text-stone-500">
               仅修改书名，目录标识 {renameTarget.slug} 保持不变
@@ -1223,12 +1231,21 @@ export function BookshelfView({
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
-      {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-          <div className="sf-pop-in w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
+      <ModalShell
+        open={Boolean(deleteTarget)}
+        label="删除小说项目"
+        onClose={() => {
+          if (!actionBusy) setDeleteTarget(null);
+        }}
+        closeOnBackdrop={!actionBusy}
+        closeOnEscape={!actionBusy}
+        panelClassName="w-full max-w-sm rounded-2xl bg-white p-5 text-stone-900 shadow-2xl"
+      >
+        {deleteTarget && (
+          <div>
             <h3 className="text-base font-bold text-rose-700">删除小说项目？</h3>
             <p className="mt-2 text-xs leading-relaxed text-stone-600">
               即将永久删除 <strong>《{deleteTarget.title}》</strong>（目录{" "}
@@ -1247,14 +1264,14 @@ export function BookshelfView({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleDeleteConfirm()}
-                className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                className="rounded-xl bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50 dark:bg-rose-600 dark:hover:bg-rose-500"
               >
                 {actionBusy ? "删除中…" : "确认永久删除"}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
     </div>
   );
 }

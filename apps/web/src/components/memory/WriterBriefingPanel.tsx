@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRightLeft,
   BookOpen,
   Check,
@@ -1059,9 +1060,14 @@ export function WriterBriefingPanel({
                     >
                       <div className="flex items-center justify-between text-[11px] text-violet-900">
                         <span className="font-mono font-semibold">{rp.id}</span>
-                        <span>
+                        <span className="inline-flex items-center gap-1 tabular-nums">
                           Ch.{rp.createdChapter} 埋下 · 窗口 {rp.targetWithinChapters} 章
-                          {isOverdue ? " · ⚠逾期" : ""}
+                          {isOverdue && (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-rose-700">
+                              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              逾期
+                            </span>
+                          )}
                         </span>
                       </div>
                       <p className="mt-1 font-medium text-stone-800">{rp.promise}</p>

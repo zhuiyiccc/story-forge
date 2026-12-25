@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { NetworkQrInfo } from "../types";
+import { ModalShell } from "./ui/ModalShell";
 
 interface QrPairingModalProps {
   open: boolean;
@@ -119,8 +120,12 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <ModalShell
+      open={open}
+      label="手机 / 平板扫码配对"
+      onClose={onClose}
+      panelClassName="w-full max-w-md rounded-2xl bg-white p-6 text-stone-900 shadow-2xl"
+    >
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
@@ -210,7 +215,10 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
                 </div>
               ) : (
                 <>
-                  <div className="mt-4 overflow-hidden rounded-2xl border border-stone-200 bg-white p-3 shadow-xs">
+                  <div
+                    data-sf-static-surface
+                    className="mt-4 overflow-hidden rounded-2xl border border-stone-200 bg-white p-3 shadow-xs"
+                  >
                     <img
                       src={`data:image/svg+xml;utf8,${encodeURIComponent(info.qrSvg)}`}
                       alt="局域网扫码配对二维码"
@@ -297,7 +305,6 @@ export function QrPairingModal({ open, onClose }: QrPairingModalProps) {
             </>
           ) : null}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

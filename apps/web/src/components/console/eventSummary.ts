@@ -131,7 +131,7 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
         tone: "info",
       };
     case "warning":
-      return { label: `⚠ ${ev.message}`, tone: "warn" };
+      return { label: `[警告] ${ev.message}`, tone: "warn" };
     case "budget_exceeded":
       return {
         label: `✖ 预算熔断：已花 $${Number(ev.spentUsd).toFixed(4)} / 上限 $${Number(ev.limitUsd).toFixed(2)}`,

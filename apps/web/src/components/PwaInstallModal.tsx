@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Download, ShieldAlert, Smartphone, Sparkles, X } from "lucide-react";
 import type { PwaInstallState } from "../hooks/usePwaInstall";
+import { ModalShell } from "./ui/ModalShell";
 
 interface PwaInstallModalProps {
   open: boolean;
@@ -66,14 +67,12 @@ export function PwaInstallModal({ open, pwa, onClose }: PwaInstallModalProps) {
   const isLanHttp = !pwa.isSecureContext && pwa.origin.startsWith("http://");
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
+    <ModalShell
+      open={open}
+      label="安装为独立手机 App"
+      onClose={onClose}
+      panelClassName="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 text-stone-900 shadow-2xl"
     >
-      <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-amber-400">
@@ -212,7 +211,6 @@ export function PwaInstallModal({ open, pwa, onClose }: PwaInstallModalProps) {
             </>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

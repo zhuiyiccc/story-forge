@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { FolderConflictPolicy, FolderScanResult, ImportedNovelResult } from "../types";
+import { ModalShell } from "./ui/ModalShell";
 
 interface ImportDraftModalProps {
   open: boolean;
@@ -308,8 +309,12 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">
-      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 text-stone-900 shadow-2xl">
+    <ModalShell
+      open={open}
+      label="导入小说项目或草稿"
+      onClose={onClose}
+      panelClassName="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 text-stone-900 shadow-2xl"
+    >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2.5">
@@ -844,7 +849,6 @@ export function ImportDraftModal({ open, onClose, onImported }: ImportDraftModal
             </div>
           </form>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 }

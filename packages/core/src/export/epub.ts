@@ -1,4 +1,8 @@
+import { promisify } from "node:util";
 import zlib from "node:zlib";
+
+const deflateRawAsync = promisify(zlib.deflateRaw);
+const MAX_ZIP_ENTRIES = 65535;
 
 export interface EpubImageAsset {
   data: Buffer;
@@ -54,22 +58,32 @@ function crc32(buf: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function packZip(entries: ZipEntry[]): Buffer {
+interface CompressedZipEntry {
+  name: string;
+  uncompressed: Buffer;
+  compressed: Buffer;
+  crc: number;
+  method: number;
+}
+
+function assembleZipBuffer(prepared: CompressedZipEntry[]): Buffer {
+  if (prepared.length > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `ZIP archive entry count (${prepared.length}) exceeds standard 16-bit central directory limit (${MAX_ZIP_ENTRIES}).`,
+    );
+  }
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
 
-  for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, "utf8");
-    const uncompressed = entry.data;
-    const crc = crc32(uncompressed);
-    const compressed = entry.storeOnly ? uncompressed : zlib.deflateRawSync(uncompressed);
-    const method = entry.storeOnly ? 0 : 8;
+  // Valid MS-DOS epoch date: 1980-01-01 -> ((0 << 9) | (1 << 5) | 1) = 0x0021
+  const DOS_DEFAULT_TIME = 0x0000;
+  const DOS_DEFAULT_DATE = 0x0021;
 
-    // Local file header (30 bytes + filename)
-    // Valid MS-DOS epoch date: 1980-01-01 -> ((0 << 9) | (1 << 5) | 1) = 0x0021
-    const DOS_DEFAULT_TIME = 0x0000;
-    const DOS_DEFAULT_DATE = 0x0021;
+  for (const entry of prepared) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const { uncompressed, compressed, crc, method } = entry;
+
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0); // signature
     localHeader.writeUInt16LE(20, 4); // version needed
@@ -85,7 +99,6 @@ export function packZip(entries: ZipEntry[]): Buffer {
 
     localParts.push(localHeader, nameBuf, compressed);
 
-    // Central directory header (46 bytes + filename)
     const centralHeader = Buffer.alloc(46);
     centralHeader.writeUInt32LE(0x02014b50, 0);
     centralHeader.writeUInt16LE(20, 4); // version made by
@@ -114,13 +127,70 @@ export function packZip(entries: ZipEntry[]): Buffer {
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4); // disk number
   eocd.writeUInt16LE(0, 6); // start disk
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt16LE(prepared.length, 8);
+  eocd.writeUInt16LE(prepared.length, 10);
   eocd.writeUInt32LE(centralDirBuf.length, 12);
   eocd.writeUInt32LE(offset, 16);
   eocd.writeUInt16LE(0, 20); // comment len
 
   return Buffer.concat([...localParts, centralDirBuf, eocd]);
+}
+
+export function packZip(entries: ZipEntry[]): Buffer {
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `ZIP archive entry count (${entries.length}) exceeds standard 16-bit central directory limit (${MAX_ZIP_ENTRIES}).`,
+    );
+  }
+  const prepared: CompressedZipEntry[] = entries.map((entry) => {
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+    const compressed = entry.storeOnly ? uncompressed : zlib.deflateRawSync(uncompressed);
+    return {
+      name: entry.name,
+      uncompressed,
+      compressed,
+      crc,
+      method: entry.storeOnly ? 0 : 8,
+    };
+  });
+  return assembleZipBuffer(prepared);
+}
+
+/**
+ * Non-blocking async ZIP packer that offloads deflate compression onto libuv's threadpool
+ * with bounded concurrency so 500–2,000 chapter EPUB / DOCX / backup downloads never freeze SSE streams.
+ */
+export async function packZipAsync(entries: ZipEntry[], concurrency = 8): Promise<Buffer> {
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `ZIP archive entry count (${entries.length}) exceeds standard 16-bit central directory limit (${MAX_ZIP_ENTRIES}).`,
+    );
+  }
+  const prepared = new Array<CompressedZipEntry>(entries.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), Math.max(1, entries.length));
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= entries.length) break;
+      const entry = entries[idx]!;
+      const uncompressed = entry.data;
+      const crc = crc32(uncompressed);
+      const compressed = entry.storeOnly
+        ? uncompressed
+        : Buffer.from(await deflateRawAsync(uncompressed));
+      prepared[idx] = {
+        name: entry.name,
+        uncompressed,
+        compressed,
+        crc,
+        method: entry.storeOnly ? 0 : 8,
+      };
+    }
+  });
+  await Promise.all(workers);
+  return assembleZipBuffer(prepared);
 }
 
 // Strip XML 1.0 illegal control characters (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F, U+FFFE, U+FFFF)
@@ -182,7 +252,7 @@ ${illustrationBlock}${paragraphs}
 `;
 }
 
-export function buildEpubBuffer(input: BuildEpubInput): Buffer {
+function prepareEpubEntries(input: BuildEpubInput): ZipEntry[] {
   const lang = escapeXml((input.language ?? "zh-CN").trim() || "zh-CN");
   const author = input.author ?? "Story Forge 墨工坊";
   const bookId = `urn:story-forge:${input.slug}`;
@@ -450,5 +520,13 @@ ${spineItems}
     });
   }
 
-  return packZip(entries);
+  return entries;
+}
+
+export function buildEpubBuffer(input: BuildEpubInput): Buffer {
+  return packZip(prepareEpubEntries(input));
+}
+
+export async function buildEpubBufferAsync(input: BuildEpubInput): Promise<Buffer> {
+  return packZipAsync(prepareEpubEntries(input));
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownCircle,
@@ -43,14 +43,29 @@ import {
   resolveLatestReadingProgress,
 } from "../readingProgress";
 import type { HealthInfo, NovelListItem, ReadingProgress } from "../types";
-import { CreateNovelWizardModal } from "./bookshelf/CreateNovelWizardModal";
-import { ImportDraftModal } from "./ImportDraftModal";
-import { LibrarySettingsModal } from "./LibrarySettingsModal";
-import { MediaStudioModal } from "./MediaStudioModal";
-import { ModelSettingsModal } from "./ModelSettingsModal";
-import { PwaInstallModal } from "./PwaInstallModal";
-import { QrPairingModal } from "./QrPairingModal";
 import { UpdateBanner } from "./UpdateBanner";
+
+const CreateNovelWizardModal = lazy(() =>
+  import("./bookshelf/CreateNovelWizardModal").then((m) => ({ default: m.CreateNovelWizardModal })),
+);
+const ImportDraftModal = lazy(() =>
+  import("./ImportDraftModal").then((m) => ({ default: m.ImportDraftModal })),
+);
+const LibrarySettingsModal = lazy(() =>
+  import("./LibrarySettingsModal").then((m) => ({ default: m.LibrarySettingsModal })),
+);
+const MediaStudioModal = lazy(() =>
+  import("./MediaStudioModal").then((m) => ({ default: m.MediaStudioModal })),
+);
+const ModelSettingsModal = lazy(() =>
+  import("./ModelSettingsModal").then((m) => ({ default: m.ModelSettingsModal })),
+);
+const PwaInstallModal = lazy(() =>
+  import("./PwaInstallModal").then((m) => ({ default: m.PwaInstallModal })),
+);
+const QrPairingModal = lazy(() =>
+  import("./QrPairingModal").then((m) => ({ default: m.QrPairingModal })),
+);
 
 interface BookshelfViewProps {
   health: HealthInfo | null;
@@ -1013,62 +1028,74 @@ export function BookshelfView({
         )}
       </main>
 
-      <CreateNovelWizardModal
-        open={showCreate}
-        providerRefreshKey={providerRefreshKey}
-        onClose={() => setShowCreate(false)}
-        onOpenModelSettings={() => openModelSettings("providers")}
-        onCreated={(slug) => {
-          onRefresh();
-          onSelectNovel(slug, "run");
-        }}
-      />
+      <Suspense fallback={null}>
+        {showCreate && (
+          <CreateNovelWizardModal
+            open={showCreate}
+            providerRefreshKey={providerRefreshKey}
+            onClose={() => setShowCreate(false)}
+            onOpenModelSettings={() => openModelSettings("providers")}
+            onCreated={(slug) => {
+              onRefresh();
+              onSelectNovel(slug, "run");
+            }}
+          />
+        )}
 
-      <ModelSettingsModal
-        open={showModelSettings}
-        initialTab={modelSettingsTab}
-        onClose={() => setShowModelSettings(false)}
-        onChanged={() => {
-          onRefresh();
-          setProviderRefreshKey((k) => k + 1);
-        }}
-      />
+        {showModelSettings && (
+          <ModelSettingsModal
+            open={showModelSettings}
+            initialTab={modelSettingsTab}
+            onClose={() => setShowModelSettings(false)}
+            onChanged={() => {
+              onRefresh();
+              setProviderRefreshKey((k) => k + 1);
+            }}
+          />
+        )}
 
-      <QrPairingModal open={showQr} onClose={() => setShowQr(false)} />
-      <PwaInstallModal open={showPwaInstall} pwa={pwa} onClose={() => setShowPwaInstall(false)} />
+        {showQr && <QrPairingModal open={showQr} onClose={() => setShowQr(false)} />}
+        {showPwaInstall && (
+          <PwaInstallModal open={showPwaInstall} pwa={pwa} onClose={() => setShowPwaInstall(false)} />
+        )}
 
-      <LibrarySettingsModal
-        open={showLibrarySettings}
-        onClose={() => setShowLibrarySettings(false)}
-        onChanged={onRefresh}
-      />
+        {showLibrarySettings && (
+          <LibrarySettingsModal
+            open={showLibrarySettings}
+            onClose={() => setShowLibrarySettings(false)}
+            onChanged={onRefresh}
+          />
+        )}
 
-      <ImportDraftModal
-        open={showImport}
-        onClose={() => setShowImport(false)}
-        onImported={(importedSlugs, switchedLibrary) => {
-          onRefresh();
-          if (!switchedLibrary && importedSlugs.length === 1 && importedSlugs[0]) {
-            onSelectNovel(importedSlugs[0], "reader");
-          }
-        }}
-      />
+        {showImport && (
+          <ImportDraftModal
+            open={showImport}
+            onClose={() => setShowImport(false)}
+            onImported={(importedSlugs, switchedLibrary) => {
+              onRefresh();
+              if (!switchedLibrary && importedSlugs.length === 1 && importedSlugs[0]) {
+                onSelectNovel(importedSlugs[0], "reader");
+              }
+            }}
+          />
+        )}
 
-      {coverTarget && (
-        <MediaStudioModal
-          open
-          slug={coverTarget.slug}
-          bookTitle={coverTarget.title}
-          target="cover"
-          existingUrl={coverTarget.coverUrl}
-          onClose={() => setCoverTarget(null)}
-          onUpdated={onRefresh}
-          onOpenImageSettings={() => {
-            setCoverTarget(null);
-            openModelSettings("image");
-          }}
-        />
-      )}
+        {coverTarget && (
+          <MediaStudioModal
+            open
+            slug={coverTarget.slug}
+            bookTitle={coverTarget.title}
+            target="cover"
+            existingUrl={coverTarget.coverUrl}
+            onClose={() => setCoverTarget(null)}
+            onUpdated={onRefresh}
+            onOpenImageSettings={() => {
+              setCoverTarget(null);
+              openModelSettings("image");
+            }}
+          />
+        )}
+      </Suspense>
 
       {renameTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs">

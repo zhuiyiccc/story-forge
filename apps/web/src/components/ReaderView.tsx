@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileCheck2, History, Plus, Save } from "lucide-react";
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { FileCheck2, History, Loader2, Plus, Save } from "lucide-react";
 import { api } from "../api";
 import { useSpeechReader } from "../hooks/useSpeechReader";
 import { getOfflineChapter, saveOfflineChapter } from "../offline/offlineStore";
@@ -35,22 +35,19 @@ import type {
   VoiceCastConfigData,
 } from "../types";
 import { READING_WIDTH_CLASS, THEME_CLASSES } from "./reader/readerTheme";
+import { ErrorBoundary } from "./ErrorBoundary";
 import {
   ReaderTocDesktopSidebar,
   ReaderTocMobileDrawer,
   type ProjectDocKind,
 } from "./reader/ReaderTocPanel";
-import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { ReaderAudioBar } from "./reader/ReaderAudioBar";
 import { CoWriteAssistDock } from "./reader/CoWriteAssistDock";
 import { IdeWorkspaceTabs } from "./reader/IdeWorkspaceTabs";
 import { IdeDocumentPane } from "./reader/IdeDocumentPane";
 import { IdeDiagnosticsBar } from "./reader/IdeDiagnosticsBar";
 import type { IdeChatPanelHandle, IncomingChatInjection } from "./reader/IdeChatPanel";
-import {
-  NovelCodeMirrorEditor,
-  type NovelCodeMirrorEditorHandle,
-} from "./reader/NovelCodeMirrorEditor";
+import type { NovelCodeMirrorEditorHandle } from "./reader/NovelCodeMirrorEditor";
 import { ReaderToolbar } from "./reader/ReaderToolbar";
 import { ChapterStatusBanners } from "./reader/ChapterStatusBanners";
 import { NewChapterComposer } from "./reader/NewChapterComposer";
@@ -58,10 +55,19 @@ import { ChapterProseContent } from "./reader/ChapterProseContent";
 import { OfflineUncachedNotice } from "./reader/OfflineUncachedNotice";
 import { IdeRightCopilotDock } from "./reader/IdeRightCopilotDock";
 import { IdeSplitReferencePane } from "./reader/IdeSplitReferencePane";
-import { ReaderModalsHost } from "./reader/ReaderModalsHost";
 import { ShortcutsHelpModal } from "./reader/ShortcutsHelpModal";
 import { useReadingProgressTracker } from "./reader/useReadingProgressTracker";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
+
+const NovelCodeMirrorEditor = lazy(() =>
+  import("./reader/NovelCodeMirrorEditor").then((m) => ({ default: m.NovelCodeMirrorEditor })),
+);
+const ReaderInspectorDrawer = lazy(() =>
+  import("./reader/ReaderInspectorDrawer").then((m) => ({ default: m.ReaderInspectorDrawer })),
+);
+const ReaderModalsHost = lazy(() =>
+  import("./reader/ReaderModalsHost").then((m) => ({ default: m.ReaderModalsHost })),
+);
 
 interface ReaderViewProps {
   slug: string;
@@ -126,6 +132,7 @@ export function ReaderView({
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editBody, setEditBody] = useState("");
+  const deferredEditBody = useDeferredValue(editBody);
   const [saving, setSaving] = useState(false);
   const [editLint, setEditLint] = useState<LintReport | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -1598,67 +1605,78 @@ export function ReaderView({
                     onChange={(e) => setEditTitle(e.target.value)}
                     className={`w-full rounded-xl border px-4 py-2.5 text-lg font-bold ${palette.border} ${palette.card}`}
                   />
-                  <NovelCodeMirrorEditor
-                    ref={cmEditorRef}
-                    slug={slug}
-                    chapterNumber={detail.chapterNumber}
-                    chapterTitle={editTitle || detail.title}
-                    value={editBody}
-                    onChange={setEditBody}
-                    theme={theme}
-                    fontSize={fontSize}
-                    palette={palette}
-                    diagnostics={diagItems}
-                    pendingProposals={pendingChatProposals}
-                    proposalBusyId={chatProposalBusyId}
-                    onSave={() => void handleSaveEdit()}
-                    onAskAiFix={(item) => {
-                      const currentParas = editBody
-                        .split(/\n+/)
-                        .map((p) => p.trim())
-                        .filter(Boolean);
-                      const paraText =
-                        item.paragraphIndex !== undefined
-                          ? currentParas[item.paragraphIndex]
-                          : undefined;
-                      injectToChat({
-                        mode: "edit",
-                        ref:
-                          paraText && item.paragraphIndex !== undefined
-                            ? {
-                                kind: "selection",
-                                chapterNumber: detail.chapterNumber,
-                                paragraphStart: item.paragraphIndex,
-                                paragraphEnd: item.paragraphIndex,
-                                text: paraText,
-                              }
-                            : {
-                                kind: "chapter",
-                                chapterNumber: detail.chapterNumber,
-                                label: editTitle || detail.title,
-                              },
-                        prompt: `请修复第 ${detail.chapterNumber} 章的这条诊断问题：${item.detail}${item.suggestion ? `（参考建议：${item.suggestion}）` : ""}，并给出局部修改提案。`,
-                      });
-                    }}
-                    onMentionSelection={(sel) =>
-                      injectToChat({
-                        mode: "edit",
-                        ref: {
-                          kind: "selection",
-                          chapterNumber: detail.chapterNumber,
-                          paragraphStart: sel.paragraphStart,
-                          paragraphEnd: sel.paragraphEnd,
-                          text: sel.text,
-                        },
-                      })
+                  <Suspense
+                    fallback={
+                      <div
+                        className={`flex min-h-[420px] items-center justify-center rounded-xl border text-xs ${palette.border} ${palette.card} ${palette.muted}`}
+                      >
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+                        正在加载 CodeMirror 6 编辑器...
+                      </div>
                     }
-                    onAcceptProposalHunk={(proposalId, hunkId) => {
-                      void chatPanelRef.current?.applyProposal(proposalId, [hunkId]);
-                    }}
-                    onRejectProposal={(proposalId) => {
-                      void chatPanelRef.current?.rejectProposal(proposalId);
-                    }}
-                  />
+                  >
+                    <NovelCodeMirrorEditor
+                      ref={cmEditorRef}
+                      slug={slug}
+                      chapterNumber={detail.chapterNumber}
+                      chapterTitle={editTitle || detail.title}
+                      value={editBody}
+                      onChange={setEditBody}
+                      theme={theme}
+                      fontSize={fontSize}
+                      palette={palette}
+                      diagnostics={diagItems}
+                      pendingProposals={pendingChatProposals}
+                      proposalBusyId={chatProposalBusyId}
+                      onSave={() => void handleSaveEdit()}
+                      onAskAiFix={(item) => {
+                        const currentParas = editBody
+                          .split(/\n+/)
+                          .map((p) => p.trim())
+                          .filter(Boolean);
+                        const paraText =
+                          item.paragraphIndex !== undefined
+                            ? currentParas[item.paragraphIndex]
+                            : undefined;
+                        injectToChat({
+                          mode: "edit",
+                          ref:
+                            paraText && item.paragraphIndex !== undefined
+                              ? {
+                                  kind: "selection",
+                                  chapterNumber: detail.chapterNumber,
+                                  paragraphStart: item.paragraphIndex,
+                                  paragraphEnd: item.paragraphIndex,
+                                  text: paraText,
+                                }
+                              : {
+                                  kind: "chapter",
+                                  chapterNumber: detail.chapterNumber,
+                                  label: editTitle || detail.title,
+                                },
+                          prompt: `请修复第 ${detail.chapterNumber} 章的这条诊断问题：${item.detail}${item.suggestion ? `（参考建议：${item.suggestion}）` : ""}，并给出局部修改提案。`,
+                        });
+                      }}
+                      onMentionSelection={(sel) =>
+                        injectToChat({
+                          mode: "edit",
+                          ref: {
+                            kind: "selection",
+                            chapterNumber: detail.chapterNumber,
+                            paragraphStart: sel.paragraphStart,
+                            paragraphEnd: sel.paragraphEnd,
+                            text: sel.text,
+                          },
+                        })
+                      }
+                      onAcceptProposalHunk={(proposalId, hunkId) => {
+                        void chatPanelRef.current?.applyProposal(proposalId, [hunkId]);
+                      }}
+                      onRejectProposal={(proposalId) => {
+                        void chatPanelRef.current?.rejectProposal(proposalId);
+                      }}
+                    />
+                  </Suspense>
                   <CoWriteAssistDock
                     slug={slug}
                     chapterNumber={detail.chapterNumber}
@@ -1789,16 +1807,17 @@ export function ReaderView({
         )}
       </div>
 
-      {/* Right IDE Copilot Dock: AI Chat + Live Writer State Reference */}
-      <IdeRightCopilotDock
-        slug={slug}
-        chapters={chapters}
-        selectedChapter={selectedChapter}
-        detail={detail}
-        editing={editing}
-        creatingChapter={creatingChapter}
-        editTitle={editTitle}
-        editBody={editBody}
+      {/* Right IDE Copilot Dock: AI Chat + Live Writer State Reference (isolated ErrorBoundary protects prose editor) */}
+      <ErrorBoundary fallbackTitle="AI 协作副驾驶渲染异常">
+        <IdeRightCopilotDock
+          slug={slug}
+          chapters={chapters}
+          selectedChapter={selectedChapter}
+          detail={detail}
+          editing={editing}
+          creatingChapter={creatingChapter}
+          editTitle={editTitle}
+          editBody={deferredEditBody}
         isOffline={isOffline}
         showAudioBar={showAudioBar}
         rightPaneOpen={rightPaneOpen}
@@ -1956,16 +1975,19 @@ export function ReaderView({
                 })
         }
       />
+      </ErrorBoundary>
 
       {/* Review & Beats Inspector Drawer */}
       {showInspector && detail && (
-        <ReaderInspectorDrawer
-          detail={detail}
-          activeLint={activeLint}
-          palette={palette}
-          onClose={() => setShowInspector(false)}
-          onOpenDiff={() => setShowDiffModal(true)}
-        />
+        <Suspense fallback={null}>
+          <ReaderInspectorDrawer
+            detail={detail}
+            activeLint={activeLint}
+            palette={palette}
+            onClose={() => setShowInspector(false)}
+            onOpenDiff={() => setShowDiffModal(true)}
+          />
+        </Suspense>
       )}
 
       {/* Mobile TOC Slide-over */}
@@ -2017,9 +2039,10 @@ export function ReaderView({
         onClose={() => setShowShortcutsModal(false)}
       />
 
-      <ReaderModalsHost
-        slug={slug}
-        bookTitle={title}
+      <Suspense fallback={null}>
+        <ReaderModalsHost
+          slug={slug}
+          bookTitle={title}
         isOffline={isOffline}
         detail={detail}
         palette={palette}
@@ -2084,6 +2107,7 @@ export function ReaderView({
           });
         }}
       />
+      </Suspense>
     </div>
   );
 }

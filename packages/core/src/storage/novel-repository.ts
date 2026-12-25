@@ -50,8 +50,8 @@ import { z } from "zod";
 import { createDefaultContextPinConfig } from "../core/context-composer.js";
 import { createEmptyStyleReferenceProfile } from "../core/style-reference.js";
 import { createEmptyWorldLedger } from "../core/world-ledger.js";
-import { buildEpubBuffer, type EpubImageAsset } from "../export/epub.js";
-import { buildDocxBuffer, buildWebNovelSubmissionText } from "../export/docx.js";
+import { buildEpubBufferAsync, type EpubImageAsset } from "../export/epub.js";
+import { buildDocxBufferAsync, buildWebNovelSubmissionText } from "../export/docx.js";
 
 export interface MediaAssetEntry {
   file: string;
@@ -228,6 +228,9 @@ export interface NovelRepository {
   exportManuscript(format: "txt" | "md" | "webnovel"): Promise<string>;
   exportEpub(): Promise<Buffer>;
   exportDocx(): Promise<Buffer>;
+
+  // Release any cached OS handles (e.g. SQLite WAL search index)
+  close?(): void;
 }
 
 function pad3(n: number): string {
@@ -290,8 +293,53 @@ async function openNodeSqlite(dbPath: string): Promise<SqliteDatabaseLike | null
   }
 }
 
+const MAX_OPEN_SQLITE_REPOS = 16;
+const openSqliteReposLru = new Set<FileSystemNovelRepository>();
+
 export class FileSystemNovelRepository implements NovelRepository {
+  private sqliteDb: SqliteDatabaseLike | null = null;
+  private sqliteDbPath: string | null = null;
+  private summariesCache: { mtimeMs: number; size: number; items: ChapterSummary[] } | null = null;
+
   constructor(public readonly rootDir: string) {}
+
+  close(): void {
+    openSqliteReposLru.delete(this);
+    if (this.sqliteDb) {
+      try {
+        this.sqliteDb.close();
+      } catch {
+        // ignore close errors
+      }
+      this.sqliteDb = null;
+      this.sqliteDbPath = null;
+    }
+  }
+
+  private async getOrOpenSqliteDb(dbPath: string): Promise<SqliteDatabaseLike | null> {
+    if (this.sqliteDb && this.sqliteDbPath === dbPath) {
+      if (await fileExists(dbPath)) {
+        openSqliteReposLru.delete(this);
+        openSqliteReposLru.add(this);
+        return this.sqliteDb;
+      }
+      this.close();
+    } else if (this.sqliteDb) {
+      this.close();
+    }
+
+    const db = await openNodeSqlite(dbPath);
+    if (!db) return null;
+
+    if (openSqliteReposLru.size >= MAX_OPEN_SQLITE_REPOS) {
+      const oldest = openSqliteReposLru.values().next().value;
+      oldest?.close();
+    }
+    this.sqliteDb = db;
+    this.sqliteDbPath = dbPath;
+    openSqliteReposLru.add(this);
+    return db;
+  }
 
   private p(...parts: string[]): string {
     return path.join(this.rootDir, ...parts);
@@ -521,13 +569,40 @@ export class FileSystemNovelRepository implements NovelRepository {
 
   async readChapterSummaries(): Promise<ChapterSummary[]> {
     const filePath = this.p("summaries", "chapters.jsonl");
-    if (!(await fileExists(filePath))) return [];
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+      stat = await fs.stat(filePath);
+    } catch {
+      this.summariesCache = null;
+      return [];
+    }
+    if (
+      this.summariesCache &&
+      this.summariesCache.mtimeMs === stat.mtimeMs &&
+      this.summariesCache.size === stat.size
+    ) {
+      return this.summariesCache.items.map((item) => ({
+        ...item,
+        keyEvents: [...item.keyEvents],
+        unresolvedThreads: [...item.unresolvedThreads],
+      }));
+    }
     const raw = await fs.readFile(filePath, "utf8");
     const lines = raw
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    return lines.map((line) => ChapterSummarySchema.parse(JSON.parse(line)));
+    const parsed = lines.map((line) => ChapterSummarySchema.parse(JSON.parse(line)));
+    this.summariesCache = {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      items: parsed,
+    };
+    return parsed.map((item) => ({
+      ...item,
+      keyEvents: [...item.keyEvents],
+      unresolvedThreads: [...item.unresolvedThreads],
+    }));
   }
 
   async appendChapterSummary(summary: ChapterSummary): Promise<void> {
@@ -543,7 +618,18 @@ export class FileSystemNovelRepository implements NovelRepository {
       .map((s) => ChapterSummarySchema.parse(s))
       .sort((a, b) => a.chapterNumber - b.chapterNumber);
     const content = validated.map((s) => JSON.stringify(s)).join("\n") + (validated.length ? "\n" : "");
-    await atomicWrite(this.p("summaries", "chapters.jsonl"), content);
+    const filePath = this.p("summaries", "chapters.jsonl");
+    await atomicWrite(filePath, content);
+    try {
+      const stat = await fs.stat(filePath);
+      this.summariesCache = {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        items: validated,
+      };
+    } catch {
+      this.summariesCache = null;
+    }
   }
 
   async readVolumeSummaries(): Promise<VolumeSummary[]> {
@@ -1006,6 +1092,7 @@ export class FileSystemNovelRepository implements NovelRepository {
     const maxCompletedVolume =
       targetChapter <= 0 ? 0 : Math.floor(targetChapter / chaptersPerVolume);
 
+    this.summariesCache = null;
     const restoredSummaries = await this.readChapterSummaries();
     await this.writeChapterSummaries(
       restoredSummaries.filter((s) => s.chapterNumber <= targetChapter),
@@ -1156,7 +1243,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       ]);
     }
 
-    const db = await openNodeSqlite(dbPath);
+    const db = await this.getOrOpenSqliteDb(dbPath);
     if (!db) return;
 
     let inTx = false;
@@ -1191,9 +1278,8 @@ export class FileSystemNovelRepository implements NovelRepository {
           // ignore rollback error
         }
       }
+      this.close();
       // Fallback gracefully if trigram tokenizer or sqlite FTS5 is unavailable in current build
-    } finally {
-      db.close();
     }
   }
 
@@ -1208,21 +1294,31 @@ export class FileSystemNovelRepository implements NovelRepository {
       await this.rebuildSearchIndex();
       return;
     }
-    const db = await openNodeSqlite(dbPath);
+    const db = await this.getOrOpenSqliteDb(dbPath);
     if (!db) return;
+    let inTx = false;
     try {
+      db.exec("BEGIN IMMEDIATE;");
+      inTx = true;
       db.prepare("DELETE FROM chapter_fts WHERE CAST(chapter_number AS INTEGER) = ?").run(
         chapterNumber,
       );
       db.prepare(
         "INSERT INTO chapter_fts (chapter_number, title, summary, body) VALUES (?, ?, ?, ?)",
       ).run(chapterNumber, title, summaryText, body);
+      db.exec("COMMIT;");
+      inTx = false;
     } catch {
-      db.close();
+      if (inTx) {
+        try {
+          db.exec("ROLLBACK;");
+        } catch {
+          // ignore rollback error
+        }
+      }
+      this.close();
       await this.rebuildSearchIndex();
-      return;
     }
-    db.close();
   }
 
   async searchHistory(
@@ -1264,10 +1360,10 @@ export class FileSystemNovelRepository implements NovelRepository {
     const candidateMap = new Map<number, HistorySearchHit>();
     let sqliteQueriedOk = false;
 
-    // Signal 1: SQLite FTS5 hybrid recall (trigram MATCH for >=3 chars + parameterized LIKE for 1-2 char CJK names/terms)
+    // Signal 1: SQLite FTS5 hybrid recall (trigram MATCH for >=3 chars + bounded parameterized LIKE for 1-2 char CJK names/terms)
     const dbPath = this.p("state", "index.sqlite");
     if (await fileExists(dbPath)) {
-      const db = await openNodeSqlite(dbPath);
+      const db = await this.getOrOpenSqliteDb(dbPath);
       if (db) {
         try {
           if (trigramKeywords.length > 0) {
@@ -1299,21 +1395,31 @@ export class FileSystemNovelRepository implements NovelRepository {
           if (shortKeywords.length > 0) {
             const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
             const clauses: string[] = [];
-            const params: unknown[] = [excludeAfterChapter];
+            const titleSummaryBoostClauses: string[] = [];
+            const whereParams: unknown[] = [excludeAfterChapter];
+            const boostParams: unknown[] = [];
             for (const kw of shortKeywords) {
               const pat = `%${escapeLike(kw)}%`;
               clauses.push(
                 "(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')",
               );
-              params.push(pat, pat, pat);
+              whereParams.push(pat, pat, pat);
+              titleSummaryBoostClauses.push(
+                "(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')",
+              );
+              boostParams.push(pat, pat);
             }
+            const maxShortScanRows = Math.max(64, limit * 16);
             const shortRows = db
               .prepare(
                 `SELECT chapter_number, title, summary, body
                  FROM chapter_fts
-                 WHERE CAST(chapter_number AS INTEGER) <= ? AND (${clauses.join(" OR ")})`,
+                 WHERE CAST(chapter_number AS INTEGER) <= ? AND (${clauses.join(" OR ")})
+                 ORDER BY CASE WHEN (${titleSummaryBoostClauses.join(" OR ")}) THEN 0 ELSE 1 END,
+                          CAST(chapter_number AS INTEGER) DESC
+                 LIMIT ?`,
               )
-              .all(...params);
+              .all(...whereParams, ...boostParams, maxShortScanRows);
 
             for (const row of shortRows) {
               const chNum = Number(row.chapter_number);
@@ -1366,8 +1472,7 @@ export class FileSystemNovelRepository implements NovelRepository {
           sqliteQueriedOk = true;
         } catch {
           sqliteQueriedOk = false;
-        } finally {
-          db.close();
+          this.close();
         }
       }
     }
@@ -1645,7 +1750,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       });
     }
 
-    return buildEpubBuffer({
+    return buildEpubBufferAsync({
       title: config.title,
       genre: config.genre,
       premise: config.premise,
@@ -1684,7 +1789,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       });
     }
 
-    return buildDocxBuffer({
+    return buildDocxBufferAsync({
       title: config.title,
       genre: config.genre,
       premise: config.premise,

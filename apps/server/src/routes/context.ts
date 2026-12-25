@@ -269,6 +269,7 @@ export interface ServerRouteContext {
   countNovelsInDir: (dir: string) => Promise<number>;
   readWebBuildMeta: () => Promise<{ buildId?: string; builtAt?: string }>;
   getRepo: (slug: string) => FileSystemNovelRepository;
+  evictRepo: (slug?: string) => void;
   readReadingProgress: (slug: string) => Promise<ReadingProgressRecord | null>;
   writeReadingProgress: (
     slug: string,

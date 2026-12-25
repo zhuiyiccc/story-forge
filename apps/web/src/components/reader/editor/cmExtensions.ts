@@ -9,7 +9,6 @@ import {
   type DecorationSet,
 } from "@codemirror/view";
 import type { FontSize, InlineRewriteAction, ReadingTheme } from "../../../types";
-import { buildParagraphSpans } from "../../../utils/editorDiagnostics";
 
 export interface InlineDiffEntry {
   key: string;
@@ -99,12 +98,15 @@ export function createParagraphGutter() {
   return gutter({
     class: "cm-para-gutter",
     markers(view) {
-      const docText = view.state.doc.toString();
-      const spans = buildParagraphSpans(docText);
+      const doc = view.state.doc;
       const builder = new RangeSetBuilder<GutterMarker>();
-      for (const sp of spans) {
-        const line = view.state.doc.lineAt(sp.from);
-        builder.add(line.from, line.from, new ParagraphNumberMarker(`P${sp.paragraphIndex + 1}`));
+      let paraIdx = 0;
+      for (let i = 1; i <= doc.lines; i++) {
+        const line = doc.line(i);
+        if (line.text.trim().length > 0) {
+          paraIdx += 1;
+          builder.add(line.from, line.from, new ParagraphNumberMarker(`P${paraIdx}`));
+        }
       }
       return builder.finish();
     },

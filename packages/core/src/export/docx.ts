@@ -1,4 +1,4 @@
-import { packZip, type ZipEntry } from "./epub.js";
+import { packZip, packZipAsync, type ZipEntry } from "./epub.js";
 import { countChineseWords, splitParagraphs } from "../quality/text-utils.js";
 
 export interface DocxChapterInput {
@@ -62,7 +62,7 @@ function paragraphXml(text: string, options?: { style?: string; pageBreakBefore?
  * Chinese editorial typography (Songti/SimSun, 2-char first-line indent,
  * cover/synopsis page, volume dividers, and Heading 2 chapter breaks).
  */
-export function buildDocxBuffer(input: BuildDocxInput): Buffer {
+function prepareDocxEntries(input: BuildDocxInput): ZipEntry[] {
   const author = input.author?.trim() || "Story Forge · 墨工坊";
   const nowIso = new Date().toISOString();
   const totalWords = input.chapters.reduce((sum, ch) => sum + countChineseWords(ch.body), 0);
@@ -252,7 +252,15 @@ export function buildDocxBuffer(input: BuildDocxInput): Buffer {
     { name: "word/document.xml", data: Buffer.from(documentXml, "utf8") },
   ];
 
-  return packZip(entries);
+  return entries;
+}
+
+export function buildDocxBuffer(input: BuildDocxInput): Buffer {
+  return packZip(prepareDocxEntries(input));
+}
+
+export async function buildDocxBufferAsync(input: BuildDocxInput): Promise<Buffer> {
+  return packZipAsync(prepareDocxEntries(input));
 }
 
 /**

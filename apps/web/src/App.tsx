@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -12,15 +12,27 @@ import {
   WifiOff,
 } from "lucide-react";
 import { ApiError, api } from "./api";
-import { BibleEditorView } from "./components/BibleEditorView";
 import { BookshelfView } from "./components/BookshelfView";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { MemoryLedgerView } from "./components/MemoryLedgerView";
 import { THEME_CLASSES } from "./components/reader/readerTheme";
 import { ReaderView } from "./components/ReaderView";
-import { RunConsoleView } from "./components/RunConsoleView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useAppUpdater } from "./hooks/useAppUpdater";
+import {
+  appendLiveStreamDelta,
+  finishLiveStreamPreview,
+  setLiveStreamPreview,
+} from "./utils/liveStreamStore";
+
+const RunConsoleView = lazy(() =>
+  import("./components/RunConsoleView").then((m) => ({ default: m.RunConsoleView })),
+);
+const BibleEditorView = lazy(() =>
+  import("./components/BibleEditorView").then((m) => ({ default: m.BibleEditorView })),
+);
+const MemoryLedgerView = lazy(() =>
+  import("./components/MemoryLedgerView").then((m) => ({ default: m.MemoryLedgerView })),
+);
 import {
   getOfflineBook,
   getOfflineBookSummaryMap,
@@ -38,7 +50,6 @@ import type {
   FontSize,
   HealthInfo,
   JobSnapshot,
-  LiveStreamPreview,
   NovelListItem,
   NovelOverview,
   ReadingLeading,
@@ -48,6 +59,15 @@ import type {
 } from "./types";
 
 type StudioTab = "reader" | "run" | "bible" | "memory";
+
+function StudioViewFallback() {
+  return (
+    <div className="flex items-center justify-center py-24 text-xs text-stone-500">
+      <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+      正在加载工作台视图...
+    </div>
+  );
+}
 
 export function App() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -62,7 +82,6 @@ export function App() {
   const [selectedChapter, setSelectedChapter] = useState<number>(1);
   const [skipReaderRestore, setSkipReaderRestore] = useState<boolean>(false);
   const [liveJob, setLiveJob] = useState<JobSnapshot | null>(null);
-  const [livePreview, setLivePreview] = useState<LiveStreamPreview | null>(null);
   const [streamEvents, setStreamEvents] = useState<StreamBufferedEvent[]>([]);
   const chapterInitSlugRef = useRef<string | null>(null);
   const selectedSlugRef = useRef<string | null>(null);
@@ -276,13 +295,13 @@ export function App() {
     if (!selectedSlug) {
       setOverview(null);
       setLiveJob(null);
-      setLivePreview(null);
+      setLiveStreamPreview(null);
       setStreamEvents([]);
       return;
     }
 
     setStreamEvents([]);
-    setLivePreview(null);
+    setLiveStreamPreview(null);
     void refreshOverview(selectedSlug);
 
     if (isOffline) {
@@ -294,12 +313,12 @@ export function App() {
     const close = api.openStream(selectedSlug, {
       onSnapshot: (job) => {
         setLiveJob(job);
-        setLivePreview(job?.livePreview ?? null);
+        setLiveStreamPreview(job?.livePreview ?? null);
       },
       onEvent: (item) => {
         const t = item.event.type;
         if (t === "text_stream_start") {
-          setLivePreview({
+          setLiveStreamPreview({
             chapterNumber: Number(item.event.chapterNumber ?? 0),
             stage: item.event.stage === "POLISH" ? "POLISH" : "DRAFT",
             attempt: typeof item.event.attempt === "number" ? item.event.attempt : undefined,
@@ -316,40 +335,18 @@ export function App() {
           const chNum = Number(item.event.chapterNumber ?? 0);
           const stage = item.event.stage === "POLISH" ? "POLISH" : "DRAFT";
           const accumulatedChars = Number(item.event.accumulatedChars ?? 0);
-          setLivePreview((prev) => {
-            if (!prev || prev.chapterNumber !== chNum || prev.stage !== stage) {
-              return {
-                chapterNumber: chNum,
-                stage,
-                text: delta,
-                charCount: accumulatedChars || delta.length,
-                streaming: true,
-                updatedAt: item.timestamp,
-              };
-            }
-            const nextText = prev.text + delta;
-            return {
-              ...prev,
-              text: nextText.length > 60_000 ? nextText.slice(-60_000) : nextText,
-              charCount: accumulatedChars || nextText.length,
-              streaming: true,
-              updatedAt: item.timestamp,
-            };
+          appendLiveStreamDelta({
+            chapterNumber: chNum,
+            stage,
+            delta,
+            accumulatedChars,
+            timestamp: item.timestamp,
           });
           return;
         }
         if (t === "text_stream_end") {
           const totalChars = Number(item.event.totalChars ?? 0);
-          setLivePreview((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  streaming: false,
-                  charCount: totalChars > 0 ? totalChars : prev.charCount,
-                  updatedAt: item.timestamp,
-                }
-              : prev,
-          );
+          finishLiveStreamPreview(totalChars, item.timestamp);
           return;
         }
 
@@ -364,7 +361,7 @@ export function App() {
           t === "chapter_revised" ||
           t === "job_finished"
         ) {
-          setLivePreview(null);
+          setLiveStreamPreview(null);
         }
         if (t === "job_started") {
           setLiveJob({
@@ -727,45 +724,50 @@ export function App() {
         </div>
       ) : activeTab === "run" ? (
         <ErrorBoundary key={`run-${selectedSlug}`} fallbackTitle="创作控制台渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <RunConsoleView
-            slug={selectedSlug}
-            overview={overview}
-            job={liveJob}
-            livePreview={livePreview}
-            events={streamEvents}
-            onRefreshOverview={() => void refreshOverview(selectedSlug)}
-            onOpenBible={() => setActiveTab("bible")}
-            onOpenMemory={() => setActiveTab("memory")}
-            onJumpToChapter={(num) => {
-              chapterInitSlugRef.current = selectedSlug;
-              setSkipReaderRestore(true);
-              setSelectedChapter(num);
-              setActiveTab("reader");
-            }}
-          />
+          <Suspense fallback={<StudioViewFallback />}>
+            <RunConsoleView
+              slug={selectedSlug}
+              overview={overview}
+              job={liveJob}
+              events={streamEvents}
+              onRefreshOverview={() => void refreshOverview(selectedSlug)}
+              onOpenBible={() => setActiveTab("bible")}
+              onOpenMemory={() => setActiveTab("memory")}
+              onJumpToChapter={(num) => {
+                chapterInitSlugRef.current = selectedSlug;
+                setSkipReaderRestore(true);
+                setSelectedChapter(num);
+                setActiveTab("reader");
+              }}
+            />
+          </Suspense>
         </ErrorBoundary>
       ) : activeTab === "bible" ? (
         <ErrorBoundary key={`bible-${selectedSlug}`} fallbackTitle="设定大纲视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <BibleEditorView
-            slug={selectedSlug}
-            onSaved={() => void refreshOverview(selectedSlug)}
-            onUnsavedChangesChange={setHasUnsavedChanges}
-          />
+          <Suspense fallback={<StudioViewFallback />}>
+            <BibleEditorView
+              slug={selectedSlug}
+              onSaved={() => void refreshOverview(selectedSlug)}
+              onUnsavedChangesChange={setHasUnsavedChanges}
+            />
+          </Suspense>
         </ErrorBoundary>
       ) : (
         <ErrorBoundary key={`memory-${selectedSlug}`} fallbackTitle="设定与档案视图渲染异常" onReset={() => void refreshOverview(selectedSlug)}>
-          <MemoryLedgerView
-            slug={selectedSlug}
-            overview={overview}
-            chapters={overview.chapters}
-            onRolledBack={() => void refreshOverview(selectedSlug)}
-            onJumpToChapter={(num) => {
-              chapterInitSlugRef.current = selectedSlug;
-              setSkipReaderRestore(true);
-              setSelectedChapter(num);
-              setActiveTab("reader");
-            }}
-          />
+          <Suspense fallback={<StudioViewFallback />}>
+            <MemoryLedgerView
+              slug={selectedSlug}
+              overview={overview}
+              chapters={overview.chapters}
+              onRolledBack={() => void refreshOverview(selectedSlug)}
+              onJumpToChapter={(num) => {
+                chapterInitSlugRef.current = selectedSlug;
+                setSkipReaderRestore(true);
+                setSelectedChapter(num);
+                setActiveTab("reader");
+              }}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 

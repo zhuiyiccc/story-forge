@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
@@ -9,6 +9,7 @@ import {
   History,
   Layers,
   LayoutGrid,
+  Loader2,
   Network,
   Pin,
   Plus,
@@ -26,15 +27,25 @@ import type {
   NovelOverview,
   WorldLedgerData,
 } from "../types";
-import { AnalyticsDashboard } from "./AnalyticsDashboard";
-import { ContextComposerPanel } from "./context/ContextComposerPanel";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { CharactersEditorPanel } from "./memory/CharactersEditorPanel";
 import { ForeshadowingEditorPanel } from "./memory/ForeshadowingEditorPanel";
-import { StoryboardView } from "./memory/StoryboardView";
 import { StoryTimelinePanel } from "./memory/StoryTimelinePanel";
 import { WorldLedgerEditor } from "./memory/WorldLedgerEditor";
 import { WriterBriefingPanel } from "./memory/WriterBriefingPanel";
-import { RelationshipGraph } from "./RelationshipGraph";
+
+const AnalyticsDashboard = lazy(() =>
+  import("./AnalyticsDashboard").then((m) => ({ default: m.AnalyticsDashboard })),
+);
+const ContextComposerPanel = lazy(() =>
+  import("./context/ContextComposerPanel").then((m) => ({ default: m.ContextComposerPanel })),
+);
+const StoryboardView = lazy(() =>
+  import("./memory/StoryboardView").then((m) => ({ default: m.StoryboardView })),
+);
+const RelationshipGraph = lazy(() =>
+  import("./RelationshipGraph").then((m) => ({ default: m.RelationshipGraph })),
+);
 
 interface MemoryLedgerViewProps {
   slug: string;
@@ -375,21 +386,43 @@ export function MemoryLedgerView({
       )}
 
       {tab === "storyboard" && (
-        <StoryboardView
-          slug={slug}
-          overview={overview}
-          memory={memory}
-          chapters={chapters}
-          onJumpToChapter={onJumpToChapter}
-        />
+        <ErrorBoundary fallbackTitle="剧情看板渲染异常">
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center rounded-2xl border border-stone-200 bg-white py-16 text-xs text-stone-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+                正在加载分卷剧情看板与 Eval 2.0 体检...
+              </div>
+            }
+          >
+            <StoryboardView
+              slug={slug}
+              overview={overview}
+              memory={memory}
+              chapters={chapters}
+              onJumpToChapter={onJumpToChapter}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {tab === "context" && (
-        <ContextComposerPanel
-          slug={slug}
-          targetChapter={overview.runState.completedChapters + 1}
-          memory={memory}
-        />
+        <ErrorBoundary fallbackTitle="上下文编排工作台异常">
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center rounded-2xl border border-stone-200 bg-white py-16 text-xs text-stone-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+                正在加载上下文编排工作台...
+              </div>
+            }
+          >
+            <ContextComposerPanel
+              slug={slug}
+              targetChapter={overview.runState.completedChapters + 1}
+              memory={memory}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {tab === "timeline" && (
@@ -407,14 +440,38 @@ export function MemoryLedgerView({
       )}
 
       {tab === "dashboard" && (
-        <AnalyticsDashboard
-          overview={overview}
-          memory={memory}
-          onJumpToChapter={onJumpToChapter}
-        />
+        <ErrorBoundary fallbackTitle="质量仪表盘渲染异常">
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center rounded-2xl border border-stone-200 bg-white py-16 text-xs text-stone-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+                正在加载质量仪表盘...
+              </div>
+            }
+          >
+            <AnalyticsDashboard
+              overview={overview}
+              memory={memory}
+              onJumpToChapter={onJumpToChapter}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
-      {tab === "graph" && <RelationshipGraph characters={memory.characters} />}
+      {tab === "graph" && (
+        <ErrorBoundary fallbackTitle="关系图谱渲染异常">
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center rounded-2xl border border-stone-200 bg-white py-16 text-xs text-stone-500">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-600" />
+                正在加载人物关系图谱...
+              </div>
+            }
+          >
+            <RelationshipGraph characters={memory.characters} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {tab === "world" && ledgerDraft && (
         <WorldLedgerEditor

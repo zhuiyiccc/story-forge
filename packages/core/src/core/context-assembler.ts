@@ -234,9 +234,6 @@ export function buildVolumeContextMessage(input: {
   }
 
   parts.push(`【当前分卷大纲：第${input.volumeOutline.volumeNumber}卷《${input.volumeOutline.title}》】`);
-  parts.push(
-    "（后台蓝图提示：普通读者从未读过以下卷纲！凡尚未在已发布章节正文中向读者交代过的人物来头、事件前因或人物纠葛，首次写进正文时必须用直白人话把来龙去脉讲清楚，严禁默认读者已知而跳步甩暗号。）",
-  );
   parts.push(`核心矛盾：${input.volumeOutline.mainConflict}`);
   const focusChapter = input.focusChapterNumber;
   const visibleMilestones =
@@ -505,7 +502,7 @@ export function formatDynamicChapterContext(input: {
   }
 
   sections.push(
-    "【出场角色当前档案与声线（注：未列入「已知近期动态」的情报该角色严禁提前知晓；读者看不见此后台卡片，首次提及前因须用白话点清）】",
+    "【出场角色当前档案与声线（未列入「已知近期动态」的情报严禁提前知晓；读者看不见此后台卡片）】",
   );
   sections.push(
     formatFeaturedCharacters(input.characters, input.featuredNamesOrIds, {

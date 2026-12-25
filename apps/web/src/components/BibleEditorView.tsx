@@ -280,7 +280,7 @@ export function BibleEditorView({
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800 disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             {saving ? "保存中..." : "保存修改"}
@@ -341,7 +341,7 @@ export function BibleEditorView({
                   type="button"
                   disabled={reshapingGuide}
                   onClick={() => void handleReshapeStyleGuide()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-amber-800 disabled:opacity-50"
                 >
                   {reshapingGuide ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -631,7 +631,7 @@ export function BibleEditorView({
                             maxTokens: Math.max(models.architect.maxTokens, models.writer.maxTokens),
                           })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
                       >
                         <Plus className="h-3 w-3" />
                         启用关键章专属模型

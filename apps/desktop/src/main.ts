@@ -351,7 +351,7 @@ async function createMainWindow() {
     minWidth: 900,
     minHeight: 620,
     title: "Story Forge · 墨工坊",
-    backgroundColor: "#fafaf9",
+    backgroundColor: "#faf8f4",
     ...(resolvedWindowIcon ? { icon: resolvedWindowIcon } : {}),
     webPreferences: {
       preload: path.join(currentDir, "..", "preload.cjs"),

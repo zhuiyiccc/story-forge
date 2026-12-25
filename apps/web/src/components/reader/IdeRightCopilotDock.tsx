@@ -1,24 +1,29 @@
 import { memo, type RefObject } from "react";
-import { Bot, Compass, PanelRightClose } from "lucide-react";
+import { Bot, Compass, PanelRightClose, ShieldCheck } from "lucide-react";
 import type {
   ChapterDetail,
   ChapterListItem,
   ChatCheckpoint,
   ChatProposal,
+  LintReport,
 } from "../../types";
 import {
   IdeChatPanel,
   type IdeChatPanelHandle,
   type IncomingChatInjection,
 } from "./IdeChatPanel";
+import { ReaderInspectorContent } from "./ReaderInspectorDrawer";
 import { WriterStateSidebar } from "./WriterStateSidebar";
 import type { ReaderPalette } from "./readerTheme";
+
+export type RightCopilotTab = "chat" | "state" | "inspector";
 
 export interface IdeRightCopilotDockProps {
   slug: string;
   chapters: ChapterListItem[];
   selectedChapter: number;
   detail: ChapterDetail | null;
+  activeLint?: LintReport;
   editing: boolean;
   creatingChapter: boolean;
   editTitle: string;
@@ -26,14 +31,15 @@ export interface IdeRightCopilotDockProps {
   isOffline: boolean;
   showAudioBar: boolean;
   rightPaneOpen: boolean;
-  rightPaneTab: "chat" | "state";
+  rightPaneTab: RightCopilotTab;
   widthPx?: number;
   stateSidebarNonce: number;
   chatInjection: IncomingChatInjection | null;
   palette: ReaderPalette;
   chatPanelRef: RefObject<IdeChatPanelHandle | null>;
-  onSelectTab: (tab: "chat" | "state") => void;
-  onToggleRightPane: (preferredTab?: "chat" | "state") => void;
+  onSelectTab: (tab: RightCopilotTab) => void;
+  onToggleRightPane: (preferredTab?: RightCopilotTab) => void;
+  onOpenDiffModal: () => void;
   onResizeStart?: (e: React.PointerEvent) => void;
   onResetWidth?: () => void;
   onPendingProposalsChange: (proposals: ChatProposal[], busyId: string | null) => void;
@@ -56,6 +62,7 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
   chapters,
   selectedChapter,
   detail,
+  activeLint,
   editing,
   creatingChapter,
   editTitle,
@@ -71,6 +78,7 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
   chatPanelRef,
   onSelectTab,
   onToggleRightPane,
+  onOpenDiffModal,
   onResizeStart,
   onResetWidth,
   onPendingProposalsChange,
@@ -89,7 +97,7 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
         <aside
           data-testid="ide-right-dock"
           style={{ ["--ide-right-w" as string]: `${widthPx}px` }}
-          className="fixed inset-0 z-40 flex justify-end bg-stone-950/40 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-[var(--ide-right-w)] lg:shrink-0 lg:bg-transparent"
+          className="fixed inset-0 z-40 flex justify-end bg-stone-950/55 lg:sticky lg:inset-auto lg:top-14 lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-[var(--ide-right-w)] lg:shrink-0 lg:bg-transparent"
         >
           {onResizeStart && (
             <div
@@ -106,32 +114,50 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
           <div
             className={`flex h-full w-full max-w-[92vw] flex-col border-l shadow-xl lg:max-w-none lg:shadow-none ${palette.border} ${palette.card}`}
           >
-            {/* Right Dock Header Tabs */}
-            <div className={`flex items-center justify-between border-b px-2.5 py-2 ${palette.border}`}>
-              <div className={`inline-flex rounded-lg border p-0.5 text-xs ${palette.border}`}>
+            {/* Unified Single Right Dock Header Tabs */}
+            <div className={`flex items-center justify-between gap-1.5 border-b px-2.5 py-2 ${palette.border}`}>
+              <div
+                className={`inline-flex min-w-0 items-center gap-0.5 rounded-lg border p-0.5 text-xs ${palette.border} ${palette.surface}`}
+              >
                 <button
                   type="button"
                   onClick={() => onSelectTab("chat")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                  aria-pressed={rightPaneTab === "chat"}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition ${
                     rightPaneTab === "chat"
-                      ? "bg-stone-900 text-white"
-                      : `${palette.muted} hover:bg-stone-500/10`
+                      ? palette.activeSegBtn
+                      : `${palette.muted} ${palette.hover}`
                   }`}
                 >
-                  <Bot className="h-3.5 w-3.5 text-amber-400" />
-                  AI 对话
+                  <Bot className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+                  <span className="truncate">AI 对话</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectTab("state")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition ${
+                  aria-pressed={rightPaneTab === "state"}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition ${
                     rightPaneTab === "state"
-                      ? "bg-amber-600 text-white"
-                      : `${palette.muted} hover:bg-stone-500/10`
+                      ? palette.accentPillActive
+                      : `${palette.muted} ${palette.hover}`
                   }`}
                 >
-                  <Compass className="h-3.5 w-3.5" />
-                  实时态势
+                  <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">实时态势</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("inspector")}
+                  aria-pressed={rightPaneTab === "inspector"}
+                  title="查看本章评分、Linter 与细纲节拍档案"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition ${
+                    rightPaneTab === "inspector"
+                      ? palette.activeSegBtn
+                      : `${palette.muted} ${palette.hover}`
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">审校</span>
                 </button>
               </div>
               <button
@@ -139,9 +165,9 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
                 onClick={() => onToggleRightPane()}
                 aria-label="收起右侧副驾驶面板"
                 title="收起面板 (⌘J / Ctrl+J)"
-                className={`rounded-lg p-1 hover:bg-stone-500/10 ${palette.muted}`}
+                className={`shrink-0 rounded-lg p-1.5 transition hover:bg-stone-500/10 ${palette.muted}`}
               >
-                <PanelRightClose className="h-4 w-4" />
+                <PanelRightClose className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -162,15 +188,21 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
                   onProposalApplied={onProposalApplied}
                   onCheckpointRestored={onCheckpointRestored}
                 />
+              ) : rightPaneTab === "state" ? (
+                <WriterStateSidebar
+                  slug={slug}
+                  palette={palette}
+                  refreshNonce={stateSidebarNonce}
+                  onOpenFullBriefing={onOpenFullBriefing}
+                  onInsertReference={onInsertReference}
+                />
               ) : (
                 <div className="h-full overflow-y-auto">
-                  <WriterStateSidebar
-                    slug={slug}
+                  <ReaderInspectorContent
+                    detail={detail}
+                    activeLint={activeLint}
                     palette={palette}
-                    refreshNonce={stateSidebarNonce}
-                    onClose={() => onToggleRightPane()}
-                    onOpenFullBriefing={onOpenFullBriefing}
-                    onInsertReference={onInsertReference}
+                    onOpenDiff={onOpenDiffModal}
                   />
                 </div>
               )}
@@ -185,10 +217,10 @@ export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
           type="button"
           data-testid="mobile-ide-chat-fab"
           onClick={() => onToggleRightPane("chat")}
-          className="fixed right-4 bottom-20 z-30 inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-2.5 text-xs font-semibold text-white shadow-lg ring-1 ring-amber-400/50 transition hover:bg-stone-800 sm:bottom-6 lg:hidden"
+          className={`fixed right-4 bottom-20 z-30 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-semibold shadow-lg ring-1 ring-amber-400/50 transition sm:bottom-6 lg:hidden ${palette.primaryBtn}`}
           title="打开 AI 写作对话抽屉"
         >
-          <Bot className="h-4 w-4 text-amber-400" />
+          <Bot className="h-4 w-4 text-amber-500" aria-hidden="true" />
           <span>AI 副驾驶</span>
         </button>
       )}

@@ -104,10 +104,10 @@ function ReaderTocList({
         ) : (
           ch.finalScore !== null && (
             <span
-              className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              className={`shrink-0 rounded px-1.5 py-0.5 tabular-nums text-[11px] font-medium ${
                 ch.finalScore >= 88
-                  ? "bg-emerald-500/15 text-emerald-700"
-                  : "bg-stone-500/10 text-stone-500"
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "bg-stone-500/10 text-stone-600 dark:text-stone-400"
               }`}
             >
               {ch.finalScore}
@@ -286,9 +286,9 @@ export const ReaderTocDesktopSidebar = memo(function ReaderTocDesktopSidebar({
             <button
               type="button"
               onClick={onCreateChapter}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-xs transition ${palette.accentBtn}`}
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               新建第 {chapters.length + 1} 章（手写/共创）
             </button>
           </div>
@@ -312,7 +312,7 @@ export const ReaderTocDesktopSidebar = memo(function ReaderTocDesktopSidebar({
           <div className="grid grid-cols-4 gap-1">
             <a
               href={api.exportUrl(slug, "epub")}
-              className="flex items-center justify-center rounded-lg bg-amber-500/15 py-1 text-[11px] font-semibold text-amber-700 transition hover:bg-amber-500/25"
+              className="flex items-center justify-center rounded-lg bg-amber-500/15 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-500/25 dark:text-amber-300"
               title="导出标准 EPUB 3 电子书（Apple Books / Kindle / 微信读书）"
             >
               EPUB
@@ -456,9 +456,9 @@ export function ReaderTocMobileDrawer({
                   onCreateChapter();
                   onClose();
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                className={`flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${palette.accentBtn}`}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 新建第 {chapters.length + 1} 章（手写/共创）
               </button>
             </div>
@@ -477,7 +477,7 @@ export function ReaderTocMobileDrawer({
         <div className={`grid grid-cols-4 gap-1.5 border-t p-3 text-xs ${palette.border} ${palette.bg}`}>
           <a
             href={api.exportUrl(slug, "epub")}
-            className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500/15 py-1.5 font-semibold text-amber-700"
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-500/15 py-1.5 font-semibold text-amber-800 dark:text-amber-300"
           >
             EPUB
           </a>

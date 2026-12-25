@@ -54,16 +54,16 @@ export function ChapterStatusBanners({
   return (
     <>
       {highlightQuery.trim() && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-500/15 px-3.5 py-2 text-xs text-amber-900">
-          <span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-500/12 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
+          <span className="tabular-nums">
             正在高亮检索词「<strong>{highlightQuery}</strong>」· 本章共 {highlightMatchParagraphs} 段命中
           </span>
           <button
             type="button"
             onClick={onClearHighlight}
-            className="inline-flex items-center gap-1 rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-white"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${palette.border} ${palette.card} ${palette.text} ${palette.hover}`}
           >
-            <X className="h-3 w-3" />
+            <X className="h-3 w-3" aria-hidden="true" />
             清除高亮
           </button>
         </div>
@@ -74,23 +74,23 @@ export function ChapterStatusBanners({
           data-testid="consistency-report-banner"
           className={`mb-4 rounded-2xl border p-4 text-xs ${
             consistencyReport.verdict === "CLEAN"
-              ? "border-emerald-300 bg-emerald-50/90 text-emerald-950"
+              ? "border-emerald-400/50 bg-emerald-500/10 text-emerald-950 dark:text-emerald-200"
               : consistencyReport.verdict === "WARNING"
-                ? "border-amber-300 bg-amber-50/90 text-amber-950"
-                : "border-rose-300 bg-rose-50/90 text-rose-950"
+                ? "border-amber-400/60 bg-amber-500/10 text-amber-950 dark:text-amber-200"
+                : "border-rose-400/60 bg-rose-500/10 text-rose-950 dark:text-rose-200"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-bold">
+            <span className="inline-flex items-center gap-1.5 font-bold tabular-nums">
               {consistencyReport.verdict === "CLEAN" ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               ) : (
-                <AlertTriangle className="h-4 w-4 text-rose-600" />
+                <AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
               )}
               0-Token 一致性体检：{consistencyReport.verdict}（{consistencyReport.score}/100）
             </span>
             <div className="flex items-center gap-2">
-              <span className="text-[11px] opacity-75">
+              <span className="tabular-nums text-[11px] opacity-80">
                 核对 {consistencyReport.checkedStats.charactersChecked} 人物 ·{" "}
                 {consistencyReport.checkedStats.activeItemsChecked} 活跃物 ·{" "}
                 {consistencyReport.checkedStats.factionsChecked} 势力 ·{" "}
@@ -102,7 +102,7 @@ export function ChapterStatusBanners({
                 className="rounded p-0.5 opacity-70 hover:opacity-100"
                 aria-label="关闭冲突体检结果"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -115,14 +115,14 @@ export function ChapterStatusBanners({
               {consistencyReport.issues.map((iss, idx) => (
                 <li
                   key={idx}
-                  className="rounded-xl bg-white/90 p-2.5 text-[11px] text-stone-800 ring-1 ring-stone-200"
+                  className={`rounded-xl border p-2.5 text-[11px] ${palette.border} ${palette.card} ${palette.text}`}
                 >
                   <div className="font-semibold">
                     [{iss.severity === "error" ? "冲突" : "提醒"} · 第 {iss.paragraphIndex + 1} 段 ·{" "}
                     {iss.entityName}] {iss.detail}
                   </div>
-                  <div className="mt-0.5 text-stone-500">摘录：{iss.snippet}</div>
-                  <div className="mt-0.5 text-amber-800">建议：{iss.suggestion}</div>
+                  <div className={`mt-0.5 ${palette.muted}`}>摘录：{iss.snippet}</div>
+                  <div className="mt-0.5 text-amber-800 dark:text-amber-300">建议：{iss.suggestion}</div>
                 </li>
               ))}
             </ul>
@@ -131,16 +131,16 @@ export function ChapterStatusBanners({
       )}
 
       {saveMessage && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-700">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
           <span>{saveMessage}</span>
           {justManualSaved && (
             <button
               type="button"
               disabled={resyncing}
               onClick={onResyncState}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 dark:bg-emerald-500 dark:text-stone-950 dark:hover:bg-emerald-400"
             >
-              <RefreshCw className={`h-3 w-3 ${resyncing ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3 w-3 ${resyncing ? "animate-spin" : ""}`} aria-hidden="true" />
               同步记忆档案 (Archivist)
             </button>
           )}
@@ -191,9 +191,9 @@ export function ChapterStatusBanners({
             <button
               type="submit"
               disabled={revising || !reviseNote.trim()}
-              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3.5 py-1.5 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              className={`inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 font-semibold transition disabled:opacity-50 ${palette.accentBtn}`}
             >
-              <Wand2 className="h-3.5 w-3.5" />
+              <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
               {revising ? "提交中..." : "执行导演返工"}
             </button>
           </div>

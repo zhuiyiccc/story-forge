@@ -98,4 +98,56 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("暗黑主题根变量同步、听书条非透明玻璃底、右侧三合一面板与编辑态吸顶保存按钮", async ({
+    page,
+  }) => {
+    const errors = trackPageErrors(page);
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+    await expect(page.getByRole("heading", { name: /第\d+章/ })).toBeVisible();
+
+    // 1. Switch to dark mode -> html root dataset syncs to dark
+    await page.getByTestId("toolbar-appearance-btn").click();
+    await page.getByTestId("reader-appearance-popover").getByTitle("夜间暗黑").click();
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
+
+    // 2. Open Audio bar in dark mode -> verify compiled non-transparent glass background
+    const audioBtn = page.getByRole("button", { name: "听书" });
+    if (await audioBtn.isVisible()) {
+      await audioBtn.click();
+      const audioBar = page.getByTestId("reader-audio-bar");
+      await expect(audioBar).toBeVisible();
+      const bg = await audioBar.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(bg).not.toBe("rgba(0, 0, 0, 0)");
+      expect(bg).not.toBe("transparent");
+      await audioBar.getByTitle("关闭听书条").click();
+    }
+
+    // 3. Unified right dock: inspector opens inside ide-right-dock (no dual right sidebar),
+    // and WriterStateSidebar does not nest a second <aside>
+    await page.getByRole("button", { name: "质检" }).click();
+    const rightDock = page.getByTestId("ide-right-dock");
+    await expect(rightDock).toBeVisible();
+    await expect(rightDock.getByRole("heading", { name: "本章质检与精修档案" })).toBeVisible();
+
+    await rightDock.getByRole("button", { name: "实时态势" }).click();
+    const statePanel = page.getByTestId("writer-state-sidebar");
+    await expect(statePanel).toBeVisible();
+    expect(await statePanel.locator("aside").count()).toBe(0);
+
+    // 4. Editing mode surfaces sticky Save button right inside ReaderToolbar
+    await page.getByRole("button", { name: "手改" }).click();
+    const saveBtn = page.getByTestId("toolbar-save-btn");
+    await expect(saveBtn).toBeVisible();
+    await page.getByRole("button", { name: "取消编辑" }).click();
+
+    // Restore light theme cleanly for subsequent tests
+    await page.getByTestId("toolbar-appearance-btn").click();
+    await page.getByTestId("reader-appearance-popover").getByTitle("纸白主题").click();
+    await page.keyboard.press("Escape");
+
+    expect(errors).toEqual([]);
+  });
 });

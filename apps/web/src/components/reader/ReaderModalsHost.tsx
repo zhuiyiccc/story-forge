@@ -82,14 +82,15 @@ export function ReaderModalsHost({
       {restoredBanner && (
         <div
           className={`fixed left-1/2 z-30 -translate-x-1/2 px-3 ${
-            showAudioBar ? "bottom-28 sm:bottom-24" : "bottom-20 sm:bottom-6"
+            showAudioBar ? "bottom-44 sm:bottom-28" : "bottom-20 sm:bottom-6"
           }`}
         >
           <div
-            className={`flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs shadow-lg backdrop-blur ${palette.border} ${palette.card}/95`}
+            data-testid="reading-progress-toast"
+            className={`flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs shadow-lg backdrop-blur-md ${palette.border} ${palette.cardGlass}`}
           >
-            <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-            <span className="whitespace-nowrap">
+            <Bookmark className={`h-3.5 w-3.5 shrink-0 ${palette.accentText}`} aria-hidden="true" />
+            <span className="whitespace-nowrap tabular-nums">
               已定位到上次阅读位置 · 第 {restoredBanner.chapterNumber} 章 {restoredBanner.scrollPercent}%
             </span>
             <button
@@ -98,7 +99,7 @@ export function ReaderModalsHost({
                 onDismissRestoredBanner();
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
-              className="whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 hover:bg-amber-500/25"
+              className="whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
             >
               回到章首
             </button>
@@ -108,7 +109,7 @@ export function ReaderModalsHost({
               className={`rounded-full p-0.5 hover:bg-stone-500/10 ${palette.muted}`}
               aria-label="关闭提示"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

@@ -747,17 +747,18 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
         {/* Mode Switcher + Quick Model Picker */}
         <div className={`space-y-1.5 border-b px-2.5 py-2 ${palette.border}`}>
           <div className="flex items-center justify-between gap-1.5">
-            <div className={`inline-flex rounded-lg border p-0.5 text-[11px] ${palette.border}`}>
+            <div className={`inline-flex rounded-lg border p-0.5 text-[11px] ${palette.border} ${palette.surface}`}>
               {MODE_META.map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   disabled={streaming}
                   onClick={() => setMode(m.id)}
+                  aria-pressed={mode === m.id}
                   title={m.desc}
                   className={`rounded-md px-2 py-0.5 font-semibold transition ${
                     mode === m.id
-                      ? "bg-stone-900 text-white"
+                      ? palette.activeSegBtn
                       : `${palette.muted} hover:bg-stone-500/10`
                   }`}
                 >

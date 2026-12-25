@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Coins,
-  Compass,
+  ExternalLink,
   GitBranch,
   Globe2,
   Package,
@@ -10,7 +10,6 @@ import {
   Search,
   Sparkles,
   Users,
-  X,
 } from "lucide-react";
 import { api } from "../../api";
 import type { MemoryPayload } from "../../types";
@@ -20,7 +19,6 @@ interface WriterStateSidebarProps {
   slug: string;
   palette: ReaderPalette;
   refreshNonce?: number;
-  onClose: () => void;
   onOpenFullBriefing?: () => void;
   onInsertReference?: (snippet: string) => void;
 }
@@ -38,7 +36,6 @@ export function WriterStateSidebar({
   slug,
   palette,
   refreshNonce = 0,
-  onClose,
   onOpenFullBriefing,
   onInsertReference,
 }: WriterStateSidebarProps) {
@@ -133,54 +130,46 @@ export function WriterStateSidebar({
   );
 
   return (
-    <aside
+    <div
+      data-testid="writer-state-sidebar"
       aria-label="实时态势速查栏"
-      className={`flex h-full w-full flex-col border-l text-xs lg:w-80 xl:w-96 ${palette.border} ${palette.card}`}
+      className="flex h-full min-h-0 w-full flex-col text-xs"
     >
-      <div className={`flex items-center justify-between border-b px-3.5 py-2.5 ${palette.border}`}>
-        <div className="flex items-center gap-1.5 font-bold">
-          <Compass className="h-4 w-4 text-amber-600" />
-          <span>写作态势速查</span>
-        </div>
-        <div className="flex items-center gap-1">
+      {/* Compact Search + Actions + Subtabs (hosted inside IdeRightCopilotDock without nested aside) */}
+      <div className={`space-y-2 border-b p-2.5 ${palette.border}`}>
+        <div className="flex items-center gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 opacity-45"
+              aria-hidden="true"
+            />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="速查势力、人物、物品、硬事实…"
+              className={`w-full rounded-lg border py-1.5 pr-2.5 pl-8 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
+            />
+          </div>
           {onOpenFullBriefing && (
             <button
               type="button"
               onClick={onOpenFullBriefing}
-              className="rounded-md px-2 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/10"
+              title="打开完整作家态势总览"
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition hover:bg-amber-500/10 ${palette.border} ${palette.accentText}`}
             >
-              完整态势
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              <span>总览</span>
             </button>
           )}
           <button
             type="button"
             onClick={load}
+            aria-label="刷新当前档案"
             title="刷新当前档案"
-            className="rounded-md p-1 opacity-70 hover:bg-stone-500/10 hover:opacity-100"
+            className={`shrink-0 rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border} ${palette.muted}`}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭态势速查栏"
-            className="rounded-md p-1 opacity-70 hover:bg-stone-500/10 hover:opacity-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Search + Subtabs */}
-      <div className={`space-y-2 border-b p-2.5 ${palette.border}`}>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 opacity-45" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="速查势力、人物、物品、硬事实…"
-            className={`w-full rounded-lg border py-1.5 pl-8 pr-2.5 text-xs focus:border-amber-500 focus:outline-none ${palette.border} ${palette.bg} ${palette.text}`}
-          />
         </div>
         <div className="grid grid-cols-4 gap-1">
           {[
@@ -197,11 +186,11 @@ export function WriterStateSidebar({
                 onClick={() => setTab(item.id)}
                 className={`inline-flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition ${
                   tab === item.id
-                    ? "bg-amber-600 text-white"
-                    : "hover:bg-stone-500/10 opacity-75"
+                    ? palette.accentPillActive
+                    : `${palette.muted} hover:bg-stone-500/10`
                 }`}
               >
-                <Icon className="h-3 w-3 shrink-0" />
+                <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -246,7 +235,7 @@ export function WriterStateSidebar({
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="font-bold">{fac.name}</span>
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
                               {STANCE_LABELS[fac.stance] ?? fac.stance}
                             </span>
                           </div>
@@ -264,9 +253,9 @@ export function WriterStateSidebar({
                                   `结合势力「${fac.name}」（${STANCE_LABELS[fac.stance] ?? fac.stance}${fac.notes ? `，${fac.notes}` : ""}）的动向`,
                                 )
                               }
-                              className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 hover:underline"
+                              className={`mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium hover:underline ${palette.accentText}`}
                             >
-                              <Sparkles className="h-2.5 w-2.5" />
+                              <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
                               填入续写意图
                             </button>
                           )}
@@ -288,7 +277,7 @@ export function WriterStateSidebar({
                           <div className="flex items-center justify-between">
                             <span className="font-semibold">{reg.name}</span>
                             {reg.controller && (
-                              <span className="text-[10px] text-sky-600">{reg.controller}</span>
+                              <span className="text-[10px] text-sky-700 dark:text-sky-300">{reg.controller}</span>
                             )}
                           </div>
                           {reg.notes && <p className={`mt-0.5 text-[11px] ${palette.muted}`}>{reg.notes}</p>}
@@ -314,7 +303,7 @@ export function WriterStateSidebar({
                             {res.owner ? `${res.owner}·` : ""}
                             {res.label}
                           </span>
-                          <span className="font-mono font-bold text-amber-700">
+                          <span className={`font-mono font-bold tabular-nums ${palette.accentText}`}>
                             {res.current}
                             {typeof res.max === "number" ? `/${res.max}` : ""} {res.unit}
                           </span>
@@ -343,7 +332,7 @@ export function WriterStateSidebar({
                         </span>
                       </div>
                       {ch.faction && (
-                        <div className="mt-0.5 text-[10px] text-sky-600">势力：{ch.faction}</div>
+                        <div className="mt-0.5 text-[10px] text-sky-700 dark:text-sky-300">势力：{ch.faction}</div>
                       )}
                       <p className="mt-1 opacity-85">目标：{ch.currentGoal}</p>
                       {ch.inventory.length > 0 && (
@@ -356,9 +345,9 @@ export function WriterStateSidebar({
                                 onInsertReference?.(`让${ch.name}动用其随身物品「${item}」`)
                               }
                               title="点击加入续写意图"
-                              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25"
+                              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
                             >
-                              <Package className="h-2.5 w-2.5" />
+                              <Package className="h-2.5 w-2.5" aria-hidden="true" />
                               {item}
                             </button>
                           ))}
@@ -408,7 +397,7 @@ export function WriterStateSidebar({
                           key={fs.id}
                           className={`rounded-lg border border-amber-300/60 bg-amber-500/5 p-2`}
                         >
-                          <div className="flex items-center justify-between text-[10px] text-amber-800">
+                          <div className="flex items-center justify-between text-[10px] text-amber-800 dark:text-amber-300">
                             <span>{fs.id}</span>
                             <span>第{fs.plantedChapter}章 · {fs.status}</span>
                           </div>
@@ -417,7 +406,7 @@ export function WriterStateSidebar({
                             <button
                               type="button"
                               onClick={() => onInsertReference(`推进或回收伏笔「${fs.summary}」`)}
-                              className="mt-1 text-[10px] font-medium text-amber-700 hover:underline"
+                              className={`mt-1 text-[10px] font-medium hover:underline ${palette.accentText}`}
                             >
                               + 填入续写意图
                             </button>
@@ -452,6 +441,6 @@ export function WriterStateSidebar({
           </>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

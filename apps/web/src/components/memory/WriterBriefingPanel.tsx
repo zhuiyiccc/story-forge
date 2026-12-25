@@ -402,7 +402,7 @@ export function WriterBriefingPanel({
             <button
               type="button"
               onClick={() => onSwitchSubTab("context")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
             >
               <Layers className="h-3.5 w-3.5" />
               编排 AI 上下文
@@ -479,7 +479,7 @@ export function WriterBriefingPanel({
                   type="button"
                   disabled={ingesting}
                   onClick={() => void handleStartIngest()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
                 >
                   {ingesting ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -114,7 +114,10 @@ export function ChatMessageFeed({
             className={`space-y-1.5 ${msg.role === "user" ? "flex flex-col items-end" : ""}`}
           >
             {msg.role === "user" ? (
-              <div className="max-w-[92%] space-y-1.5 rounded-2xl rounded-tr-sm bg-stone-900 px-3 py-2 text-white">
+              <div
+                data-testid="chat-user-bubble"
+                className={`max-w-[92%] space-y-1.5 rounded-2xl rounded-tr-sm px-3 py-2 ${palette.elevatedSurface}`}
+              >
                 {msg.contextRefs && msg.contextRefs.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {msg.contextRefs.map((ref) => (
@@ -132,21 +135,21 @@ export function ChatMessageFeed({
             ) : (
               <div className={`w-full rounded-2xl rounded-tl-sm border p-3 ${palette.border} ${palette.bg}`}>
                 <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px]">
-                  <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                    <Bot className="h-3.5 w-3.5" />
+                  <span className={`inline-flex items-center gap-1 font-semibold ${palette.accentText}`}>
+                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                     AI 副驾驶
                     {msg.model && <span className={`font-normal ${palette.muted}`}>· {msg.model}</span>}
                   </span>
                   {msg.usage && (
-                    <span className={palette.muted}>
+                    <span className={`tabular-nums ${palette.muted}`}>
                       {(msg.usage.promptTokens + msg.usage.completionTokens).toLocaleString()} tok
                     </span>
                   )}
                 </div>
 
                 {msg.degradedReason && (
-                  <div className="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-800">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-500/12 px-2 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{msg.degradedReason}</span>
                   </div>
                 )}
@@ -226,8 +229,8 @@ export function ChatMessageFeed({
           }`}
         >
           <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
-              <Terminal className="h-3.5 w-3.5 text-amber-600" />
+            <span className={`inline-flex items-center gap-1 font-semibold ${palette.accentText}`}>
+              <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
               {card.title}
             </span>
             <span className="rounded bg-stone-500/10 px-1.5 py-0.5 text-[10px] font-medium">
@@ -272,13 +275,13 @@ export function ChatMessageFeed({
       {/* Live Streaming Assistant Bubble */}
       {streaming && (
         <div className={`w-full rounded-2xl rounded-tl-sm border border-amber-400/70 p-3 ${palette.bg}`}>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-amber-700">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <div className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold ${palette.accentText}`}>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             <span>AI 正在思考与检索…</span>
           </div>
 
           {streamingDegraded && (
-            <div className="mb-2 rounded-lg bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800">
+            <div className="mb-2 rounded-lg bg-amber-500/12 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-300">
               {streamingDegraded}
             </div>
           )}
@@ -321,7 +324,7 @@ export function ChatMessageFeed({
       )}
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-300 bg-rose-500/10 px-3 py-2 text-rose-700">
+        <div className="rounded-xl border border-rose-400/70 bg-rose-500/10 px-3 py-2 text-rose-700 dark:text-rose-300">
           {errorMsg}
         </div>
       )}

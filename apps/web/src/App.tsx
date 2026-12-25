@@ -144,15 +144,14 @@ export function App() {
     localStorage.setItem("sf_leading", l);
   };
 
-  // Sync browser/PWA theme-color bar with active studio theme
+  // Sync root dataset theme & browser/PWA theme-color bar with active studio theme
   useEffect(() => {
+    const activeTheme: ReadingTheme =
+      selectedSlug && activeTab === "reader" ? readingTheme : "light";
+    document.documentElement.dataset.studioTheme = activeTheme;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!meta) return;
-    if (selectedSlug && activeTab === "reader") {
-      meta.content = THEME_CLASSES[readingTheme].themeColorHex;
-    } else {
-      meta.content = "#faf8f4";
-    }
+    meta.content = THEME_CLASSES[activeTheme].themeColorHex;
   }, [selectedSlug, activeTab, readingTheme]);
 
   const refreshLibrary = useCallback(async () => {
@@ -552,7 +551,6 @@ export function App() {
 
   return (
     <div
-      data-studio-theme={activeTab === "reader" ? readingTheme : "light"}
       className={`min-h-screen pb-16 transition-colors duration-200 sm:pb-0 ${shellPalette.bg} ${shellPalette.text}`}
     >
       <UpdateBanner updater={updater} />
@@ -619,7 +617,7 @@ export function App() {
                 )}
               </div>
               {overview && (
-                <p className={`hidden text-[11px] sm:block ${shellPalette.muted}`}>
+                <p className={`hidden tabular-nums text-[11px] sm:block ${shellPalette.muted}`}>
                   {overview.config.genre} · {overview.runState.completedChapters}/
                   {overview.config.targetTotalChapters} 章 ·{" "}
                   {(overview.stats.totalWords / 10000).toFixed(2)} 万字
@@ -715,7 +713,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab("reader")}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800"
             >
               <BookOpen className="h-3.5 w-3.5" />
               回到离线阅读器

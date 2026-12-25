@@ -53,7 +53,8 @@ import { ChapterStatusBanners } from "./reader/ChapterStatusBanners";
 import { NewChapterComposer } from "./reader/NewChapterComposer";
 import { ChapterProseContent } from "./reader/ChapterProseContent";
 import { OfflineUncachedNotice } from "./reader/OfflineUncachedNotice";
-import { IdeRightCopilotDock } from "./reader/IdeRightCopilotDock";
+import { IdeRightCopilotDock, type RightCopilotTab } from "./reader/IdeRightCopilotDock";
+import { ReaderInspectorDrawer } from "./reader/ReaderInspectorDrawer";
 import { IdeSplitReferencePane } from "./reader/IdeSplitReferencePane";
 import { ShortcutsHelpModal } from "./reader/ShortcutsHelpModal";
 import { useReadingProgressTracker } from "./reader/useReadingProgressTracker";
@@ -61,9 +62,6 @@ import { PreWriteReviewCard } from "./PreWriteReviewCard";
 
 const NovelCodeMirrorEditor = lazy(() =>
   import("./reader/NovelCodeMirrorEditor").then((m) => ({ default: m.NovelCodeMirrorEditor })),
-);
-const ReaderInspectorDrawer = lazy(() =>
-  import("./reader/ReaderInspectorDrawer").then((m) => ({ default: m.ReaderInspectorDrawer })),
 );
 const ReaderModalsHost = lazy(() =>
   import("./reader/ReaderModalsHost").then((m) => ({ default: m.ReaderModalsHost })),
@@ -156,8 +154,9 @@ export function ReaderView({
       return false;
     }
   });
-  const [rightPaneTab, setRightPaneTab] = useState<"chat" | "state">("chat");
+  const [rightPaneTab, setRightPaneTab] = useState<RightCopilotTab>("chat");
   const [splitPaneOpen, setSplitPaneOpen] = useState(false);
+  const autoCollapsedTocForSplitRef = useRef(false);
   const [focusMode, setFocusMode] = useState(false);
   const preFocusLayoutRef = useRef<{ toc: boolean; right: boolean } | null>(null);
   const [leftTocWidth, setLeftTocWidth] = useState<number>(() => {
@@ -418,7 +417,7 @@ export function ReaderView({
   }, [slug, selectedChapter, hasChapters, reloadNonce, isOffline]);
 
   const toggleRightPane = useCallback(
-    (preferredTab?: "chat" | "state") => {
+    (preferredTab?: RightCopilotTab) => {
       if (focusMode) setFocusMode(false);
       setRightPaneOpen((prev) => {
         if (preferredTab && prev && rightPaneTab !== preferredTab) {
@@ -439,6 +438,27 @@ export function ReaderView({
     },
     [rightPaneTab, focusMode],
   );
+
+  const toggleSplitPane = useCallback(() => {
+    setSplitPaneOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        if (
+          typeof window !== "undefined" &&
+          window.innerWidth < 1440 &&
+          rightPaneOpen &&
+          showTocDesktop
+        ) {
+          autoCollapsedTocForSplitRef.current = true;
+          setShowTocDesktop(false);
+        }
+      } else if (autoCollapsedTocForSplitRef.current) {
+        autoCollapsedTocForSplitRef.current = false;
+        setShowTocDesktop(true);
+      }
+      return next;
+    });
+  }, [rightPaneOpen, showTocDesktop]);
 
   const toggleFocusMode = useCallback(() => {
     setFocusMode((prev) => {
@@ -1299,9 +1319,9 @@ export function ReaderView({
           <button
             type="button"
             onClick={openNewChapterComposer}
-            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-amber-700"
+            className={`mt-5 inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-xs transition ${palette.accentBtn}`}
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             手写 / 共创第 1 章
           </button>
         )}
@@ -1313,6 +1333,10 @@ export function ReaderView({
   const activeWorkspaceTab = openTabs.find((t) => t.id === activeTabId) ?? openTabs[0] ?? null;
   const activeDocKind: ProjectDocKind | null =
     activeWorkspaceTab && activeWorkspaceTab.kind !== "chapter" ? activeWorkspaceTab.kind : null;
+  const isInspectorOpen = isOffline
+    ? showInspector
+    : rightPaneOpen && rightPaneTab === "inspector";
+  const editWordCount = editing ? editBody.replace(/\s+/g, "").length : undefined;
 
   return (
     <div
@@ -1359,6 +1383,9 @@ export function ReaderView({
           totalChapters={chapters.length}
           detail={detail}
           editing={editing}
+          saving={saving}
+          isEditDirty={isEditDirty}
+          editWordCount={editWordCount}
           isOffline={isOffline}
           offlineCachingProgress={offlineCachingProgress}
           cachedChapterCount={cachedChapterNumbers.length}
@@ -1374,7 +1401,7 @@ export function ReaderView({
           splitPaneOpen={splitPaneOpen}
           focusMode={focusMode}
           showReviseBox={showReviseBox}
-          showInspector={showInspector}
+          showInspector={isInspectorOpen}
           consistencyChecking={consistencyChecking}
           consistencyReport={consistencyReport}
           onOpenMobileToc={() => setShowTocMobile(true)}
@@ -1391,9 +1418,10 @@ export function ReaderView({
           onOpenBriefing={onOpenBriefing}
           onOpenShortcuts={() => setShowShortcutsModal(true)}
           onToggleRightPane={toggleRightPane}
-          onToggleSplitPane={() => setSplitPaneOpen((v) => !v)}
+          onToggleSplitPane={toggleSplitPane}
           onToggleFocusMode={toggleFocusMode}
           onToggleReviseBox={() => setShowReviseBox((v) => !v)}
+          onSaveEdit={() => void handleSaveEdit()}
           onToggleEditing={() => {
             if (editing) {
               cancelEditing();
@@ -1414,7 +1442,13 @@ export function ReaderView({
             }
             setEditing(true);
           }}
-          onToggleInspector={() => setShowInspector((v) => !v)}
+          onToggleInspector={() => {
+            if (isOffline) {
+              setShowInspector((v) => !v);
+            } else {
+              toggleRightPane("inspector");
+            }
+          }}
           onRunConsistencyCheck={() => void handleRunConsistencyCheck()}
         />
 
@@ -1463,14 +1497,14 @@ export function ReaderView({
                 activeChapterNumber={selectedChapter}
                 palette={palette}
                 refreshNonce={docRefreshNonce}
-                onClose={() => setSplitPaneOpen(false)}
+                onClose={toggleSplitPane}
                 onMentionToChat={(ref) => injectToChat({ ref, mode: "edit" })}
               />
             )}
             <article
               className={`mx-auto w-full min-w-0 flex-1 px-5 py-8 transition-[max-width] duration-200 sm:px-8 sm:py-10 ${
                 editing ? "max-w-4xl" : READING_WIDTH_CLASS[readingWidth]
-              } ${showAudioBar ? "pb-36" : ""}`}
+              } ${showAudioBar ? "pb-48 sm:pb-36" : ""}`}
             >
             <ChapterStatusBanners
               palette={palette}
@@ -1515,7 +1549,7 @@ export function ReaderView({
                           setNewChapterBody(recoverableNewChapterDraft.body);
                           setRecoverableNewChapterDraft(null);
                         }}
-                        className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${palette.accentBtn}`}
                       >
                         恢复草稿
                       </button>
@@ -1583,7 +1617,7 @@ export function ReaderView({
                             setEditBody(recoverableChapterDraft.body);
                             setRecoverableChapterDraft(null);
                           }}
-                          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${palette.accentBtn}`}
                         >
                           恢复草稿
                         </button>
@@ -1703,9 +1737,9 @@ export function ReaderView({
                       type="button"
                       disabled={saving}
                       onClick={handleSaveEdit}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:opacity-50 ${palette.accentBtn}`}
                     >
-                      <Save className="h-4 w-4" />
+                      <Save className="h-4 w-4" aria-hidden="true" />
                       {saving ? "保存并质检中..." : "保存并实时运行 Linter"}
                     </button>
                   </div>
@@ -1751,7 +1785,10 @@ export function ReaderView({
         )}
 
         {/* Collapsible Bottom 0-Token IDE Diagnostics Bar */}
-        {!isOffline && detail && (!activeWorkspaceTab || activeWorkspaceTab.kind === "chapter") && (
+        {!isOffline &&
+          !showAudioBar &&
+          detail &&
+          (!activeWorkspaceTab || activeWorkspaceTab.kind === "chapter") && (
           <div className="sticky bottom-0 z-10">
             <IdeDiagnosticsBar
               chapterNumber={detail.chapterNumber}
@@ -1814,6 +1851,7 @@ export function ReaderView({
           chapters={chapters}
           selectedChapter={selectedChapter}
           detail={detail}
+          activeLint={activeLint}
           editing={editing}
           creatingChapter={creatingChapter}
           editTitle={editTitle}
@@ -1829,6 +1867,7 @@ export function ReaderView({
         chatPanelRef={chatPanelRef}
         onSelectTab={setRightPaneTab}
         onToggleRightPane={toggleRightPane}
+        onOpenDiffModal={() => setShowDiffModal(true)}
         onResizeStart={startResizeRightDock}
         onResetWidth={() => {
           setRightDockWidth(390);
@@ -1977,17 +2016,15 @@ export function ReaderView({
       />
       </ErrorBoundary>
 
-      {/* Review & Beats Inspector Drawer */}
-      {showInspector && detail && (
-        <Suspense fallback={null}>
-          <ReaderInspectorDrawer
-            detail={detail}
-            activeLint={activeLint}
-            palette={palette}
-            onClose={() => setShowInspector(false)}
-            onOpenDiff={() => setShowDiffModal(true)}
-          />
-        </Suspense>
+      {/* Offline-only standalone Inspector Drawer (online mode uses unified IdeRightCopilotDock inspector tab) */}
+      {isOffline && showInspector && detail && (
+        <ReaderInspectorDrawer
+          detail={detail}
+          activeLint={activeLint}
+          palette={palette}
+          onClose={() => setShowInspector(false)}
+          onOpenDiff={() => setShowDiffModal(true)}
+        />
       )}
 
       {/* Mobile TOC Slide-over */}

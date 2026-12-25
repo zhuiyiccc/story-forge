@@ -184,9 +184,13 @@ export function IdeDocumentPane({
             type="button"
             disabled={saving || !dirty || (kind === "chapter_beats" && !text.trim())}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-45"
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-45 ${palette.accentBtn}`}
           >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            {saving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
             保存
           </button>
         </div>
@@ -208,7 +212,7 @@ export function IdeDocumentPane({
                 setText(recoverableDraft.body);
                 setRecoverableDraft(null);
               }}
-              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${palette.accentBtn}`}
             >
               恢复草稿
             </button>

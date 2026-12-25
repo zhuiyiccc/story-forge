@@ -537,7 +537,7 @@ export function BookshelfView({
                 <button
                   type="button"
                   onClick={() => onSelectNovel(resumeNovel.slug, "reader")}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 sm:text-sm"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-800 sm:text-sm"
                 >
                   <BookOpen className="h-4 w-4" />
                   继续阅读

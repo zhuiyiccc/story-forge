@@ -77,7 +77,7 @@ export function FindReplaceBar({
 
         <span
           data-testid="cm-find-count"
-          className={`min-w-[54px] text-center font-mono text-[11px] ${palette.muted}`}
+          className={`min-w-[54px] text-center font-mono tabular-nums text-[11px] ${palette.muted}`}
         >
           {statusText}
         </span>
@@ -171,7 +171,7 @@ export function FindReplaceBar({
             type="button"
             disabled={matchCount === 0}
             onClick={onReplaceAll}
-            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-40"
+            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${palette.accentBtn}`}
           >
             全部替换 ({matchCount})
           </button>

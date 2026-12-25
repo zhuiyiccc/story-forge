@@ -35,11 +35,11 @@ export function NewChapterComposer({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
             作家共创写作台 · 新建第 {chapterNumber} 章
           </span>
         </div>
-        <span className={`text-xs ${palette.muted}`}>
+        <span className={`tabular-nums text-xs ${palette.muted}`}>
           当前约 {body.replace(/\s+/g, "").length} 字
         </span>
       </div>
@@ -82,9 +82,9 @@ export function NewChapterComposer({
           type="button"
           disabled={busy || !title.trim() || !body.trim()}
           onClick={onSubmit}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold transition disabled:opacity-50 ${palette.accentBtn}`}
         >
-          <Save className="h-4 w-4" />
+          <Save className="h-4 w-4" aria-hidden="true" />
           {busy ? "保存新章节中..." : `保存第 ${chapterNumber} 章`}
         </button>
       </div>

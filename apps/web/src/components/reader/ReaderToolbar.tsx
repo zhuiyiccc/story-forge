@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   PanelLeftOpen,
   PanelRightOpen,
+  Save,
   Search,
   ShieldCheck,
   Sun,
@@ -32,6 +33,7 @@ import type {
   ReadingTheme,
   ReadingWidth,
 } from "../../types";
+import type { RightCopilotTab } from "./IdeRightCopilotDock";
 import type { ReaderPalette } from "./readerTheme";
 
 export interface ReaderToolbarProps {
@@ -42,6 +44,9 @@ export interface ReaderToolbarProps {
   totalChapters: number;
   detail: ChapterDetail | null;
   editing: boolean;
+  saving?: boolean;
+  isEditDirty?: boolean;
+  editWordCount?: number;
   isOffline: boolean;
   offlineCachingProgress: { done: number; total: number } | null;
   cachedChapterCount: number;
@@ -53,7 +58,7 @@ export interface ReaderToolbarProps {
   readingWidth: ReadingWidth;
   readingLeading: ReadingLeading;
   rightPaneOpen: boolean;
-  rightPaneTab: "chat" | "state";
+  rightPaneTab: RightCopilotTab;
   splitPaneOpen: boolean;
   focusMode: boolean;
   showReviseBox: boolean;
@@ -73,10 +78,11 @@ export interface ReaderToolbarProps {
   onReadingLeadingChange: (l: ReadingLeading) => void;
   onOpenBriefing?: () => void;
   onOpenShortcuts: () => void;
-  onToggleRightPane: (tab: "chat" | "state") => void;
+  onToggleRightPane: (tab: RightCopilotTab) => void;
   onToggleSplitPane: () => void;
   onToggleFocusMode: () => void;
   onToggleReviseBox: () => void;
+  onSaveEdit?: () => void;
   onToggleEditing: () => void;
   onToggleInspector: () => void;
   onRunConsistencyCheck: () => void;
@@ -90,6 +96,9 @@ export const ReaderToolbar = memo(function ReaderToolbar({
   totalChapters,
   detail,
   editing,
+  saving = false,
+  isEditDirty = false,
+  editWordCount,
   isOffline,
   offlineCachingProgress,
   cachedChapterCount,
@@ -125,6 +134,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
   onToggleSplitPane,
   onToggleFocusMode,
   onToggleReviseBox,
+  onSaveEdit,
   onToggleEditing,
   onToggleInspector,
   onRunConsistencyCheck,
@@ -152,7 +162,9 @@ export const ReaderToolbar = memo(function ReaderToolbar({
 
   const isAllOffline = cachedChapterCount >= totalChapters && totalChapters > 0;
   const wordCount =
-    detail?.summary?.wordCount ?? (detail?.body ? detail.body.replace(/\s+/g, "").length : 0);
+    editing && editWordCount !== undefined
+      ? editWordCount
+      : (detail?.summary?.wordCount ?? (detail?.body ? detail.body.replace(/\s+/g, "").length : 0));
   const estMinutes = wordCount > 0 ? Math.max(1, Math.round(wordCount / 480)) : 0;
 
   return (
@@ -193,7 +205,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               <span className="hidden @[720px]:inline">目录</span>
             </button>
           )}
-          <div className={`flex min-w-0 items-center gap-1.5 truncate text-xs ${palette.muted}`}>
+          <div className={`flex min-w-0 items-center gap-1.5 truncate tabular-nums text-xs ${palette.muted}`}>
             <span className="shrink-0 font-medium">
               第 {selectedChapter}/{totalChapters} 章
             </span>
@@ -223,34 +235,35 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             <span className="hidden @[960px]:inline">搜全书</span>
           </button>
 
-          {speechSupported && (
+          {speechSupported && !editing && (
             <button
               type="button"
               onClick={onToggleAudioBar}
               aria-label={speechStatus === "playing" ? "听书中" : "听书"}
+              aria-pressed={showAudioBar || speechStatus === "playing"}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${palette.border} ${
                 showAudioBar || speechStatus === "playing"
-                  ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                  ? "border-emerald-700 bg-emerald-700 text-white shadow-xs dark:border-emerald-500 dark:bg-emerald-500 dark:text-stone-950"
                   : `${palette.card} ${palette.hover}`
               }`}
               title="AI 语音听书模式（逐段高亮跟读，支持手机与桌面）"
             >
-              <Headphones className="h-3.5 w-3.5" />
+              <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden @[700px]:inline">
                 {speechStatus === "playing" ? "听书中" : "听书"}
               </span>
             </button>
           )}
 
-          {detail?.hasDiff && (
+          {detail?.hasDiff && !editing && (
             <button
               type="button"
               onClick={onOpenDiffModal}
               aria-label="精修 Diff"
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-amber-500/12 px-2 py-1.5 text-xs font-medium text-amber-700 transition hover:bg-amber-500/20"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-amber-500/12 px-2 py-1.5 text-xs font-medium text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-300"
               title="查看本章精修 / 修改前后的逐字 Diff 对比"
             >
-              <GitCompareArrows className="h-3.5 w-3.5" />
+              <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden @[1040px]:inline">精修 Diff</span>
             </button>
           )}
@@ -260,34 +273,61 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             <>
               <div className={`mx-0.5 hidden h-4 w-px @[600px]:block ${palette.border} border-l`} />
 
+              {editing && onSaveEdit && (
+                <button
+                  type="button"
+                  data-testid="toolbar-save-btn"
+                  disabled={saving}
+                  onClick={onSaveEdit}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-xs transition disabled:opacity-50 ${palette.accentBtn}`}
+                  title="保存正文并实时运行双向 Linter (⌘S / Ctrl+S)"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{saving ? "保存中" : "保存"}</span>
+                  {isEditDirty && !saving && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-current opacity-85"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onToggleEditing}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                   editing
-                    ? "border-amber-600 bg-amber-600 text-white shadow-xs"
+                    ? `${palette.border} ${palette.card} ${palette.hover}`
                     : `${palette.border} ${palette.card} ${palette.hover}`
                 }`}
                 title={editing ? "退出编辑器返回阅读视图" : "进入 CodeMirror 6 手改写作模式"}
               >
-                <Edit3 className="h-3.5 w-3.5" />
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{editing ? "取消编辑" : "手改"}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onToggleReviseBox}
-                aria-label="批注返工"
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${palette.border} ${
-                  showReviseBox
-                    ? "border-amber-600 bg-amber-600 text-white"
-                    : `${palette.card} ${palette.hover}`
-                }`}
-                title="批注返工：输入一句话导演意见，让 AI 定点精修或重写本章"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span className="hidden @[1000px]:inline">批注返工</span>
-              </button>
+              {!editing && (
+                <button
+                  type="button"
+                  onClick={onToggleReviseBox}
+                  aria-label="批注返工"
+                  aria-pressed={showReviseBox}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${palette.border} ${
+                    showReviseBox
+                      ? palette.accentPillActive
+                      : `${palette.card} ${palette.hover}`
+                  }`}
+                  title="批注返工：输入一句话导演意见，让 AI 定点精修或重写本章"
+                >
+                  <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden @[1000px]:inline">批注返工</span>
+                </button>
+              )}
             </>
           )}
 
@@ -295,12 +335,13 @@ export const ReaderToolbar = memo(function ReaderToolbar({
             type="button"
             onClick={onToggleInspector}
             aria-label="质检"
+            aria-pressed={showInspector}
             className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${palette.border} ${
               showInspector ? palette.activeTab : `${palette.card} ${palette.hover}`
             }`}
             title="质检：查看本章评分、双向 Linter 与细纲节拍"
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden @[740px]:inline">质检</span>
           </button>
 
@@ -312,17 +353,17 @@ export const ReaderToolbar = memo(function ReaderToolbar({
               aria-label="冲突体检"
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${palette.border} ${
                 consistencyReport?.verdict === "CONFLICT"
-                  ? "border-rose-400 bg-rose-500/10 text-rose-700"
+                  ? "border-rose-400/80 bg-rose-500/12 text-rose-700 dark:text-rose-300"
                   : consistencyReport?.verdict === "WARNING"
-                    ? "border-amber-400 bg-amber-500/10 text-amber-800"
+                    ? "border-amber-400/80 bg-amber-500/12 text-amber-800 dark:text-amber-300"
                     : `${palette.card} ${palette.hover}`
               }`}
               title="冲突体检：0-Token 核对正文与人物/物品/势力/数值状态是否冲突"
             >
               {consistencyChecking ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               )}
               <span className="hidden @[900px]:inline">冲突体检</span>
             </button>
@@ -340,21 +381,23 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                   type="button"
                   data-testid="toolbar-split-btn"
                   aria-label="分屏"
+                  aria-pressed={splitPaneOpen}
                   onClick={onToggleSplitPane}
                   className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium transition ${
                     splitPaneOpen
-                      ? "bg-amber-600 text-white shadow-2xs"
+                      ? palette.accentPillActive
                       : `${palette.muted} ${palette.hover}`
                   }`}
                   title="分屏对照：边看前章/细纲/世界观边写当前章"
                 >
-                  <Columns2 className="h-3.5 w-3.5" />
+                  <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden @[1060px]:inline">分屏</span>
                 </button>
 
                 <button
                   type="button"
                   aria-label="AI 对话"
+                  aria-pressed={rightPaneOpen && rightPaneTab === "chat"}
                   onClick={() => onToggleRightPane("chat")}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
                     rightPaneOpen && rightPaneTab === "chat"
@@ -363,22 +406,23 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                   }`}
                   title="打开/收起右侧 AI 写作对话面板 (⌘J / Ctrl+J)"
                 >
-                  <Bot className="h-3.5 w-3.5 text-amber-500" />
+                  <Bot className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                   <span className="hidden @[560px]:inline">AI 对话</span>
                 </button>
 
                 <button
                   type="button"
                   aria-label="态势栏"
+                  aria-pressed={rightPaneOpen && rightPaneTab === "state"}
                   onClick={() => onToggleRightPane("state")}
                   className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium transition ${
                     rightPaneOpen && rightPaneTab === "state"
-                      ? "bg-amber-600 text-white shadow-2xs"
+                      ? palette.accentPillActive
                       : `${palette.muted} ${palette.hover}`
                   }`}
                   title="实时态势速查栏（势力/人物物品/伏笔/前情）"
                 >
-                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <PanelRightOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="hidden @[1020px]:inline">态势栏</span>
                 </button>
 
@@ -611,7 +655,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                       {detail.illustration ? "管理本章插画" : "为本章配插画"}
                     </span>
                     {detail.illustration && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                         已有
                       </span>
                     )}
@@ -642,7 +686,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({
                           : "缓存整书离线追更"}
                     </span>
                     {isAllOffline && !offlineCachingProgress && (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                         已离线
                       </span>
                     )}

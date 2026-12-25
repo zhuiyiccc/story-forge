@@ -938,6 +938,8 @@ export function measureRoleContextBudget(
     styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
+    audience: "writer",
+    currentVolumeNumber: input.volumeOutline.volumeNumber,
   });
 
   const sketch = input.volumeOutline.chapterSketches.find(

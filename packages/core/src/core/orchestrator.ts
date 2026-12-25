@@ -2,6 +2,7 @@ import {
   ArcAuditReportSchema,
   ChapterBeatsSchema,
   type ArcAuditReport,
+  type AutonomyMode,
   type ChapterBeats,
   type EngineEvent,
   type EngineEventListener,
@@ -20,6 +21,7 @@ import { buildDynamicRollingBanlist } from "../quality/banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "../quality/default-cliches.js";
 import { extractEntityWhitelist } from "../quality/text-utils.js";
 import { resolveVolumeClosingContext } from "./closing-mode.js";
+import { classifyChapterTier, shouldPauseAfterOutline } from "./chapter-tier.js";
 import { resolveActiveDirectorNotes } from "./director-notes.js";
 import {
   selectActiveCharactersForContext,
@@ -262,6 +264,9 @@ export class StoryOrchestrator {
     let stoppedEarly = false;
     let pausedAfterOutline = false;
     let plannedChapter: number | undefined;
+    let pauseReason: string | undefined;
+    const effectiveAutonomyMode: AutonomyMode =
+      options.autonomyMode ?? config.style.craft?.autonomyMode ?? "director_key_chapters";
 
     try {
       for (let i = 0; i < toRun; i++) {
@@ -289,6 +294,7 @@ export class StoryOrchestrator {
           resumeStage,
           {
             outlineOnly: Boolean(options.outlineOnly),
+            autonomyMode: effectiveAutonomyMode,
             adHocDirectorNote: i === 0 ? options.directorNote : undefined,
             resumeRewriteAttempt,
           },
@@ -296,6 +302,7 @@ export class StoryOrchestrator {
         if (outcome.pausedAfterOutline) {
           pausedAfterOutline = true;
           plannedChapter = chapterNumber;
+          pauseReason = outcome.pauseReason;
           break;
         }
         completedThisRun += 1;
@@ -312,6 +319,7 @@ export class StoryOrchestrator {
       stoppedEarly,
       pausedAfterOutline: pausedAfterOutline || undefined,
       plannedChapter,
+      pauseReason,
     };
   }
 
@@ -341,10 +349,11 @@ export class StoryOrchestrator {
     resumeStage?: RunStage,
     execOpts?: {
       outlineOnly?: boolean;
+      autonomyMode?: AutonomyMode;
       adHocDirectorNote?: string;
       resumeRewriteAttempt?: number;
     },
-  ): Promise<{ pausedAfterOutline?: boolean }> {
+  ): Promise<{ pausedAfterOutline?: boolean; pauseReason?: string }> {
     this.emit({
       type: "chapter_started",
       chapterNumber,
@@ -523,12 +532,16 @@ export class StoryOrchestrator {
 
     // 2. OUTLINE stage
     let beats: ChapterBeats;
+    let outlinedFreshThisTurn = false;
     const existingBeats = await this.repo.readChapterBeats(chapterNumber);
     if (existingBeats && minStageOrder > STAGE_ORDER.OUTLINE) {
       beats = existingBeats;
     } else {
+      outlinedFreshThisTurn = true;
       await this.persistStage(chapterNumber, "OUTLINE", completedChapters);
       this.emit({ type: "stage_started", chapterNumber, stage: "OUTLINE" });
+      const previousBeats =
+        chapterNumber > 1 ? await this.repo.readChapterBeats(chapterNumber - 1) : null;
       const sketchForSearch = volumeOutline.chapterSketches.find(
         (sk) => sk.chapterNumber === chapterNumber,
       );
@@ -568,6 +581,7 @@ export class StoryOrchestrator {
         canonicalFacts: effectiveCanonicalFacts,
         recentSummaries: allSummaries,
         previousChapterTail,
+        previousBeats,
         historyHits: outlineHistoryHits,
         latestAudit,
         closingContext,
@@ -579,6 +593,13 @@ export class StoryOrchestrator {
       beats = ChapterBeatsSchema.parse(generatedBeats);
       await this.repo.writeChapterBeats(beats);
       await this.repo.writeTempFile(chapterNumber, "beats.json", JSON.stringify(beats, null, 2));
+      if (beats.chapterContract?.nextChapterHandoffStatus === "replan_next_sketch") {
+        this.emit({
+          type: "warning",
+          chapterNumber,
+          message: `第 ${chapterNumber} 章显式声明改道交接（replan_next_sketch）：${beats.chapterContract.handoffNote}（下一章将顺势适配，不硬拗倒回）`,
+        });
+      }
       this.emit({
         type: "stage_completed",
         chapterNumber,
@@ -587,14 +608,30 @@ export class StoryOrchestrator {
       });
     }
 
-    if (execOpts?.outlineOnly) {
+    const chapterTier = classifyChapterTier({
+      chapterNumber,
+      volumeOutline,
+      closingContext,
+      beats,
+    });
+    const pauseDecision = outlinedFreshThisTurn
+      ? shouldPauseAfterOutline({
+          autonomyMode: execOpts?.autonomyMode ?? config.style.craft?.autonomyMode,
+          tier: chapterTier.tier,
+          tierReasons: chapterTier.reasons,
+          outlineOnly: execOpts?.outlineOnly,
+        })
+      : { pause: false };
+
+    if (pauseDecision.pause) {
       await this.persistStage(chapterNumber, "DRAFT", completedChapters);
       this.emit({
         type: "outline_awaiting_approval",
         chapterNumber,
         title: beats.title,
+        reason: pauseDecision.reason,
       });
-      return { pausedAfterOutline: true };
+      return { pausedAfterOutline: true, pauseReason: pauseDecision.reason };
     }
 
     const ledgerBeforeResources = worldLedger?.resources ?? [];

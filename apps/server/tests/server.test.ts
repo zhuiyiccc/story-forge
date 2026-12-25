@@ -2469,12 +2469,13 @@ describe("Story Forge HTTP/SSE Server API", () => {
 
     const app = createServerApp({ novelsRootDir: tmpRoot });
 
-    // 1. Update craft strategy via PUT /style
+    // 1. Update craft strategy via PUT /style (including tiered autonomyMode)
     const styleRes = await app.request("/api/novels/craft-ui-book/style", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         craft: {
+          autonomyMode: "director_every_chapter",
           outlinerBakeoff: "always",
           keyChapterWriterUpgrade: "auto_pro",
         },
@@ -2483,10 +2484,27 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(styleRes.status).toBe(200);
     const styleData = (await styleRes.json()) as {
       ok: boolean;
-      style: { craft: { outlinerBakeoff: string; keyChapterWriterUpgrade: string } };
+      style: {
+        craft: {
+          autonomyMode: string;
+          outlinerBakeoff: string;
+          keyChapterWriterUpgrade: string;
+        };
+      };
     };
+    expect(styleData.style.craft.autonomyMode).toBe("director_every_chapter");
     expect(styleData.style.craft.outlinerBakeoff).toBe("always");
     expect(styleData.style.craft.keyChapterWriterUpgrade).toBe("auto_pro");
+
+    // Verify L4 full_auto can also be explicitly selected
+    const l4Res = await app.request("/api/novels/craft-ui-book/style", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ craft: { autonomyMode: "full_auto" } }),
+    });
+    expect(l4Res.status).toBe(200);
+    const l4Data = (await l4Res.json()) as { style: { craft: { autonomyMode: string } } };
+    expect(l4Data.style.craft.autonomyMode).toBe("full_auto");
 
     // 2. Enable and then clear optional writerKeyChapter via PUT /models
     const bibleRes = await app.request("/api/novels/craft-ui-book/bible");

@@ -1,0 +1,160 @@
+import type { ChapterBeats, VolumeOutline } from "../schemas/index.js";
+
+const NEXT_SKETCH_IN_SETTLEMENT_REGEX =
+  /(?:去镇上|在镇上|镇上铁匠铺|铁匠铺|酒肆|酒馆|客栈|集市|城中|城内|府中|府内|宗门内|村中|村里|铺子里|学堂|衙门)/;
+
+const NEXT_SKETCH_RETURN_TO_TOWN_REGEX = /(?:回镇|摸回|赶回|返回镇|回到镇|重返镇)/;
+
+const IMMEDIATE_NIGHT_DEPARTURE_REGEX =
+  /(?:连夜动身|连夜出走|连夜离开|连夜启程|连夜上路|连夜出逃|连夜逃离|趁夜离镇|当夜离镇|当夜启程|趁夜出镇|当晚离开|今晚就走[^。；\n]{0,20}(?:迈出门槛|推门而出|出了镇|离开镇)|迈出了门槛[^。；\n]{0,30}(?:北坡|荒原|动身|出走))/;
+
+const SKETCH_DEATH_COST_REGEX =
+  /(?:(?:死了|死亡|死过)[^。；\n]{0,12}(?:次|回)|死亡回溯|以命换命|连续死亡)/;
+
+const SKETCH_MARK_INCREASE_REGEX =
+  /烙印[^。；\n]{0,16}(?:涨|增|多|到|成|变|暴增|升至)/;
+
+const NO_DEATH_YET_MARK_GREW_REGEX =
+  /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡)[^。；\n]{0,28}(?:烙印|暗红纹路|纹路)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|三道|四道|五道)|(?:烙印|暗红纹路|纹路)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死))/;
+
+export interface ChapterContractGateInput {
+  beats: ChapterBeats;
+  volumeOutline: VolumeOutline;
+  chapterNumber: number;
+  hasDirectorOverride?: boolean;
+}
+
+/**
+ * Builds the concise inter-chapter interface contract directive for Outliner.
+ * Ensures adjacent chapters align cleanly without forbidding legitimate scene/location jumps
+ * or intentional re-plans (`nextChapterHandoffStatus: "replan_next_sketch"`).
+ */
+export function buildChapterContractDirective(input: {
+  volumeOutline: VolumeOutline;
+  chapterNumber: number;
+  previousBeats?: ChapterBeats | null;
+}): string {
+  const { volumeOutline, chapterNumber, previousBeats } = input;
+  const lines: string[] = [];
+
+  const prevContract = previousBeats?.chapterContract;
+  if (prevContract?.nextChapterHandoffStatus === "replan_next_sketch") {
+    lines.push(
+      `【上一章已显式改道交接（第 ${chapterNumber - 1} 章声明 replan_next_sketch，请顺势承接、严禁硬拗倒回）】`,
+      `- 上章收尾位置：${prevContract.endLocation}`,
+      `- 改道交接说明：${prevContract.handoffNote}`,
+      "请直接从上章收尾局面自然推进本章，必要时顺势调整原卷纲简纲中的地点/切入方式（例如把镇内打探改为途中/哨卡/驿站打探），严禁第一段就找借口原地反悔退回旧位置。",
+    );
+  } else if (prevContract?.endLocation) {
+    lines.push(
+      `【上一章收尾状态接口】第 ${chapterNumber - 1} 章收尾位置：「${prevContract.endLocation}」；交接说明：${prevContract.handoffNote}`,
+    );
+  }
+
+  const nextSketch = volumeOutline.chapterSketches.find(
+    (sk) => sk.chapterNumber === chapterNumber + 1,
+  );
+  if (nextSketch) {
+    lines.push(
+      `【章间状态契约（相邻章节接口对齐）】下一章（第 ${nextSketch.chapterNumber} 章《${nextSketch.workingTitle}》）卷纲前提：${nextSketch.summary}`,
+      "请在 `chapterContract` 中明确本章收尾接口：",
+      "- 若本章收尾位置/局势与下一章前提兼容（包括按卷纲正常切换地点或跳时间），设 `nextChapterHandoffStatus: \"aligned\"`；严禁在声明 `aligned` 时却在章末擅自提前触发破坏下章前提的离场动作（如下章仍要在镇上办事，本章结尾却写成连夜迈出镇门跑路）。",
+      "- 若本章剧情反转确实必须提前跳地点或打破下章卷纲前提，**允许改道**，但必须显式设 `nextChapterHandoffStatus: \"replan_next_sketch\"` 并在 `handoffNote` 写明理由，系统会自动通知下一章顺势适配，绝不硬拗圆谎。",
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Deterministic 0-token gate checking:
+ * 1. Next-chapter interface collision (only when `nextChapterHandoffStatus !== "replan_next_sketch"`).
+ * 2. Causal progression integrity (e.g. death-gated mark increases cannot be contradicted by "未死却增").
+ */
+export function validateChapterContractGate(input: ChapterContractGateInput): string[] {
+  const { beats, volumeOutline, chapterNumber, hasDirectorOverride } = input;
+  const errors: string[] = [];
+  if (hasDirectorOverride) return errors;
+
+  const currentSketch = volumeOutline.chapterSketches.find(
+    (sk) => sk.chapterNumber === chapterNumber,
+  );
+  const nextSketch = volumeOutline.chapterSketches.find(
+    (sk) => sk.chapterNumber === chapterNumber + 1,
+  );
+
+  // 1. Causal progression consistency check against current sketch
+  if (
+    currentSketch &&
+    SKETCH_DEATH_COST_REGEX.test(currentSketch.summary) &&
+    SKETCH_MARK_INCREASE_REGEX.test(currentSketch.summary)
+  ) {
+    const beatsCorpus = [
+      beats.coreConflict ?? "",
+      beats.payoffPoint ?? "",
+      beats.chapterHook ?? "",
+      ...beats.beats.map((b) => `${b.action} ${b.obstacle ?? ""} ${b.turn ?? ""} ${b.delta}`),
+      ...(beats.chapterContract?.requiredDeliverables ?? []),
+    ].join("；");
+    if (NO_DEATH_YET_MARK_GREW_REGEX.test(beatsCorpus)) {
+      errors.push(
+        `章内因果契约冲突：本章卷纲简纲明确规定烙印增长源于死亡回溯代价（${currentSketch.workingTitle}），但细纲却写成了「未死却凭空新增烙印」，直接违背核心规则！请落实本应发生的死亡回溯代价，使烙印变化与规则严格一致。`,
+      );
+    }
+  }
+
+  // 2. Next-chapter interface collision check (only enforced when handoff is "aligned")
+  const handoffStatus = beats.chapterContract?.nextChapterHandoffStatus ?? "aligned";
+  if (nextSketch && handoffStatus !== "replan_next_sketch") {
+    const nextRequiresInTown =
+      NEXT_SKETCH_IN_SETTLEMENT_REGEX.test(nextSketch.summary) &&
+      !NEXT_SKETCH_RETURN_TO_TOWN_REGEX.test(nextSketch.summary);
+
+    if (nextRequiresInTown) {
+      const lastBeat = beats.beats[beats.beats.length - 1];
+      const closingCorpus = [
+        beats.chapterHook ?? "",
+        lastBeat ? `${lastBeat.sceneLocation} ${lastBeat.action} ${lastBeat.delta}` : "",
+        beats.chapterContract?.endLocation ?? "",
+        beats.chapterContract?.handoffNote ?? "",
+      ].join("；");
+
+      if (IMMEDIATE_NIGHT_DEPARTURE_REGEX.test(closingCorpus)) {
+        errors.push(
+          `章间接口冲突：第 ${nextSketch.chapterNumber} 章《${nextSketch.workingTitle}》卷纲前提仍在镇内/原驻地展开，但本章结尾却提前写成「连夜动身离场」，将迫使下一章开篇强行反悔退回！请二选一：(1) 保留紧张感但将启程留待次日/明早（保持 aligned）；或 (2) 若确需剧情改道提前离场，请显式设置 chapterContract.nextChapterHandoffStatus="replan_next_sketch" 并写明 handoffNote 让下一章顺势改道。`,
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Deterministic 0-token post-draft verification against causal progression rules.
+ * Returns concise issue lines to feed into Critic's consistency pre-check (empty when clean).
+ */
+export function checkDraftContractConsistency(input: {
+  body: string;
+  volumeOutline: VolumeOutline;
+  chapterNumber: number;
+}): string[] {
+  const { body, volumeOutline, chapterNumber } = input;
+  const issues: string[] = [];
+  if (!body.trim()) return issues;
+
+  const currentSketch = volumeOutline.chapterSketches.find(
+    (sk) => sk.chapterNumber === chapterNumber,
+  );
+  if (
+    currentSketch &&
+    SKETCH_DEATH_COST_REGEX.test(currentSketch.summary) &&
+    SKETCH_MARK_INCREASE_REGEX.test(currentSketch.summary) &&
+    NO_DEATH_YET_MARK_GREW_REGEX.test(body)
+  ) {
+    issues.push(
+      `[章内因果契约冲突] 卷纲规定本章烙印增长源于死亡回溯，但正文出现「未死却新增烙印」的自相矛盾表述，请核查并修正。`,
+    );
+  }
+  return issues;
+}

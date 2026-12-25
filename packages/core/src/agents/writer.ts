@@ -92,6 +92,8 @@ export async function draftChapter(
     styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
+    audience: "writer",
+    currentVolumeNumber: input.volumeOutline.volumeNumber,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -99,6 +101,8 @@ export async function draftChapter(
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
     focusChapterNumber: input.beats.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 1,
   });
 
   const dynamicCtx = formatDynamicChapterContext({
@@ -158,6 +162,8 @@ export async function reviseChapter(
     styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
+    audience: "writer",
+    currentVolumeNumber: input.volumeOutline.volumeNumber,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -165,6 +171,8 @@ export async function reviseChapter(
     volumeSummaries: input.volumeSummaries,
     sagaSummaries: input.sagaSummaries,
     focusChapterNumber: input.beats.chapterNumber,
+    sketchWindowBefore: 1,
+    sketchWindowAfter: 1,
   });
 
   const dynamicCtx = formatDynamicChapterContext({

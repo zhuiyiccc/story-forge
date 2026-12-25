@@ -125,6 +125,8 @@ export async function reviewChapter(
     styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
+    audience: "critic",
+    currentVolumeNumber: input.volumeOutline.volumeNumber,
   });
 
   const volumeMsg = buildVolumeContextMessage({

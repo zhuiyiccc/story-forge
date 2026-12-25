@@ -16,24 +16,31 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await page.goto("/");
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
 
-    // 1. RunConsole: toggle Phase 3 craft strategy controls & verify persistence
+    // 1. RunConsole: toggle autonomy level & Phase 3 craft strategy controls & verify persistence
     await page.getByRole("button", { name: "自动创作" }).click();
+    const autonomySelect = page.getByLabel("创作自动驾驶分级");
     const bakeoffSelect = page.getByLabel("细纲双案竞优策略");
     const upgradeSelect = page.getByLabel("关键章执笔模型升级策略");
+    await expect(autonomySelect).toBeVisible();
+    await expect(autonomySelect).toHaveValue("director_key_chapters");
     await expect(bakeoffSelect).toBeVisible();
     await expect(upgradeSelect).toBeVisible();
 
+    await autonomySelect.selectOption("director_every_chapter");
+    await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
     await bakeoffSelect.selectOption("always");
-    await expect(page.getByText("已更新写作质量增强策略")).toBeVisible();
+    await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
     await upgradeSelect.selectOption("auto_pro");
-    await expect(page.getByText("已更新写作质量增强策略")).toBeVisible();
+    await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
 
     // Restore back to defaults cleanly after verifying reload persistence
     await page.reload();
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
     await page.getByRole("button", { name: "自动创作" }).click();
+    await expect(page.getByLabel("创作自动驾驶分级")).toHaveValue("director_every_chapter");
     await expect(page.getByLabel("细纲双案竞优策略")).toHaveValue("always");
     await expect(page.getByLabel("关键章执笔模型升级策略")).toHaveValue("auto_pro");
+    await page.getByLabel("创作自动驾驶分级").selectOption("director_key_chapters");
     await page.getByLabel("细纲双案竞优策略").selectOption("key_chapters");
     await page.getByLabel("关键章执笔模型升级策略").selectOption("explicit_route");
 

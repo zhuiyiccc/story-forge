@@ -17,7 +17,9 @@ export type ConsistencyIssueCode =
   | "archived_item_used"
   | "wrong_item_holder"
   | "fallen_faction_active"
-  | "numeric_ledger_mismatch";
+  | "numeric_ledger_mismatch"
+  | "premature_spoiler_leak"
+  | "chapter_contract_conflict";
 
 export interface ConsistencyIssue {
   code: ConsistencyIssueCode;

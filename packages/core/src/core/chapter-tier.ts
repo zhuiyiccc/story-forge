@@ -1,4 +1,5 @@
 import type {
+  AutonomyMode,
   ChapterBeats,
   CraftStrategyConfig,
   ModelRoute,
@@ -8,6 +9,47 @@ import type {
 import type { VolumeClosingContext } from "./closing-mode.js";
 
 export type ChapterTier = "standard" | "key";
+
+export const AUTONOMY_MODE_LABELS: Record<AutonomyMode, string> = {
+  director_every_chapter: "L2 精雕导演（每章审细纲）",
+  director_key_chapters: "L3 关键章导演（推荐）",
+  full_auto: "L4 全自动巡航",
+};
+
+export interface OutlinePauseDecision {
+  pause: boolean;
+  reason?: string;
+}
+
+/**
+ * Deterministically decides whether execution should pause after generating L3 beats
+ * so the human director can review/edit the outline before drafting prose.
+ */
+export function shouldPauseAfterOutline(input: {
+  autonomyMode?: AutonomyMode;
+  tier: ChapterTier;
+  tierReasons?: string[];
+  outlineOnly?: boolean;
+}): OutlinePauseDecision {
+  if (input.outlineOnly) {
+    return { pause: true, reason: "单章细纲预览（--outline-only）" };
+  }
+  const mode = input.autonomyMode ?? "director_key_chapters";
+  if (mode === "director_every_chapter") {
+    return { pause: true, reason: "L2 精雕导演模式：每章细纲完成后等待拍板" };
+  }
+  if (mode === "director_key_chapters" && input.tier === "key") {
+    const why =
+      input.tierReasons && input.tierReasons.length > 0
+        ? input.tierReasons.join(" / ")
+        : "关键章";
+    return {
+      pause: true,
+      reason: `L3 关键章导演模式：本章为关键章（${why}），细纲已生成等待拍板`,
+    };
+  }
+  return { pause: false };
+}
 
 export interface ChapterTierClassification {
   tier: ChapterTier;

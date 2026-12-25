@@ -1,6 +1,7 @@
 import {
   hasElevationTargets,
   type ArcAuditReport,
+  type AutonomyMode,
   type CharacterState,
   type CriticReview,
   type EngineEventListener,
@@ -16,6 +17,8 @@ export interface RunOptions {
   resume?: boolean;
   /** Two-stage co-creation: pause after generating L3 beats so human director can review/edit before drafting */
   outlineOnly?: boolean;
+  /** Optional per-run override of craft.autonomyMode (L2 director_every_chapter | L3 director_key_chapters | L4 full_auto) */
+  autonomyMode?: AutonomyMode;
   /** Optional one-shot director instruction applied to the next chapter in this run */
   directorNote?: string;
   onEvent?: EngineEventListener;
@@ -29,6 +32,7 @@ export interface RunSummary {
   stoppedEarly?: boolean;
   pausedAfterOutline?: boolean;
   plannedChapter?: number;
+  pauseReason?: string;
 }
 
 export interface ReviseCommittedChapterOptions {

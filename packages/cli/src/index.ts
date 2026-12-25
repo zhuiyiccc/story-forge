@@ -215,6 +215,10 @@ program
   .option("-n, --chapters <number>", "本次运行生成的章数（默认 1）", "1")
   .option("--resume", "从上次中断的章节原子阶段精确续跑（含审完细纲后继续起草）", false)
   .option("--outline-only", "二段式共创：仅生成下一章 L3 细纲后暂停等待审阅/修改", false)
+  .option(
+    "--autonomy <mode>",
+    "自动驾驶分级（L2/director_every_chapter 每章审细纲 | L3/director_key_chapters 关键章审细纲 | L4/full_auto 全自动巡航）",
+  )
   .option("--note <text>", "临场注入一条单章导演指令（应用于本次下一章）")
   .option("--budget <usd>", "临时覆盖预算熔断上限（USD）")
   .option("-v, --verbose", "打印每次 LLM 调用的 Token、缓存命中率与耗时", false)
@@ -237,10 +241,37 @@ program
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
 
+    let autonomyModeOverride:
+      | "director_every_chapter"
+      | "director_key_chapters"
+      | "full_auto"
+      | undefined;
+    if (opts.autonomy !== undefined) {
+      const normalized = String(opts.autonomy).trim().toLowerCase();
+      const aliasMap: Record<
+        string,
+        "director_every_chapter" | "director_key_chapters" | "full_auto"
+      > = {
+        l2: "director_every_chapter",
+        director_every_chapter: "director_every_chapter",
+        l3: "director_key_chapters",
+        director_key_chapters: "director_key_chapters",
+        l4: "full_auto",
+        full_auto: "full_auto",
+      };
+      autonomyModeOverride = aliasMap[normalized];
+      if (!autonomyModeOverride) {
+        throw new Error(
+          `参数 --autonomy 无效（收到 "${opts.autonomy}"，允许值：L2 | L3 | L4 | director_every_chapter | director_key_chapters | full_auto）`,
+        );
+      }
+    }
+
     const summary = await orchestrator.runChapters({
       chapters: chaptersToRun,
       resume: Boolean(opts.resume),
       outlineOnly: Boolean(opts.outlineOnly),
+      autonomyMode: autonomyModeOverride,
       directorNote: opts.note ? String(opts.note) : undefined,
       onEvent: renderer,
     });
@@ -253,10 +284,11 @@ program
 
     if (summary.pausedAfterOutline && summary.plannedChapter) {
       const padded = String(summary.plannedChapter).padStart(3, "0");
+      const reasonSuffix = summary.pauseReason ? `（${summary.pauseReason}）` : "";
       console.log(
         pc.bold(
           pc.yellow(
-            `\n已生成第 ${summary.plannedChapter} 章细纲：${path.join(projectDir, "outlines", "chapters", `ch-${padded}.json`)}`,
+            `\n已生成第 ${summary.plannedChapter} 章细纲${reasonSuffix}：${path.join(projectDir, "outlines", "chapters", `ch-${padded}.json`)}`,
           ),
         ),
       );

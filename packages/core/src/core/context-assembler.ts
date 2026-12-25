@@ -23,12 +23,19 @@ import { formatNumericLedgerForPrompt } from "./numeric-ledger.js";
 import { isTransientStateFact } from "./state-merger.js";
 import { formatStyleReferenceForPrompt } from "./style-reference.js";
 import { formatWorldLedgerForPrompt } from "./world-ledger.js";
+import {
+  stripLateRevealWorldBibleBlocks,
+  type StaticPrefixAudience,
+} from "./spoiler-guard.js";
 
 /**
  * Strictly static prefix shared across chapters AND across roles (Outliner / Writer / Critic).
  * Shared World Bible + Style Guide + L1 BookOutline MUST come FIRST so all three roles hit the
  * exact same DeepSeek automatic disk prefix cache; roleInstruction comes last.
- * NEVER inject chapter numbers, timestamps, or dynamic state here.
+ * When `audience` is a chapter-level role (`outliner`/`writer`/`critic`/`co_writer`), late-game
+ * spoilers (`endingAnchor`, future volumes' climax/keyTurningPoint, and explicitly marked late-reveal
+ * World Bible secrets) are physically omitted in a volume-stable way so models cannot leak them early
+ * while preserving cross-role & cross-chapter disk prefix caching within the volume.
  */
 export function buildStaticSystemPrefix(input: {
   roleInstruction: string;
@@ -37,40 +44,86 @@ export function buildStaticSystemPrefix(input: {
   styleReference?: StyleReferenceProfile | null;
   bookOutline: BookOutline;
   narrativeMode?: NarrativeMode;
+  audience?: StaticPrefixAudience;
+  currentVolumeNumber?: number;
 }): string {
+  const audience = input.audience;
+  const isChapterScopedRole =
+    audience === "outliner" ||
+    audience === "writer" ||
+    audience === "critic" ||
+    audience === "co_writer";
+  const currentVolNum = input.currentVolumeNumber;
   const volumes = input.bookOutline.volumes;
+  const effectiveWorldBible = isChapterScopedRole
+    ? stripLateRevealWorldBibleBlocks(input.worldBible, {
+        currentVolumeNumber: currentVolNum ?? 1,
+        totalVolumes: volumes.length,
+        audience,
+      })
+    : input.worldBible.trim();
+
   const volumeOverviewLines: string[] = [];
-  if (volumes.length > 16) {
-    const folded = volumes.slice(0, volumes.length - 10);
-    const firstV = folded[0]?.volumeNumber ?? 1;
-    const lastV = folded[folded.length - 1]?.volumeNumber ?? folded.length;
-    volumeOverviewLines.push(
-      `- 早期已归档卷（第${firstV}-${lastV}卷）：${folded.map((v) => `第${v.volumeNumber}卷《${v.title}》`).join(" → ")}`,
-    );
-  }
-  const visibleStartIdx = volumes.length > 16 ? volumes.length - 10 : 0;
-  for (let idx = visibleStartIdx; idx < volumes.length; idx++) {
-    const v = volumes[idx]!;
-    // For long serials (> 8 planned volumes), keep older archived volumes ultra-compact
-    // and render the latest 6 volumes in full detail so the static prefix stays O(1) & cacheable.
-    if (volumes.length > 8 && idx < volumes.length - 6) {
-      const shortGoal = v.goal.length > 60 ? `${v.goal.slice(0, 58)}…` : v.goal;
+  if (isChapterScopedRole) {
+    // Physical spoiler isolation: chapter-level roles see only past + current volume titles/goals
+    // (never future volumes' climax/keyTurningPoint or verbatim current-volume twist inscriptions).
+    const maxVisibleVol = currentVolNum ?? 1;
+    const scopedVolumes = volumes.filter((v) => v.volumeNumber <= maxVisibleVol);
+    const activeSlice = scopedVolumes.length > 0 ? scopedVolumes : volumes.slice(0, 1);
+    if (activeSlice.length > 8) {
+      const folded = activeSlice.slice(0, activeSlice.length - 6);
+      const firstV = folded[0]?.volumeNumber ?? 1;
+      const lastV = folded[folded.length - 1]?.volumeNumber ?? folded.length;
       volumeOverviewLines.push(
-        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：${shortGoal}`,
+        `- 早期已归档卷（第${firstV}-${lastV}卷）：${folded.map((v) => `第${v.volumeNumber}卷《${v.title}》`).join(" → ")}`,
       );
-    } else {
+    }
+    const tailSlice = activeSlice.length > 8 ? activeSlice.slice(-6) : activeSlice;
+    for (const v of tailSlice) {
+      const goalText =
+        v.volumeNumber < maxVisibleVol && v.goal.length > 64
+          ? `${v.goal.slice(0, 62)}…`
+          : v.goal;
       volumeOverviewLines.push(
-        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`,
+        `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：阶段目标=${goalText}`,
       );
+    }
+  } else {
+    if (volumes.length > 16) {
+      const folded = volumes.slice(0, volumes.length - 10);
+      const firstV = folded[0]?.volumeNumber ?? 1;
+      const lastV = folded[folded.length - 1]?.volumeNumber ?? folded.length;
+      volumeOverviewLines.push(
+        `- 早期已归档卷（第${firstV}-${lastV}卷）：${folded.map((v) => `第${v.volumeNumber}卷《${v.title}》`).join(" → ")}`,
+      );
+    }
+    const visibleStartIdx = volumes.length > 16 ? volumes.length - 10 : 0;
+    for (let idx = visibleStartIdx; idx < volumes.length; idx++) {
+      const v = volumes[idx]!;
+      // For long serials (> 8 planned volumes), keep older archived volumes ultra-compact
+      // and render the latest 6 volumes in full detail so the static prefix stays O(1) & cacheable.
+      if (volumes.length > 8 && idx < volumes.length - 6) {
+        const shortGoal = v.goal.length > 60 ? `${v.goal.slice(0, 58)}…` : v.goal;
+        volumeOverviewLines.push(
+          `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：${shortGoal}`,
+        );
+      } else {
+        volumeOverviewLines.push(
+          `- 第${v.volumeNumber}卷《${v.title}》（第${v.chapterRange[0]}-${v.chapterRange[1]}章）：目标=${v.goal}；高潮=${v.climax}；转折=${v.keyTurningPoint}`,
+        );
+      }
     }
   }
   const volumeOverview = volumeOverviewLines.join("\n");
 
   const styleReferenceBlock = formatStyleReferenceForPrompt(input.styleReference);
+  const includeEndingAnchor =
+    !isChapterScopedRole ||
+    (currentVolNum !== undefined && volumes.length > 0 && currentVolNum >= volumes.length && audience === "outliner");
 
   return [
     "================ 固定设定：世界观与规则（World Bible） ================",
-    input.worldBible.trim(),
+    effectiveWorldBible,
     "",
     "================ 固定设定：文风规范（Style Guide） ================",
     input.styleGuide.trim(),
@@ -82,11 +135,11 @@ export function buildStaticSystemPrefix(input: {
         ]
       : []),
     "",
-    "================ 固定设定：全书总纲与结局锚点（L1） ================",
+    "================ 固定设定：全书主旨与当前阶段蓝图（L1） ================",
     `核心卖点：${input.bookOutline.premise}`,
     `核心主题：${input.bookOutline.theme}`,
     `主角成长弧线：${input.bookOutline.protagonistArc}`,
-    `结局锚点：${input.bookOutline.endingAnchor}`,
+    ...(includeEndingAnchor ? [`结局锚点：${input.bookOutline.endingAnchor}`] : []),
     "分卷总览：",
     volumeOverview,
     "",

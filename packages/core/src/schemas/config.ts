@@ -58,7 +58,15 @@ export const KeyChapterWriterUpgradeSchema = z.enum([
   "auto_pro",
 ]);
 
+export const AutonomyModeSchema = z.enum([
+  "director_every_chapter", // L2 精雕导演模式：每章细纲后暂停等待拍板
+  "director_key_chapters",  // L3 关键章导演模式（推荐）：开篇/里程碑/卷高潮停在细纲等待拍板，普通章连跑
+  "full_auto",              // L4 全自动巡航模式：连续自动推进（依靠信息隔离与状态契约兜底）
+]);
+
 export const CraftStrategyConfigSchema = z.object({
+  /** Writing autonomy level: L2 per-chapter director, L3 key-chapter director (recommended), or L4 full auto */
+  autonomyMode: AutonomyModeSchema.default("director_key_chapters"),
   /** Two-angle low-cost Outliner bake-off before expanding full L3 beats */
   outlinerBakeoff: OutlinerBakeoffModeSchema.default("key_chapters"),
   /** Model upgrade strategy when drafting/revising key chapters (Golden 3, milestones, volume climax) */
@@ -123,6 +131,7 @@ export type AntiDrynessConfig = z.infer<typeof AntiDrynessConfigSchema>;
 export type NarrativeMode = z.infer<typeof NarrativeModeSchema>;
 export type OutlinerBakeoffMode = z.infer<typeof OutlinerBakeoffModeSchema>;
 export type KeyChapterWriterUpgrade = z.infer<typeof KeyChapterWriterUpgradeSchema>;
+export type AutonomyMode = z.infer<typeof AutonomyModeSchema>;
 export type CraftStrategyConfig = z.infer<typeof CraftStrategyConfigSchema>;
 export type StyleConfig = z.infer<typeof StyleConfigSchema>;
 export type NovelConfig = z.infer<typeof NovelConfigSchema>;

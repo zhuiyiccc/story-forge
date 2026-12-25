@@ -325,7 +325,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(await repo.exists()).toBe(true);
     expect((await repo.readCharacters()).length).toBe(2);
 
-    const summary = await orchestrator.runChapters({ chapters: 3 });
+    const summary = await orchestrator.runChapters({ chapters: 3, autonomyMode: "full_auto" });
     expect(summary.chaptersCompletedThisRun).toBe(3);
     expect(summary.totalCompletedChapters).toBe(3);
 
@@ -700,7 +700,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
 
     const orchestrator = new StoryOrchestrator(repo, gateway);
     await orchestrator.initProject(config);
-    await orchestrator.runChapters({ chapters: 2 });
+    await orchestrator.runChapters({ chapters: 2, autonomyMode: "full_auto" });
 
     // 1. Narrative mode propagates cleanly AND universal prompts stay genre-neutral / unpolluted
     expect(capturedPrompts["architect:init"]).toContain("强爽点快节奏");
@@ -910,7 +910,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     ).toBe("normal");
 
     // Run Chapters 1..3 (completing Volume 1)
-    await orchestrator.runChapters({ chapters: 3 });
+    await orchestrator.runChapters({ chapters: 3, autonomyMode: "full_auto" });
 
     // 2. 2-char Chinese FTS5 recall ("林霜", "耳麦", "雨棚" appear ONLY in chapter bodies, NOT in summaries!)
     const twoCharHits = await repo.searchHistory(["雨棚"], 3, 5);

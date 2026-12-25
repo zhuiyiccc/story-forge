@@ -198,6 +198,19 @@ export const ChapterBeatSchema = z.object({
   delta: z.string().min(1),
 });
 
+export const ChapterStateContractSchema = z.object({
+  /** Protagonist / POV location at the end of this chapter */
+  endLocation: z.string().min(1),
+  /** Whether this chapter intentionally transitions to a new location or jumps time */
+  allowsSceneJump: z.boolean().default(false),
+  /** Whether chapter ending stays aligned with next chapter sketch or explicitly requests next sketch replan */
+  nextChapterHandoffStatus: z.enum(["aligned", "replan_next_sketch"]).default("aligned"),
+  /** Concise handoff explanation for next chapter (or why next chapter should adapt) */
+  handoffNote: z.string().min(1),
+  /** Key verifiable deliverables fulfilled by this chapter */
+  requiredDeliverables: z.array(z.string().min(1)).default([]),
+});
+
 export const ChapterBeatsSchema = z.object({
   chapterNumber: z.number().int().positive(),
   volumeNumber: z.number().int().positive(),
@@ -217,6 +230,7 @@ export const ChapterBeatsSchema = z.object({
   midChapterTurn: z.string().optional(),
   payoffPoint: z.string().optional(),
   chapterHook: z.string().optional(),
+  chapterContract: ChapterStateContractSchema.optional(),
   forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
   retiredAntagonistIds: z.array(z.string().min(1)).optional(),
@@ -276,5 +290,6 @@ export type VolumeOutline = z.infer<typeof VolumeOutlineSchema>;
 export type ChapterAngleOption = z.infer<typeof ChapterAngleOptionSchema>;
 export type ChapterAngleBakeoff = z.infer<typeof ChapterAngleBakeoffSchema>;
 export type ChapterBeat = z.infer<typeof ChapterBeatSchema>;
+export type ChapterStateContract = z.infer<typeof ChapterStateContractSchema>;
 export type ChapterBeats = z.infer<typeof ChapterBeatsSchema>;
 export type ArcAuditReport = z.infer<typeof ArcAuditReportSchema>;

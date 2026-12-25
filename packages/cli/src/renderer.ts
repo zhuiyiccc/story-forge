@@ -104,7 +104,7 @@ export function createCliEventRenderer(verboseLlm = false): EngineEventListener 
         console.log(
           pc.bold(
             pc.yellow(
-              `⏸ 第 ${event.chapterNumber} 章《${event.title}》细纲已生成并暂停，审阅/修改后请加 --resume 继续起草正文。`,
+              `⏸ 第 ${event.chapterNumber} 章《${event.title}》细纲已生成并暂停${event.reason ? `（${event.reason}）` : ""}，审阅/修改后请加 --resume 继续起草正文。`,
             ),
           ),
         );

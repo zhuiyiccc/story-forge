@@ -4,6 +4,7 @@ import type { Hono } from "hono";
 import YAML from "yaml";
 import { z } from "zod";
 import {
+  AutonomyModeSchema,
   ContinueWritingModeSchema,
   FileSystemNovelRepository,
   InlineRewriteActionSchema,
@@ -114,6 +115,7 @@ const UpdateStyleBodySchema = z.object({
   pov: z.enum(["third_limited", "first_person"]).optional(),
   craft: z
     .object({
+      autonomyMode: AutonomyModeSchema.optional(),
       outlinerBakeoff: OutlinerBakeoffModeSchema.optional(),
       keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.optional(),
     })
@@ -1426,6 +1428,9 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
           ? {
               craft: {
                 ...existing.style.craft,
+                ...(parsed.data.craft.autonomyMode
+                  ? { autonomyMode: parsed.data.craft.autonomyMode }
+                  : {}),
                 ...(parsed.data.craft.outlinerBakeoff
                   ? { outlinerBakeoff: parsed.data.craft.outlinerBakeoff }
                   : {}),

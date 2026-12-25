@@ -875,7 +875,7 @@ describe("Hard Fact & State-Machine Gates", () => {
     };
 
     const orchestrator = new StoryOrchestrator(repo, mockGateway);
-    await orchestrator.runChapters({ chapters: 3 });
+    await orchestrator.runChapters({ chapters: 3, autonomyMode: "full_auto" });
 
     // Volume 1 summary & WorldLedger update MUST already be persisted right after Ch.3 COMMIT!
     const volSummaries = await repo.readVolumeSummaries();

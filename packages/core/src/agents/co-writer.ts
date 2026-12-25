@@ -179,6 +179,8 @@ export async function continueWritingWithContext(
     styleReference: pin?.includeStyleGuide === false ? null : input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.narrativeMode,
+    audience: "co_writer",
+    currentVolumeNumber: input.volumeNumber,
   });
 
   const volumeMsg = input.volumeOutline

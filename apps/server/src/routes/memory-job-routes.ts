@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
+  AutonomyModeSchema,
   CanonicalFactSchema,
   ChapterBeatsSchema,
   CharacterStateSchema,
@@ -26,6 +27,7 @@ const RunNovelBodySchema = z.object({
   chapters: z.number().int().min(1).max(200).default(1),
   resume: z.boolean().default(true),
   outlineOnly: z.boolean().default(false),
+  autonomyMode: AutonomyModeSchema.optional(),
   directorNote: z.string().max(1500).optional(),
   maxBudgetUsd: z.number().positive().optional(),
 });
@@ -682,13 +684,16 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
           chapters: parsed.data.chapters,
           resume: parsed.data.resume,
           outlineOnly: parsed.data.outlineOnly,
+          autonomyMode: parsed.data.autonomyMode,
           directorNote: parsed.data.directorNote,
           onEvent: emit,
           signal,
         });
         if (summary.pausedAfterOutline && summary.plannedChapter) {
           return {
-            message: `第 ${summary.plannedChapter} 章细纲已生成，等待导演审阅确认后起草正文`,
+            message: summary.pauseReason
+              ? `第 ${summary.plannedChapter} 章细纲已生成（${summary.pauseReason}），等待审阅确认后起草正文`
+              : `第 ${summary.plannedChapter} 章细纲已生成，等待导演审阅确认后起草正文`,
           };
         }
         return {

@@ -222,7 +222,7 @@ export function buildSketchAndMilestoneGuard(
   const sketch = volumeOutline.chapterSketches.find((sk) => sk.chapterNumber === chapterNumber);
   if (sketch) {
     lines.push(
-      `【本章卷纲核心战果底线（不可跳过）】无论采用常规方案还是高张力变奏，都可以在博弈切入点、心理拉扯与章末钩子上大胆创新，但必须完整落实本章卷纲简纲的核心因果结果与关键物件/线索获取（《${sketch.workingTitle}》：${sketch.summary}），严禁跳过本应完成的击杀、破局或取物步骤，导致后续章节出现物证凭空冒出。`,
+      `【本章卷纲核心战果底线】须落实《${sketch.workingTitle}》的核心因果与关键物件获取（${sketch.summary}），勿跳过应完成的击杀/破局/取物步骤。`,
     );
   }
 
@@ -232,7 +232,7 @@ export function buildSketchAndMilestoneGuard(
     .slice(0, 4);
   if (futureMilestones.length > 0) {
     lines.push(
-      `【后续里程碑首秀禁越界（防提前透支大高潮）】以下属于后续高章号里程碑节点，严禁为了制造眼前刺激而在第 ${chapterNumber} 章提前让其核心大敌、终极威胁或核心揭示正面登场（最多留极轻微的远期异象传闻，不可抢跑）：`,
+      `【后续里程碑首秀禁越界】以下节点留待后续章号，第 ${chapterNumber} 章禁止抢跑其大敌或核心揭示：`,
       ...futureMilestones.map((m) => `  - 第 ${m.targetChapter} 章里程碑：${m.event}`),
     );
   }
@@ -510,23 +510,21 @@ function buildChapterBeatsHint(
 ${plannedLedgerField}  "beats": [
     {
       "order": 1,
-      "weight": "brief | normal | spotlight（可选，鼓励有详有略：过渡/铺垫标 brief 快切，本章最有戏的碰撞、情感爆发或揭示标 spotlight 重点写透，其余 normal；按剧情自然分配，不强求固定配比）",
-      "sceneLocation": "具体地点（保持单章叙事连贯，避免无过渡碎切跳场；若人物较上章换了地点，必须交代转移过程）",
+      "weight": "brief | normal | spotlight（过渡快切标 brief，焦点名场面标 spotlight，其余 normal）",
+      "sceneLocation": "具体地点（换场须交代过渡）",
       "characters": ["人物A", "人物B"],
-      "action": "本节拍的戏剧目标与关键碰撞（简明写出核心事件，勿替执笔写满逐步骤微操，把微观动作与对话呼吸留给正文发挥）",
-      "obstacle": "对手反制、环境限制或人情阻力(至少核心节拍必须填写)",
-      "turn": "本节拍内的意外转折、反杀或信息差揭露(全章至少2拍要有清晰turn)",
+      "action": "本拍戏剧目标与关键碰撞（简明写出核心事件，把微操与对白呼吸留给正文）",
+      "obstacle": "阻力/反制",
+      "turn": "拍内转折或信息差（全章至少 2 拍有清晰 turn）",
       "subtext": "${subtextDesc}",
-      "delta": "必须达成的实质变化（局势/关系/认知/物品，不少于10字）"
+      "delta": "实质变化（局势/关系/认知/物品，≥10字）"
     }
   ],
-  "contextGrounding": [
-    "【来龙去脉白话铺垫（必写1-3条）】本章首次抛给读者的新旧怨/隐情/专有机制/关键物件/人物换场过渡，必须在正文用1-3句大白话向没看过后台设定表的纯读者讲清前因与来路，严禁当暗号直接甩黑话"
-  ],
-  "doNotRecap": ["仅限【前文正文已经向读者明确写过】的旧情节禁重复啰嗦（后台设定卡里有但正文尚未向读者讲过的前因严禁放此处，必须放进 contextGrounding 讲清楚！）"],
-  "secretsDoNotRevealYet": ["仅放真正留待中后期的大底牌与终极真相（严禁锁住本章眼前冲突的来龙去脉与人物当下动机）"],
-  "foreshadowingToPlant": ["本章埋设的远期真伏笔（必须是读者看得懂的具象异常或明确远期疑问，严禁把眼前正在发生的剧情写成半截谜语充当伏笔）"],
-  "foreshadowingToAdvanceOrResolve": ["计划推进或回收的既有伏笔ID及方式"],
+  "contextGrounding": ["本章首次抛给读者的前因/物件/机制（1-3条，供正文用白话点清）"],
+  "doNotRecap": ["仅限前文正文已写过的旧情节"],
+  "secretsDoNotRevealYet": ["留待中后期的大底牌"],
+  "foreshadowingToPlant": ["本章埋设的具体远期悬念（0-2条）"],
+  "foreshadowingToAdvanceOrResolve": ["计划推进/回收的既有伏笔ID及方式"],
   "targetWordRange": [2200, 3200]
 }`;
 }
@@ -622,10 +620,9 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
     }
   }
 
-  // 4. Mid-chapter escalation + coherent scene transitions + cold-reader context grounding
+  // 4. Mid-chapter escalation & role mode delta
   directives.push(
-    "【中段推进与叙事连贯】请填写 midChapterTurn（中段碰撞或突破，避免把全部推进拖到结尾）与 payoffPoint；保持单章叙事主线清晰连贯（避免无过渡的碎切跳场；人物若较上章换了地点或切换视角，须交代清晰过渡）。",
-    "【来龙去脉与真伏笔铁律（防后台设定透支）】普通读者看不见后台 World Bible、卷纲与角色初始 knownFacts！凡是本章首次向读者抛出的旧怨、隐情、专有机制、关键物件或新危机，必须列入 contextGrounding 并在正文中用 1–3 句白话讲清来龙去脉；伏笔 = 眼前矛盾的前因后果 100% 透明清楚 + 远处留一个具体未解大钩子，严禁把当前交锋写成对暗号或谜语人！",
+    "【中段推进】须填写 midChapterTurn（中段碰撞或突破）与 payoffPoint，保持单章叙事连贯、换场交代过渡。",
     formatNarrativeModeRoleDirective(mode, "outliner"),
   );
 

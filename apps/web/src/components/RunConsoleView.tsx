@@ -19,6 +19,7 @@ import { OutlineGateEditorCard } from "./console/OutlineGateEditorCard";
 import { DirectorNotesPanel } from "./console/DirectorNotesPanel";
 import { LogStreamSection } from "./console/LogStreamSection";
 import type {
+  AutonomyMode,
   ChapterBeatsData,
   DirectorNoteItem,
   JobSnapshot,
@@ -60,6 +61,9 @@ export function RunConsoleView({
   const [narrativeMode, setNarrativeMode] = useState<NarrativeMode>(
     overview.config.style.narrativeMode ?? "engaging_plot",
   );
+  const [autonomyMode, setAutonomyMode] = useState<AutonomyMode>(
+    overview.config.style.craft?.autonomyMode ?? "director_key_chapters",
+  );
   const [outlinerBakeoff, setOutlinerBakeoff] = useState<OutlinerBakeoffMode>(
     overview.config.style.craft?.outlinerBakeoff ?? "key_chapters",
   );
@@ -98,11 +102,13 @@ export function RunConsoleView({
 
   useEffect(() => {
     setNarrativeMode(overview.config.style.narrativeMode ?? "engaging_plot");
+    setAutonomyMode(overview.config.style.craft?.autonomyMode ?? "director_key_chapters");
     setOutlinerBakeoff(overview.config.style.craft?.outlinerBakeoff ?? "key_chapters");
     setKeyChapterUpgrade(overview.config.style.craft?.keyChapterWriterUpgrade ?? "explicit_route");
   }, [
     slug,
     overview.config.style.narrativeMode,
+    overview.config.style.craft?.autonomyMode,
     overview.config.style.craft?.outlinerBakeoff,
     overview.config.style.craft?.keyChapterWriterUpgrade,
   ]);
@@ -194,20 +200,24 @@ export function RunConsoleView({
   };
 
   const handleChangeCraftStrategy = async (patch: {
+    autonomyMode?: AutonomyMode;
     outlinerBakeoff?: OutlinerBakeoffMode;
     keyChapterWriterUpgrade?: KeyChapterWriterUpgrade;
   }) => {
+    const prevAutonomy = autonomyMode;
     const prevBakeoff = outlinerBakeoff;
     const prevUpgrade = keyChapterUpgrade;
+    if (patch.autonomyMode) setAutonomyMode(patch.autonomyMode);
     if (patch.outlinerBakeoff) setOutlinerBakeoff(patch.outlinerBakeoff);
     if (patch.keyChapterWriterUpgrade) setKeyChapterUpgrade(patch.keyChapterWriterUpgrade);
     setSavingMode(true);
     setNotice(null);
     try {
       await api.saveNovelStyle(slug, { craft: patch });
-      setNotice("已更新写作质量增强策略（下一章规划与执笔即刻生效）。");
+      setNotice("已更新写作控制与质量增强策略（下一章规划与执笔即刻生效）。");
       onRefreshOverview();
     } catch (err) {
+      setAutonomyMode(prevAutonomy);
       setOutlinerBakeoff(prevBakeoff);
       setKeyChapterUpgrade(prevUpgrade);
       setNotice(err instanceof Error ? err.message : String(err));
@@ -742,8 +752,26 @@ export function RunConsoleView({
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1 font-semibold text-stone-800">
               <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-              写作质量增强
+              写作控制与增强
             </span>
+            <label className="inline-flex items-center gap-1.5 text-stone-600">
+              <span>自动驾驶分级</span>
+              <select
+                aria-label="创作自动驾驶分级"
+                value={autonomyMode}
+                disabled={isRunning || savingMode}
+                onChange={(e) =>
+                  void handleChangeCraftStrategy({
+                    autonomyMode: e.target.value as AutonomyMode,
+                  })
+                }
+                className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800 disabled:opacity-50"
+              >
+                <option value="director_key_chapters">L3 关键章导演（推荐）</option>
+                <option value="director_every_chapter">L2 精雕导演（每章审细纲）</option>
+                <option value="full_auto">L4 全自动巡航</option>
+              </select>
+            </label>
             <label className="inline-flex items-center gap-1.5 text-stone-600">
               <span>细纲双案竞优</span>
               <select

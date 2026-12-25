@@ -840,6 +840,7 @@ export const api = {
       chapters: number;
       resume: boolean;
       outlineOnly?: boolean;
+      autonomyMode?: "director_every_chapter" | "director_key_chapters" | "full_auto";
       directorNote?: string;
       maxBudgetUsd?: number;
     },

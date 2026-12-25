@@ -38,6 +38,15 @@ import {
   shouldRunOutlinerBakeoff,
 } from "../core/chapter-tier.js";
 import {
+  buildChapterContractDirective,
+  validateChapterContractGate,
+} from "../core/chapter-contract.js";
+import {
+  detectPrematureSpoilerLeak,
+  extractLockedFutureSpoilerTerms,
+  type LockedSpoilerTerm,
+} from "../core/spoiler-guard.js";
+import {
   formatClosingModeDirective,
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
@@ -115,6 +124,11 @@ export interface OutlinerGateOptions {
   characters: CharacterState[];
   ledgerResources: NumericResourceEntry[];
   hasDirectorOverride: boolean;
+  /** Optional volume outline + chapter number enabling deterministic state-contract validation */
+  volumeOutline?: VolumeOutline;
+  chapterNumber?: number;
+  /** Optional locked future-chapter reveal terms blocked from premature leaking */
+  lockedSpoilerTerms?: LockedSpoilerTerm[];
 }
 
 const PROCEDURAL_FILIBUSTER_MARKERS =
@@ -236,6 +250,35 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
         path: ["title"],
         message: titleConflict,
       });
+    }
+
+    // 0.5 Enforce physical spoiler lock: block premature leak of locked future-chapter reveal terms
+    if (!options.hasDirectorOverride && options.lockedSpoilerTerms && options.lockedSpoilerTerms.length > 0) {
+      const leak = detectPrematureSpoilerLeak(beats, options.lockedSpoilerTerms);
+      if (leak) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [leak.location.startsWith("beats[") ? "beats" : (leak.location as keyof ChapterBeats)],
+          message: `远期剧透硬拦截：细纲（${leak.location}）提前泄露了尚未解锁的后期关键揭示词「${leak.term}」（原定解锁节点：${leak.source}，第 ${leak.unlockChapter} 章附近）！严禁在早期章节提前抖出该词或铭文，请删除该词并改用当前阶段已有的具体冲突或物理线索制造悬念。`,
+        });
+      }
+    }
+
+    // 0.6 Enforce inter-chapter state contract & core causal progression consistency
+    if (options.volumeOutline && options.chapterNumber) {
+      const contractErrors = validateChapterContractGate({
+        beats,
+        volumeOutline: options.volumeOutline,
+        chapterNumber: options.chapterNumber,
+        hasDirectorOverride: options.hasDirectorOverride,
+      });
+      for (const err of contractErrors) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["chapterContract"],
+          message: err,
+        });
+      }
     }
 
     // 1. Always enforce Numeric Ledger arithmetic & non-negative pool invariants
@@ -454,6 +497,13 @@ function buildChapterBeatsHint(
   "midChapterTurn": "中段加速点（第2-3拍，约40%-60%处发生的正面碰撞、线索拼合或阶段性反转，严禁拖到最后10行）",
   "payoffPoint": "${payoffDesc}",
   "chapterHook": "本章章末具体的悬念落点或下章追读钩子(具象动作/信息差，严禁空泛标签)",
+  "chapterContract": {
+    "endLocation": "本章结束时主角/POV 所处的具体地点",
+    "allowsSceneJump": false,
+    "nextChapterHandoffStatus": "aligned | replan_next_sketch（与下章简纲前提兼容填 aligned；若本章反转必须提前跳地点/改道则显式填 replan_next_sketch 通知下章顺势适配）",
+    "handoffNote": "一句说明本章收尾如何顺滑交接下一章（或为何需要下章改道适配）",
+    "requiredDeliverables": ["本章必须落地的核心结果/物件/状态变化（1-3条）"]
+  },
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "retiredAntagonistIds": ["仅当本章让某个阶段性对手彻底落幕出局/永久退出当前主线时填入其id，否则留空 []"],
@@ -600,6 +650,7 @@ export interface GenerateBeatsInput {
   canonicalFacts?: CanonicalFact[];
   recentSummaries: ChapterSummary[];
   previousChapterTail?: string;
+  previousBeats?: ChapterBeats | null;
   historyHits?: HistorySearchHit[];
   latestAudit?: ArcAuditReport;
   closingContext?: VolumeClosingContext;
@@ -653,6 +704,8 @@ export async function generateChapterBeats(
     styleReference: input.styleReference,
     bookOutline: input.bookOutline,
     narrativeMode: input.config.style.narrativeMode,
+    audience: "outliner",
+    currentVolumeNumber: input.volumeOutline.volumeNumber,
   });
 
   const volumeMsg = buildVolumeContextMessage({
@@ -867,6 +920,40 @@ export async function generateChapterBeats(
     directives.push("", sketchAndMilestoneGuard);
   }
 
+  // Unlock current volume climax/keyTurningPoint only when entering the second half or closing window
+  const currentVolMeta = input.bookOutline.volumes.find(
+    (v) => v.volumeNumber === input.volumeOutline.volumeNumber,
+  );
+  if (currentVolMeta) {
+    const [volStart, volEnd] = currentVolMeta.chapterRange;
+    const climaxUnlockAt = volStart + Math.floor((volEnd - volStart + 1) * 0.5);
+    const isClosing = Boolean(input.closingContext && input.closingContext.mode !== "normal");
+    if (input.chapterNumber >= climaxUnlockAt || isClosing) {
+      directives.push(
+        "",
+        `【本卷中后期高潮与核心转折蓝图（已解锁）】高潮=${currentVolMeta.climax}；关键转折=${currentVolMeta.keyTurningPoint}`,
+      );
+    }
+  }
+
+  const lockedSpoilerTerms = extractLockedFutureSpoilerTerms({
+    bookOutline: input.bookOutline,
+    volumeOutline: input.volumeOutline,
+    chapterNumber: input.chapterNumber,
+    canonicalFacts: input.canonicalFacts,
+    recentSummaries: input.recentSummaries,
+    directorDirectivesText: input.directorDirectivesText,
+  });
+
+  const chapterContractDirective = buildChapterContractDirective({
+    volumeOutline: input.volumeOutline,
+    chapterNumber: input.chapterNumber,
+    previousBeats: input.previousBeats,
+  });
+  if (chapterContractDirective) {
+    directives.push("", chapterContractDirective);
+  }
+
   const hasTrackedResources = (input.worldLedger?.resources?.length ?? 0) > 0;
 
   // Low-cost two-angle plot bake-off (reuses identical staticPrefix + volumeMsg disk prefix cache)
@@ -925,6 +1012,9 @@ export async function generateChapterBeats(
     characters: input.characters,
     ledgerResources: input.worldLedger?.resources ?? [],
     hasDirectorOverride,
+    volumeOutline: input.volumeOutline,
+    chapterNumber: input.chapterNumber,
+    lockedSpoilerTerms,
   });
 
   const result = await generateStructured({

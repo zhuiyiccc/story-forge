@@ -27,7 +27,12 @@ import { reviewChapter } from "../../agents/critic.js";
 import { checkChapterConsistency } from "../../quality/consistency-checker.js";
 import { lintChapter } from "../../quality/style-linter.js";
 import { countChineseWords } from "../../quality/text-utils.js";
+import { checkDraftContractConsistency } from "../chapter-contract.js";
 import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
+import {
+  detectDraftSpoilerLeaks,
+  extractLockedFutureSpoilerTerms,
+} from "../spoiler-guard.js";
 import type { VolumeClosingContext } from "../closing-mode.js";
 import { STAGE_ORDER, computeCompositeScore } from "./helpers.js";
 
@@ -348,6 +353,42 @@ export async function runDraftLintCriticStage(params: {
       chapterVolumeNumber: volumeOutline.volumeNumber,
       usedHistoricalSnapshot: true,
     });
+    const lockedSpoilers = extractLockedFutureSpoilerTerms({
+      bookOutline,
+      volumeOutline,
+      chapterNumber,
+      canonicalFacts,
+      recentSummaries,
+      directorDirectivesText,
+    });
+    const draftLeaks = detectDraftSpoilerLeaks(draftBody, lockedSpoilers);
+    for (const leak of draftLeaks) {
+      consistencyReport.issues.push({
+        code: "premature_spoiler_leak",
+        severity: "error",
+        paragraphIndex: 0,
+        entityName: leak.term,
+        snippet: leak.term,
+        detail: `正文提前泄露了尚未解锁的后期关键揭示词「${leak.term}」（原定于 ${leak.source} 揭示），请删除或改写为当下阶段合理线索。`,
+        suggestion: `删除「${leak.term}」并保持当下悬念边界`,
+      });
+    }
+    const draftContractIssues = checkDraftContractConsistency({
+      body: draftBody,
+      volumeOutline,
+      chapterNumber,
+    });
+    for (const detail of draftContractIssues) {
+      consistencyReport.issues.push({
+        code: "chapter_contract_conflict",
+        severity: "error",
+        paragraphIndex: 0,
+        entityName: `第${chapterNumber}章契约`,
+        snippet: detail.slice(0, 40),
+        detail,
+        suggestion: "严格按既定规则落实因果代价",
+      });
+    }
     const reviewed = await reviewChapter({
       gateway,
       worldBible,

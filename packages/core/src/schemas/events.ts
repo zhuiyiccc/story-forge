@@ -65,6 +65,7 @@ export type EngineEvent =
       type: "outline_awaiting_approval";
       chapterNumber: number;
       title: string;
+      reason?: string;
     }
   | {
       type: "chapter_revised";

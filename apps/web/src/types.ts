@@ -14,6 +14,7 @@ export type HookType =
   | "lingering_aftermath";
 export type OutlinerBakeoffMode = "off" | "key_chapters" | "always";
 export type KeyChapterWriterUpgrade = "off" | "explicit_route" | "auto_pro";
+export type AutonomyMode = "director_every_chapter" | "director_key_chapters" | "full_auto";
 export type ReaderPromiseCategory =
   | "mystery"
   | "growth"
@@ -22,6 +23,7 @@ export type ReaderPromiseCategory =
   | "milestone";
 
 export interface CraftStrategyConfigData {
+  autonomyMode?: AutonomyMode;
   outlinerBakeoff: OutlinerBakeoffMode;
   keyChapterWriterUpgrade: KeyChapterWriterUpgrade;
 }

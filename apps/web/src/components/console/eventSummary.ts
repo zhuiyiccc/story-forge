@@ -106,7 +106,7 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
       };
     case "outline_awaiting_approval":
       return {
-        label: `⏸ 第 ${ev.chapterNumber} 章《${ev.title}》细纲已生成，等待导演审阅/微调后起草正文`,
+        label: `⏸ 第 ${ev.chapterNumber} 章《${ev.title}》细纲已生成${ev.reason ? `（${String(ev.reason)}）` : ""}，等待导演审阅/微调后起草正文`,
         tone: "warn",
       };
     case "chapter_revised":

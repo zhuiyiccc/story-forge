@@ -1,0 +1,725 @@
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  FileSystemNovelRepository,
+  StoryOrchestrator,
+  buildChapterContractDirective,
+  buildOutlinerGateSchema,
+  buildStaticSystemPrefix,
+  checkDraftContractConsistency,
+  createDefaultNovelConfig,
+  detectDraftSpoilerLeaks,
+  detectPrematureSpoilerLeak,
+  extractLockedFutureSpoilerTerms,
+  shouldPauseAfterOutline,
+  stripLateRevealWorldBibleBlocks,
+  validateChapterContractGate,
+  type BookOutline,
+  type ChapterBeats,
+  type EngineEvent,
+  type LLMCompletionRequest,
+  type LLMCompletionResult,
+  type LLMGateway,
+  type VolumeOutline,
+} from "../src/index.js";
+
+const SAMPLE_WORLD_BIBLE = `# 九霄大陆
+
+落星镇位于荒原边缘，猎户们守着半天脚程的老规矩。
+
+**归墟之门**是荒原深处传说中的上古遗迹核心，传言那是离开这片天地的出口。但所有关于归墟的记载都残缺不全。中后期才会通过遗迹壁画与异族口述历史侧面揭示的深层真相是：九霄大陆的轮回规则本身就是一座牢笼，用以囚困被称为“灭世者”的存在，开启需要集齐九枚完整轮回符文。
+
+<!-- unlock:vol=3 -->
+第三卷专属终极秘密：铁之牢核心藏着灭世者真身。
+<!-- /unlock -->`;
+
+const SAMPLE_BOOK_OUTLINE: BookOutline = {
+  premise: "死后能回溯的猎户在荒原寻找回家的路。",
+  theme: "以凡人之躯叩问回家的门。",
+  protagonistArc: "从普通猎户成长为步步为营的荒原老手。",
+  endingAnchor: "陆沉在归墟深处得知牢笼困着“灭世者”，以自身为容器将其封印后回到时间线已变的现实世界。",
+  volumes: [
+    {
+      volumeNumber: 1,
+      title: "落星镇篇",
+      chapterRange: [1, 25],
+      goal: "在落星镇周边荒原探路，抢先找到陨星谷入口并甩开外来修士追踪。",
+      climax: "在遗迹第二层连死七次引来轮回猎手，三方混战夺得第一枚完整符文。",
+      keyTurningPoint: "陆沉拿到完整符文，符文浮现“九印归墟，万死归一”的讯息。",
+    },
+    {
+      volumeNumber: 2,
+      title: "荒原探索篇",
+      chapterRange: [26, 50],
+      goal: "深入荒原腹地与异族合作，反杀轮回猎手并追查“铁之牢”线索。",
+      climax: "联合灰角设陷阱反杀猎手，从记忆碎片看到九槽石门。",
+      keyTurningPoint: "发现轮回猎手是上古守卫，门上有九个凹槽。",
+    },
+  ],
+};
+
+const SAMPLE_VOLUME_OUTLINE: VolumeOutline = {
+  volumeNumber: 1,
+  title: "落星镇篇",
+  mainConflict: "抢先找到陨星谷遗迹入口，同时控制轮回烙印数量。",
+  milestones: [
+    {
+      targetChapter: 3,
+      event: "拼合碎铁片得到残缺地图，确认陨星谷方位；石枭抵达落星镇。",
+      mustResolveForeshadowing: [],
+    },
+    {
+      targetChapter: 15,
+      event: "在遗迹第二层连续死亡七次，烙印暴增至十道，引来第一只“轮回猎手”。",
+      mustResolveForeshadowing: [],
+    },
+  ],
+  chapterSketches: [
+    {
+      chapterNumber: 1,
+      workingTitle: "死过一次才知道",
+      summary: "陆昭被异兽叼走，陆沉追进禁地死两次后钻进石缝，手臂多出两道烙印。",
+      conflictPattern: "绝境求生",
+    },
+    {
+      chapterNumber: 2,
+      workingTitle: "三道烙印与一块碎铁",
+      summary: "陆沉摸清异兽弱点，回镇取猎叉设饵击杀异兽救出陆昭并摸出碎铁片。此番共死了两次，烙印从两道涨到三道。",
+      conflictPattern: "以命换命",
+    },
+    {
+      chapterNumber: 3,
+      workingTitle: "陨星谷的地图",
+      summary: "拼合碎铁片得到陨星谷残图，外来修士石枭入镇，陆沉装傻藏图，决定明早就去。",
+      conflictPattern: "信息差博弈",
+    },
+    {
+      chapterNumber: 4,
+      workingTitle: "外来人",
+      summary: "陆沉去镇上铁匠铺打新猎叉，发现石枭贴告示三倍工钱招向导，与赵大嘴喝酒套出“轮回烙印”一词。",
+      conflictPattern: "情报套取",
+    },
+    {
+      chapterNumber: 5,
+      workingTitle: "荒原第一课",
+      summary: "陆沉按照残图第一次单独深入荒原外围，智斗荒原狼群并刻下路线标记。",
+      conflictPattern: "荒野生存",
+    },
+    {
+      chapterNumber: 18,
+      workingTitle: "九印归墟",
+      summary: "符文在陆沉掌心浮出一行字：“九印归墟，万死归一。轮回不灭，门不开。”",
+      conflictPattern: "真相揭示",
+    },
+  ],
+};
+
+function makeBaseBeats(overrides: Partial<ChapterBeats> = {}): ChapterBeats {
+  return {
+    chapterNumber: 2,
+    volumeNumber: 1,
+    title: "三道烙印与一块碎铁",
+    povCharacter: "陆沉",
+    openingType: "tension",
+    endingType: "reveal",
+    emotionalBeat: "buildup",
+    conflictPattern: "以命换命",
+    coreConflict: "陆沉必须杀掉异兽救出陆昭",
+    protagonistGoal: "取猎叉设饵击杀异兽",
+    midChapterTurn: "利用旧伤疤半息僵直反杀",
+    payoffPoint: "击杀异兽救出陆昭并摸出碎铁片",
+    chapterHook: "碎铁片背面有残缺地图线，明早要再探巢穴。",
+    forbiddenClosingMotifs: [],
+    featuredCharacters: ["陆沉", "陆昭"],
+    beats: [
+      {
+        order: 1,
+        sceneLocation: "禁地石缝",
+        characters: ["陆沉", "陆昭"],
+        action: "陆沉观察异兽扑击规律，回镇取猎叉绳索。",
+        obstacle: "异兽堵在石缝外",
+        turn: "找到侧缝绕行回镇",
+        delta: "拿到猎叉与绳索并确认异兽弱点",
+      },
+      {
+        order: 2,
+        sceneLocation: "石缝外乱石坡",
+        characters: ["陆沉", "陆昭"],
+        action: "以身为饵试探，触发死亡回溯后卡准半息僵直两叉捅穿旧疤，烙印涨到三道，剖腹取出碎铁片。",
+        obstacle: "异兽速度极快反扑致命",
+        turn: "借回溯记忆避开致命一爪完成反杀",
+        delta: "异兽毙命，陆昭脱险，获得碎铁片且烙印增至三道",
+      },
+    ],
+    doNotRecap: [],
+    secretsDoNotRevealYet: [],
+    foreshadowingToPlant: [],
+    foreshadowingToAdvanceOrResolve: [],
+    targetWordRange: [2000, 3400],
+    ...overrides,
+  };
+}
+
+describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
+  it("physically strips late-game world bible secrets, endingAnchor, and volume twists from chapter-level static prefixes while preserving cross-role cache identity", () => {
+    const cleanedBible = stripLateRevealWorldBibleBlocks(SAMPLE_WORLD_BIBLE, {
+      currentVolumeNumber: 1,
+      totalVolumes: 2,
+      audience: "writer",
+    });
+    expect(cleanedBible).toContain("归墟之门");
+    expect(cleanedBible).toContain("落星镇位于荒原边缘");
+    expect(cleanedBible).not.toContain("灭世者");
+    expect(cleanedBible).not.toContain("九枚完整轮回符文");
+    expect(cleanedBible).not.toContain("铁之牢核心");
+
+    const outlinerPrefix = buildStaticSystemPrefix({
+      roleInstruction: "OUTLINER_ROLE",
+      worldBible: SAMPLE_WORLD_BIBLE,
+      styleGuide: "克制凝练",
+      bookOutline: SAMPLE_BOOK_OUTLINE,
+      audience: "outliner",
+      currentVolumeNumber: 1,
+    });
+    const writerPrefix = buildStaticSystemPrefix({
+      roleInstruction: "WRITER_ROLE",
+      worldBible: SAMPLE_WORLD_BIBLE,
+      styleGuide: "克制凝练",
+      bookOutline: SAMPLE_BOOK_OUTLINE,
+      audience: "writer",
+      currentVolumeNumber: 1,
+    });
+    const criticPrefix = buildStaticSystemPrefix({
+      roleInstruction: "CRITIC_ROLE",
+      worldBible: SAMPLE_WORLD_BIBLE,
+      styleGuide: "克制凝练",
+      bookOutline: SAMPLE_BOOK_OUTLINE,
+      audience: "critic",
+      currentVolumeNumber: 1,
+    });
+
+    for (const prefix of [outlinerPrefix, writerPrefix, criticPrefix]) {
+      expect(prefix).not.toContain("九印归墟");
+      expect(prefix).not.toContain("万死归一");
+      expect(prefix).not.toContain("灭世者");
+      expect(prefix).not.toContain("铁之牢");
+      expect(prefix).not.toContain("结局锚点：");
+      expect(prefix).toContain("落星镇篇");
+      expect(prefix).not.toContain("荒原探索篇");
+    }
+
+    // Shared prefix before roleInstruction MUST stay byte-identical across Outliner/Writer/Critic for DeepSeek cache hit!
+    const marker = "================ 当前节点职责与纪律 ================";
+    expect(outlinerPrefix.split(marker)[0]).toBe(writerPrefix.split(marker)[0]);
+    expect(writerPrefix.split(marker)[0]).toBe(criticPrefix.split(marker)[0]);
+  });
+
+  it("extracts locked future spoiler terms and hard-blocks premature leaks in Ch2 while unlocking them at Ch18 or once committed", () => {
+    const ch2Locked = extractLockedFutureSpoilerTerms({
+      bookOutline: SAMPLE_BOOK_OUTLINE,
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 2,
+    });
+    const lockedTermSet = new Set(ch2Locked.map((t) => t.term));
+    expect(lockedTermSet.has("九印归墟")).toBe(true);
+    expect(lockedTermSet.has("万死归一")).toBe(true);
+    expect(lockedTermSet.has("灭世者")).toBe(true);
+
+    const leakyBeats = makeBaseBeats({
+      chapterHook: "陆沉翻过铁片背面，看见一行歪扭刻字：“陨星谷，九印归墟。”",
+    });
+    const leak = detectPrematureSpoilerLeak(leakyBeats, ch2Locked);
+    expect(leak?.term).toBe("九印归墟");
+
+    // Outliner hard Zod gate MUST reject the leaky Ch2 outline
+    const gateSchema = buildOutlinerGateSchema({
+      cooldownLockedResolutionTypes: [],
+      characters: [],
+      ledgerResources: [],
+      hasDirectorOverride: false,
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 2,
+      lockedSpoilerTerms: ch2Locked,
+    });
+    const parsedLeaky = gateSchema.safeParse(leakyBeats);
+    expect(parsedLeaky.success).toBe(false);
+    if (!parsedLeaky.success) {
+      expect(parsedLeaky.error.issues.some((i) => i.message.includes("九印归墟"))).toBe(true);
+    }
+
+    // Mentioning a locked secret ONLY inside secretsDoNotRevealYet MUST NOT trigger a false positive
+    const cleanBeats = makeBaseBeats({
+      secretsDoNotRevealYet: ["九印归墟的完整含义留待后期揭示"],
+    });
+    expect(gateSchema.safeParse(cleanBeats).success).toBe(true);
+
+    // At Chapter 18 (or once established in canonicalFacts), "九印归墟" is unlocked!
+    const ch18Locked = extractLockedFutureSpoilerTerms({
+      bookOutline: SAMPLE_BOOK_OUTLINE,
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 18,
+    });
+    expect(ch18Locked.some((t) => t.term === "九印归墟")).toBe(false);
+
+    // Draft-level 0-token leak detector catches leaked term in prose too
+    const draftLeaks = detectDraftSpoilerLeaks("铁片背面刻着“九印归墟”四个古字。", ch2Locked);
+    expect(draftLeaks.some((t) => t.term === "九印归墟")).toBe(true);
+  });
+
+  it("enforces inter-chapter state contracts without blocking intentional replan or legitimate location jumps", () => {
+    // 1. Ch3 silently fleeing town tonight while claiming aligned collides with Ch4 in-town blacksmith/tavern sketch
+    const ch3SilentCollision = makeBaseBeats({
+      chapterNumber: 3,
+      title: "陨星谷的地图",
+      chapterHook: "陆沉决定今晚就走，背起包袱连夜动身，第一个迈出了门槛冲向北坡。",
+      chapterContract: {
+        endLocation: "北坡荒原入口",
+        allowsSceneJump: true,
+        nextChapterHandoffStatus: "aligned",
+        handoffNote: "连夜出发进荒原",
+        requiredDeliverables: ["拼合陨星谷残图"],
+      },
+    });
+    const collisionErrors = validateChapterContractGate({
+      beats: ch3SilentCollision,
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 3,
+    });
+    expect(collisionErrors.length).toBeGreaterThan(0);
+    expect(collisionErrors[0]).toContain("章间接口冲突");
+
+    // 2. Explicit replan (`nextChapterHandoffStatus: "replan_next_sketch"`) IS ALLOWED so plot can diverge freely!
+    const ch3ExplicitReplan = makeBaseBeats({
+      chapterNumber: 3,
+      title: "陨星谷的地图",
+      chapterHook: "陆沉背起包袱连夜动身，抢在石枭封锁前潜出落星镇。",
+      chapterContract: {
+        endLocation: "镇北外围沟谷",
+        allowsSceneJump: true,
+        nextChapterHandoffStatus: "replan_next_sketch",
+        handoffNote: "主角提前连夜离镇，下一章将铁匠铺与赵大嘴套话改在镇外荒原驿站/哨卡自然展开",
+        requiredDeliverables: ["拼合陨星谷残图"],
+      },
+    });
+    expect(
+      validateChapterContractGate({
+        beats: ch3ExplicitReplan,
+        volumeOutline: SAMPLE_VOLUME_OUTLINE,
+        chapterNumber: 3,
+      }),
+    ).toEqual([]);
+
+    // And Ch4 automatically receives the explicit replan handoff directive!
+    const ch4Directive = buildChapterContractDirective({
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 4,
+      previousBeats: ch3ExplicitReplan,
+    });
+    expect(ch4Directive).toContain("上一章已显式改道交接");
+    expect(ch4Directive).toContain("镇外荒原驿站/哨卡");
+
+    // 3. Normal location jump from Ch4 (in town) to Ch5 (wilderness) is 100% allowed even in aligned mode!
+    const ch4NormalJump = makeBaseBeats({
+      chapterNumber: 4,
+      title: "外来人",
+      chapterHook: "天色未明，陆沉背着新猎叉连夜动身，步入镇北荒原。",
+      chapterContract: {
+        endLocation: "荒原边缘小径",
+        allowsSceneJump: true,
+        nextChapterHandoffStatus: "aligned",
+        handoffNote: "天亮前离镇，自然衔接第5章荒原遇狼",
+        requiredDeliverables: ["套出轮回烙印一词", "安置陆昭到老槐家"],
+      },
+    });
+    expect(
+      validateChapterContractGate({
+        beats: ch4NormalJump,
+        volumeOutline: SAMPLE_VOLUME_OUTLINE,
+        chapterNumber: 4,
+      }),
+    ).toEqual([]);
+
+    // 4. Causal contradiction in Ch2 ("未死却凭空多出第三道烙印") is hard-rejected in both Outliner gate & draft pre-check!
+    const ch2BrokenCausal = makeBaseBeats({
+      chapterNumber: 2,
+      chapterHook: "他低头看手臂——三道烙印。可这回他没死，烙印却凭空多出一道。",
+    });
+    const causalErrors = validateChapterContractGate({
+      beats: ch2BrokenCausal,
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 2,
+    });
+    expect(causalErrors.some((e) => e.includes("章内因果契约冲突"))).toBe(true);
+
+    const draftCausalIssues = checkDraftContractConsistency({
+      body: "这回他没死，可手臂上的暗红纹路却凭空多出一道，变成三道。",
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 2,
+    });
+    expect(draftCausalIssues.length).toBeGreaterThan(0);
+  });
+});
+
+describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("evaluates pause decisions accurately across L2, L3, and L4", () => {
+    expect(
+      shouldPauseAfterOutline({ autonomyMode: "director_every_chapter", tier: "standard" }).pause,
+    ).toBe(true);
+    expect(
+      shouldPauseAfterOutline({
+        autonomyMode: "director_key_chapters",
+        tier: "key",
+        tierReasons: ["黄金开篇第1章"],
+      }),
+    ).toMatchObject({ pause: true });
+    expect(
+      shouldPauseAfterOutline({ autonomyMode: "director_key_chapters", tier: "standard" }).pause,
+    ).toBe(false);
+    expect(shouldPauseAfterOutline({ autonomyMode: "full_auto", tier: "key" }).pause).toBe(false);
+    expect(
+      shouldPauseAfterOutline({ autonomyMode: "full_auto", tier: "standard", outlineOnly: true })
+        .pause,
+    ).toBe(true);
+  });
+
+  it("orchestrates L3 (pauses on key Ch1, resumes Ch1 to commit, auto-runs standard Ch4) and L4 (continuous run)", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-autonomy-"));
+    tempDirs.push(tmpDir);
+    const repo = new FileSystemNovelRepository(tmpDir);
+
+    const config = createDefaultNovelConfig({
+      slug: "autonomy-test",
+      title: "分级自驾测试",
+      genre: "悬疑",
+      premise: "测试 L2/L3/L4 节奏控制",
+      targetTotalChapters: 6,
+      chaptersPerVolume: 6,
+    });
+    config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
+    config.style.antiDryness.minWordsPerBeat = 150;
+    config.style.craft.outlinerBakeoff = "off";
+    config.style.antiRepetition.lineEditorMode = "off";
+
+    const buildBody = (ch: number) =>
+      [
+        `“第${ch}章的雨下得太急了，”林远推开铁门，把浸湿的草帽扣在木桌上，“老陈，你说过今晚把账本交出来。”`,
+        `老陈缩在柜台后头，手指敲着算盘珠子：“急什么，这铺子外头站着三拨人，你先告诉我谁派你来的。”`,
+        `林远没绕弯子，把一枚带缺口的铜钥匙按在柜台上。铜面擦过油灯火光，照出老陈骤然发紧的眉梢。`,
+        `“港口东仓的锁我昨天夜里撬过一次，”林远压低声音，“里头空了半排箱子，只剩你签过字的提货单。”`,
+        `老陈脸色一白，伸手去够桌底的短棍，却被林远反手按住手腕。屋外巷口忽然传来急促的脚步声，雨棚被重物砸得闷响。`,
+        `“来不及扯皮了，”林远把提货单折进内袋，转身拉灭油灯，“从后窗走，还是留在这儿等他们破门？”`,
+      ]
+        .join("\n\n")
+        .repeat(4);
+
+    let activeCh = 1;
+    const mockGateway: LLMGateway = {
+      setEventListener() {},
+      getUsage: () => ({
+        totalPromptTokens: 100,
+        totalCacheHitTokens: 40,
+        totalCompletionTokens: 80,
+        estimatedCostUsd: 0.001,
+      }),
+      loadUsage() {},
+      async complete(req: LLMCompletionRequest): Promise<LLMCompletionResult> {
+        const label = req.label ?? "";
+        const m = label.match(/ch-(\d+)/);
+        if (m?.[1]) activeCh = Number.parseInt(m[1], 10);
+
+        if (label.startsWith("outliner:")) {
+          const resolutions = [
+            "intellect_breakthrough",
+            "tactical_trap",
+            "negotiation_deal",
+            "stealth_infiltration",
+            "faction_leverage",
+            "force_suppression",
+          ] as const;
+          const beats = makeBaseBeats({
+            chapterNumber: activeCh,
+            title: `第${activeCh}章测试标题`,
+            povCharacter: "林远",
+            conflictPattern: `调查冲突${activeCh}`,
+            resolutionType: resolutions[(activeCh - 1) % resolutions.length],
+            featuredCharacters: ["林远", "老陈"],
+            targetWordRange: [800, 2000],
+            beats: [
+              {
+                order: 1,
+                sceneLocation: "老陈杂货铺",
+                characters: ["林远", "老陈"],
+                action: `第${activeCh}章对质提货单并追问货物去向`,
+                obstacle: "老陈拒不交底",
+                turn: "林远拍出铜钥匙逼其松口",
+                delta: "确认仓库失窃并发现巷口追兵逼近",
+              },
+              {
+                order: 2,
+                sceneLocation: "杂货铺后窗",
+                characters: ["林远", "老陈"],
+                action: "熄灯准备撤离并决定下一步落脚点",
+                obstacle: "追兵迫近",
+                turn: "约定在码头旧屋汇合",
+                delta: "两人达成临时同盟，准备转移",
+              },
+            ],
+          });
+          return {
+            content: JSON.stringify(beats),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        }
+
+        if (label.startsWith("writer:")) {
+          return {
+            content: buildBody(activeCh),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        }
+
+        if (label.startsWith("critic:")) {
+          return {
+            content: JSON.stringify({
+              pass: true,
+              overallScore: 88,
+              naturalnessScore: 87,
+              clarityScore: 88,
+              engagementScore: 86,
+              hookPullScore: 85,
+              continuityErrors: [],
+              oocIssues: [],
+              bloatIssues: [],
+              naturalnessIssues: [],
+              engagementIssues: [],
+              beatCoverage: { coveredCount: 2, missingBeats: [] },
+              revisionInstructions: "",
+            }),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        }
+
+        if (label.startsWith("archivist:")) {
+          return {
+            content: JSON.stringify({
+              characterUpdates: [],
+              newCharacters: [],
+              newForeshadowing: [],
+              foreshadowingUpdates: [],
+              canonicalFactsAdd: [],
+              canonicalFactsSupersede: [],
+              timelineAdvance: {
+                daysElapsed: 1,
+                newTimeOfDay: "夜",
+                eventSummary: `第${activeCh}章林远逼问老陈`,
+              },
+              chapterSummary: {
+                chapterNumber: activeCh,
+                title: `第${activeCh}章测试标题`,
+                openingType: "dialogue",
+                endingType: "hook_dialogue",
+                emotionalBeat: "payoff",
+                conflictPattern: `模式${activeCh}`,
+                summary: `第${activeCh}章林远逼问老陈并撤离。`,
+                keyEvents: [`第${activeCh}章对质`],
+                unresolvedThreads: [],
+                endingState: "夜雨中撤出杂货铺",
+                wordCount: 500,
+              },
+            }),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        }
+
+        // audit fallback
+        return {
+          content: JSON.stringify({
+            auditedAtChapter: activeCh,
+            driftAssessment: "on_track",
+            summary: "正常",
+            overdueForeshadowingIds: [],
+            foreshadowingIdsToClose: [],
+            repeatedPatternsWarning: [],
+            bannedConflictPatterns: [],
+            pacingAdjustments: [],
+            updatedUpcomingSketches: [],
+          }),
+          promptTokens: 10,
+          cacheHitTokens: 0,
+          completionTokens: 10,
+          estimatedCostUsd: 0.0001,
+          durationMs: 1,
+        };
+      },
+    };
+
+    // Seed project cleanly at ch-000
+    await repo.initStructure();
+    await repo.writeConfig(config);
+    await repo.writeWorldBible("雨港城是一个多雨的港口城市。");
+    await repo.writeStyleGuide("对话干脆利落。");
+    await repo.writeBookOutline({
+      premise: "查清港口失窃案",
+      theme: "真相与代价",
+      protagonistArc: "步步逼近真相",
+      endingAnchor: "抓获幕后黑手",
+      volumes: [
+        {
+          volumeNumber: 1,
+          title: "雨港暗涌",
+          chapterRange: [1, 6],
+          goal: "查清东仓提货单去向",
+          climax: "夜袭东仓",
+          keyTurningPoint: "发现内鬼身份",
+        },
+      ],
+    });
+    await repo.writeVolumeOutline({
+      volumeNumber: 1,
+      title: "雨港暗涌",
+      mainConflict: "林远追查失窃提货单",
+      milestones: [{ targetChapter: 6, event: "东仓对决", mustResolveForeshadowing: [] }],
+      chapterSketches: [1, 2, 3, 4, 5, 6].map((n) => ({
+        chapterNumber: n,
+        workingTitle: `第${n}章测试`,
+        summary: `第${n}章林远推进调查。`,
+        conflictPattern: `模式${n}`,
+      })),
+    });
+    await repo.writeCharacters([
+      {
+        id: "char_lin",
+        name: "林远",
+        gender: "male",
+        aliases: [],
+        role: "protagonist",
+        status: "alive",
+        location: "老陈杂货铺",
+        personalityCore: "冷静果断",
+        speechStyle: "短句直给",
+        voiceSamples: ["把账本交出来。"],
+        currentGoal: "追查失窃货物",
+        inventory: ["铜钥匙"],
+        knownFacts: [],
+        relationships: {},
+        lastAppearedChapter: 0,
+      },
+      {
+        id: "char_chen",
+        name: "老陈",
+        gender: "male",
+        aliases: [],
+        role: "supporting",
+        status: "alive",
+        location: "老陈杂货铺",
+        personalityCore: "圆滑怕事",
+        speechStyle: "爱绕弯子",
+        voiceSamples: ["急什么，外头全是眼线。"],
+        currentGoal: "自保",
+        inventory: [],
+        knownFacts: [],
+        relationships: {},
+        lastAppearedChapter: 0,
+      },
+    ]);
+    await repo.writeForeshadowing([]);
+    await repo.writeCanonicalFacts([]);
+    await repo.writeDirectorNotes([]);
+    await repo.writeTimeline({
+      currentDay: 1,
+      timeOfDay: "夜",
+      seasonOrDate: "秋雨",
+      recentEvents: [],
+    });
+    await repo.writeVolumeSummaries([]);
+    await repo.writeSagaSummaries([]);
+    await repo.writeChapterSummaries([]);
+    await repo.writeRunState({
+      currentChapter: 1,
+      currentStage: "OUTLINE",
+      completedChapters: 0,
+      rewriteAttempt: 0,
+      usage: {
+        totalPromptTokens: 0,
+        totalCacheHitTokens: 0,
+        totalCompletionTokens: 0,
+        estimatedCostUsd: 0,
+      },
+      updatedAt: new Date().toISOString(),
+    });
+    await repo.saveSnapshot(0);
+
+    const events: EngineEvent[] = [];
+    const orchestrator = new StoryOrchestrator(repo, mockGateway, (e) => events.push(e));
+
+    // 1. Default L3 (`director_key_chapters`): Ch1 is Golden-3 key chapter -> MUST pause after OUTLINE!
+    const ch1Plan = await orchestrator.runChapters({ chapters: 3 });
+    expect(ch1Plan.pausedAfterOutline).toBe(true);
+    expect(ch1Plan.plannedChapter).toBe(1);
+    expect(ch1Plan.chaptersCompletedThisRun).toBe(0);
+    expect(ch1Plan.pauseReason).toContain("L3 关键章导演模式");
+    expect(events.some((e) => e.type === "outline_awaiting_approval" && e.chapterNumber === 1)).toBe(true);
+
+    // 2. Resuming Ch1 after approval MUST draft & commit Ch1, then pause on key Ch2!
+    const afterApprove1 = await orchestrator.runChapters({ chapters: 2, resume: true });
+    expect(afterApprove1.chaptersCompletedThisRun).toBe(1);
+    expect(afterApprove1.totalCompletedChapters).toBe(1);
+    expect(afterApprove1.pausedAfterOutline).toBe(true);
+    expect(afterApprove1.plannedChapter).toBe(2);
+
+    // 3. L4 (`full_auto`) finishes Ch2 + Ch3 continuously without pausing!
+    const l4Run = await orchestrator.runChapters({
+      chapters: 2,
+      resume: true,
+      autonomyMode: "full_auto",
+    });
+    expect(l4Run.pausedAfterOutline).toBeUndefined();
+    expect(l4Run.chaptersCompletedThisRun).toBe(2);
+    expect(l4Run.totalCompletedChapters).toBe(3);
+
+    // 4. Now at Ch4 (standard chapter, NOT key!): L3 auto-runs Ch4 without pausing!
+    const l3Standard = await orchestrator.runChapters({
+      chapters: 1,
+      autonomyMode: "director_key_chapters",
+    });
+    expect(l3Standard.pausedAfterOutline).toBeUndefined();
+    expect(l3Standard.chaptersCompletedThisRun).toBe(1);
+    expect(l3Standard.totalCompletedChapters).toBe(4);
+
+    // 5. At Ch5 (standard chapter): L2 (`director_every_chapter`) STILL pauses after OUTLINE!
+    const l2Run = await orchestrator.runChapters({
+      chapters: 1,
+      autonomyMode: "director_every_chapter",
+    });
+    expect(l2Run.pausedAfterOutline).toBe(true);
+    expect(l2Run.plannedChapter).toBe(5);
+    expect(l2Run.pauseReason).toContain("L2 精雕导演模式");
+  });
+});

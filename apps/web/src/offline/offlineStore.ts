@@ -340,35 +340,55 @@ export async function searchOfflineChapters(
     const db = await openOfflineDb();
     const tx = db.transaction(STORE_CHAPTERS, "readonly");
     const idx = tx.objectStore(STORE_CHAPTERS).index("by_slug");
-    const records = (await idbRequest(idx.getAll(slug))) as OfflineChapterRecord[];
     const hits: SearchHitItem[] = [];
-    for (const rec of records.sort((a, b) => a.chapterNumber - b.chapterNumber)) {
-      const body = rec.detail.body;
-      let matchCount = 0;
-      let firstIdx = -1;
-      for (const kw of keywords) {
-        let pos = 0;
-        while ((pos = body.indexOf(kw, pos)) !== -1) {
-          if (firstIdx === -1) firstIdx = pos;
-          matchCount += 1;
-          pos += kw.length;
+
+    // Stream chapters one by one via IDBCursor so 1,000–2,000 chapter offline books never
+    // materialize tens of megabytes of prose into mobile JS heap simultaneously.
+    await new Promise<void>((resolve, reject) => {
+      const range = typeof IDBKeyRange !== "undefined" ? IDBKeyRange.only(slug) : slug;
+      const cursorReq = idx.openCursor(range);
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) {
+          resolve();
+          return;
         }
-      }
-      if (matchCount > 0) {
-        const excerpt = body
-          .slice(Math.max(0, firstIdx - 36), firstIdx + 140)
-          .replace(/\s+/g, " ")
-          .trim();
-        hits.push({
-          chapterNumber: rec.chapterNumber,
-          title: rec.detail.title,
-          excerpt,
-          score: matchCount,
-          matchCount,
-        });
-      }
-    }
-    return hits.sort((a, b) => (b.matchCount ?? 0) - (a.matchCount ?? 0)).slice(0, limit);
+        const rec = cursor.value as OfflineChapterRecord;
+        const body = rec.detail.body;
+        let matchCount = 0;
+        let firstIdx = -1;
+        for (const kw of keywords) {
+          let pos = 0;
+          while ((pos = body.indexOf(kw, pos)) !== -1) {
+            if (firstIdx === -1) firstIdx = pos;
+            matchCount += 1;
+            pos += kw.length;
+          }
+        }
+        if (matchCount > 0) {
+          const excerpt = body
+            .slice(Math.max(0, firstIdx - 36), firstIdx + 140)
+            .replace(/\s+/g, " ")
+            .trim();
+          hits.push({
+            chapterNumber: rec.chapterNumber,
+            title: rec.detail.title,
+            excerpt,
+            score: matchCount,
+            matchCount,
+          });
+        }
+        cursor.continue();
+      };
+      cursorReq.onerror = () => reject(cursorReq.error ?? new Error("IndexedDB 检索失败"));
+    });
+
+    return hits
+      .sort((a, b) => {
+        const diff = (b.matchCount ?? 0) - (a.matchCount ?? 0);
+        return diff !== 0 ? diff : a.chapterNumber - b.chapterNumber;
+      })
+      .slice(0, limit);
   } catch {
     return [];
   }

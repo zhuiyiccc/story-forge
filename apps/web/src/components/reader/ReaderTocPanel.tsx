@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   BookOpen,
   ChevronDown,
@@ -195,7 +195,7 @@ export interface ReaderTocDesktopSidebarProps {
   onResetWidth?: () => void;
 }
 
-export function ReaderTocDesktopSidebar({
+export const ReaderTocDesktopSidebar = memo(function ReaderTocDesktopSidebar({
   slug,
   chapters,
   selectedChapter,
@@ -357,7 +357,7 @@ export function ReaderTocDesktopSidebar({
       )}
     </aside>
   );
-}
+});
 
 export interface ReaderTocMobileDrawerProps {
   slug: string;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   Bot,
   CheckCircle2,
@@ -82,7 +82,7 @@ export interface ReaderToolbarProps {
   onRunConsistencyCheck: () => void;
 }
 
-export function ReaderToolbar({
+export const ReaderToolbar = memo(function ReaderToolbar({
   palette,
   scrollPercent,
   showTocDesktop,
@@ -692,4 +692,4 @@ export function ReaderToolbar({
       </div>
     </div>
   );
-}
+});

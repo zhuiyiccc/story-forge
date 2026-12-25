@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BookMarked,
@@ -11,8 +11,12 @@ import {
   Square,
 } from "lucide-react";
 import { api } from "../api";
-import { ContextComposerPanel } from "./context/ContextComposerPanel";
+import { useLiveStreamPreview } from "../utils/liveStreamStore";
 import { PreWriteReviewCard } from "./PreWriteReviewCard";
+
+const ContextComposerPanel = lazy(() =>
+  import("./context/ContextComposerPanel").then((m) => ({ default: m.ContextComposerPanel })),
+);
 import { STAGES } from "./console/eventSummary";
 import { LiveStreamPreviewCard } from "./console/LiveStreamPreviewCard";
 import { OutlineGateEditorCard } from "./console/OutlineGateEditorCard";
@@ -42,6 +46,41 @@ interface RunConsoleViewProps {
   onJumpToChapter: (num: number) => void;
   onOpenBible?: () => void;
   onOpenMemory?: () => void;
+}
+
+function ConnectedLiveStreamPreviewSection({
+  propPreview,
+}: {
+  propPreview?: LiveStreamPreview | null;
+}) {
+  const storePreview = useLiveStreamPreview();
+  const livePreview = propPreview !== undefined ? propPreview : storePreview;
+  const [previewCollapsed, setPreviewCollapsed] = useState(false);
+  const [previewAutoScroll, setPreviewAutoScroll] = useState(true);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!previewAutoScroll || previewCollapsed || !livePreview?.text) return;
+    const el = previewScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [livePreview?.text, previewAutoScroll, previewCollapsed]);
+
+  if (!livePreview || (!livePreview.streaming && livePreview.text.length === 0)) {
+    return null;
+  }
+
+  return (
+    <LiveStreamPreviewCard
+      livePreview={livePreview}
+      autoScroll={previewAutoScroll}
+      collapsed={previewCollapsed}
+      scrollRef={previewScrollRef}
+      onToggleAutoScroll={() => setPreviewAutoScroll((v) => !v)}
+      onToggleCollapsed={() => setPreviewCollapsed((v) => !v)}
+    />
+  );
 }
 
 export function RunConsoleView({
@@ -90,10 +129,7 @@ export function RunConsoleView({
   const [extendPlanNow, setExtendPlanNow] = useState(false);
   const [extending, setExtending] = useState(false);
   const [showContextWorkbench, setShowContextWorkbench] = useState(false);
-  const [previewCollapsed, setPreviewCollapsed] = useState(false);
-  const [previewAutoScroll, setPreviewAutoScroll] = useState(true);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
-  const previewScrollRef = useRef<HTMLDivElement | null>(null);
 
   const isRunning = job?.status === "running";
   const remaining = Math.max(0, overview.config.targetTotalChapters - overview.runState.completedChapters);
@@ -146,14 +182,6 @@ export function RunConsoleView({
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [events.length]);
-
-  useEffect(() => {
-    if (!previewAutoScroll || previewCollapsed || !livePreview?.text) return;
-    const el = previewScrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [livePreview?.text, previewAutoScroll, previewCollapsed]);
 
   const latestJobStartedIdx = (() => {
     for (let i = events.length - 1; i >= 0; i--) {
@@ -852,24 +880,23 @@ export function RunConsoleView({
 
       {/* Transparent AI Context Composer Workbench */}
       {showContextWorkbench && (
-        <ContextComposerPanel
-          slug={slug}
-          targetChapter={nextChapterNum}
-          compact
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-xs text-stone-500">
+              正在加载上下文编排工作台...
+            </div>
+          }
+        >
+          <ContextComposerPanel
+            slug={slug}
+            targetChapter={nextChapterNum}
+            compact
+          />
+        </Suspense>
       )}
 
-      {/* Live Token Streaming Prose Preview */}
-      {livePreview && (livePreview.streaming || livePreview.text.length > 0) && (
-        <LiveStreamPreviewCard
-          livePreview={livePreview}
-          autoScroll={previewAutoScroll}
-          collapsed={previewCollapsed}
-          scrollRef={previewScrollRef}
-          onToggleAutoScroll={() => setPreviewAutoScroll((v) => !v)}
-          onToggleCollapsed={() => setPreviewCollapsed((v) => !v)}
-        />
-      )}
+      {/* Live Token Streaming Prose Preview (isolated subscription so token deltas don't re-render console) */}
+      <ConnectedLiveStreamPreviewSection propPreview={livePreview} />
 
       {/* Pending Outline-Gate Editor (Two-Stage Co-Creation) */}
       {pendingBeats && !isRunning && (

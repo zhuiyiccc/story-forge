@@ -210,6 +210,11 @@ export async function executeIngestExistingChapters(
       ]);
       await repo.upsertChapterSearchIndex(chNum, title, merged.chapterSummary.summary, body);
       await repo.saveSnapshot(chNum);
+      await repo.pruneOldSnapshots(
+        chNum,
+        config.snapshotRetentionChapters ?? 25,
+        config.chaptersPerVolume,
+      );
 
       processedChapters += 1;
 

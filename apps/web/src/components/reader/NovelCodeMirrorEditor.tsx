@@ -528,7 +528,7 @@ export const NovelCodeMirrorEditor = forwardRef<
       };
     });
     view.dispatch(setDiagnostics(view.state, cmDiagnostics));
-  }, [diagnostics, value]);
+  }, [diagnostics]);
 
   // Push pending chapter proposals + Cmd+K preview as Inline Diff widgets
   const inlineDiffEntries = useMemo<InlineDiffEntry[]>(() => {

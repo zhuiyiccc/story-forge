@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   GitBranch,
   LayoutGrid,
@@ -107,6 +109,7 @@ export function StoryboardView({
   const [evalLoading, setEvalLoading] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [copiedMd, setCopiedMd] = useState(false);
+  const [volumeOpenOverrides, setVolumeOpenOverrides] = useState<Record<number, boolean>>({});
 
   const loadEval = useCallback(async () => {
     setEvalLoading(true);
@@ -259,10 +262,57 @@ export function StoryboardView({
           </div>
         ) : (
           <div className="mt-4 space-y-5">
-            {volumeGroups.map((group) => (
+            {volumeGroups.length > 2 && effectiveChapters.length > 40 && beatFilter === "all" && (
+              <div className="flex items-center justify-between rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 text-xs text-stone-600">
+                <span>
+                  长篇自动折叠模式：共 {volumeGroups.length} 卷 / {effectiveChapters.length} 章，默认展开最近两卷以保持流畅渲染。
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<number, boolean> = {};
+                      for (const g of volumeGroups) next[g.volumeNumber] = true;
+                      setVolumeOpenOverrides(next);
+                    }}
+                    className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-stone-50"
+                  >
+                    展开全部
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVolumeOpenOverrides({})}
+                    className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-stone-50"
+                  >
+                    收起旧卷
+                  </button>
+                </div>
+              </div>
+            )}
+            {volumeGroups.map((group, groupIdx) => {
+              const autoExpanded =
+                effectiveChapters.length <= 40 ||
+                beatFilter !== "all" ||
+                groupIdx >= Math.max(0, volumeGroups.length - 2);
+              const isExpanded = volumeOpenOverrides[group.volumeNumber] ?? autoExpanded;
+              return (
               <div key={group.volumeNumber} className="space-y-2.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-100 pb-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVolumeOpenOverrides((prev) => ({
+                      ...prev,
+                      [group.volumeNumber]: !isExpanded,
+                    }))
+                  }
+                  className="flex w-full flex-wrap items-baseline justify-between gap-2 border-b border-stone-100 pb-1.5 text-left hover:opacity-85"
+                >
                   <div className="flex items-center gap-2">
+                    {isExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                    )}
                     <span className="rounded-md bg-stone-900 px-2 py-0.5 text-[11px] font-semibold text-white">
                       第 {group.volumeNumber} 卷
                     </span>
@@ -282,8 +332,9 @@ export function StoryboardView({
                       .toLocaleString()}{" "}
                     字
                   </span>
-                </div>
+                </button>
 
+                {isExpanded && (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {group.chapters.map((ch) => {
                     const beat = ch.emotionalBeat ? BEAT_META[ch.emotionalBeat] : undefined;
@@ -354,8 +405,10 @@ export function StoryboardView({
                     );
                   })}
                 </div>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

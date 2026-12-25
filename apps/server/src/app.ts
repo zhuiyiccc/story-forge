@@ -247,8 +247,40 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
   };
 
-  const getRepo = (slug: string) =>
-    new FileSystemNovelRepository(path.join(activeNovelsRootDir, validateSlug(slug)));
+  const repoCache = new Map<string, FileSystemNovelRepository>();
+
+  const evictRepo = (slug?: string) => {
+    if (!slug) {
+      for (const cached of repoCache.values()) {
+        cached.close();
+      }
+      repoCache.clear();
+      return;
+    }
+    const targetDir = path.join(activeNovelsRootDir, validateSlug(slug));
+    const existing = repoCache.get(targetDir);
+    if (existing) {
+      existing.close();
+      repoCache.delete(targetDir);
+    }
+  };
+
+  const getRepo = (slug: string) => {
+    const targetDir = path.join(activeNovelsRootDir, validateSlug(slug));
+    let repo = repoCache.get(targetDir);
+    if (!repo) {
+      if (repoCache.size >= 32) {
+        const oldestKey = repoCache.keys().next().value;
+        if (oldestKey) {
+          repoCache.get(oldestKey)?.close();
+          repoCache.delete(oldestKey);
+        }
+      }
+      repo = new FileSystemNovelRepository(targetDir);
+      repoCache.set(targetDir, repo);
+    }
+    return repo;
+  };
 
   const readingProgressPath = (slug: string) =>
     path.join(activeNovelsRootDir, validateSlug(slug), "state", "reading-progress.json");
@@ -481,6 +513,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     approvedHostPaths,
     getActiveNovelsRootDir: () => activeNovelsRootDir,
     setActiveNovelsRootDir: (dir) => {
+      if (dir !== activeNovelsRootDir) {
+        evictRepo();
+      }
       activeNovelsRootDir = dir;
     },
     getLanSharingEnabled: () => isLanSharingEnabled,
@@ -501,6 +536,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
     countNovelsInDir,
     readWebBuildMeta,
     getRepo,
+    evictRepo,
     readReadingProgress,
     writeReadingProgress,
   };

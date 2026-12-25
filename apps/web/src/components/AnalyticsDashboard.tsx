@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Activity, BookOpen, Coins, Flame, Sparkles, TrendingUp } from "lucide-react";
 import type { ChapterListItem, MemoryPayload, NovelOverview } from "../types";
 
@@ -24,45 +24,43 @@ export function AnalyticsDashboard({
   const [hoveredCh, setHoveredCh] = useState<ChapterListItem | null>(null);
   const [windowMode, setWindowMode] = useState<"recent50" | "all" | number>("recent50");
   const chapters = overview.chapters;
-  const distinctVolumes = Array.from(new Set(chapters.map((c) => c.volumeNumber || 1))).sort(
-    (a, b) => a - b,
+  const distinctVolumes = useMemo(
+    () => Array.from(new Set(chapters.map((c) => c.volumeNumber || 1))).sort((a, b) => a - b),
+    [chapters],
   );
-  const chartChapters =
-    chapters.length <= 50 || windowMode === "all"
-      ? chapters
-      : windowMode === "recent50"
-        ? chapters.slice(-50)
-        : chapters.filter((c) => (c.volumeNumber || 1) === windowMode);
+  const chartChapters = useMemo(
+    () =>
+      chapters.length <= 50 || windowMode === "all"
+        ? chapters
+        : windowMode === "recent50"
+          ? chapters.slice(-50)
+          : chapters.filter((c) => (c.volumeNumber || 1) === windowMode),
+    [chapters, windowMode],
+  );
 
-  const scoredChapters = chapters.filter((c) => typeof c.finalScore === "number");
-  const lintChapters = chapters.filter((c) => typeof c.linterScore === "number");
-  const natChapters = chapters.filter((c) => typeof c.naturalnessScore === "number");
-  const hookPullChapters = chapters.filter((c) => typeof c.hookPullScore === "number");
-  const avgFinal =
-    scoredChapters.length > 0
-      ? (
-          scoredChapters.reduce((sum, c) => sum + (c.finalScore ?? 0), 0) / scoredChapters.length
-        ).toFixed(1)
-      : "—";
-  const avgLint =
-    lintChapters.length > 0
-      ? (
-          lintChapters.reduce((sum, c) => sum + (c.linterScore ?? 0), 0) / lintChapters.length
-        ).toFixed(1)
-      : "—";
-  const avgNat =
-    natChapters.length > 0
-      ? (
-          natChapters.reduce((sum, c) => sum + (c.naturalnessScore ?? 0), 0) / natChapters.length
-        ).toFixed(1)
-      : "—";
-  const avgHookPull =
-    hookPullChapters.length > 0
-      ? (
-          hookPullChapters.reduce((sum, c) => sum + (c.hookPullScore ?? 0), 0) /
-          hookPullChapters.length
-        ).toFixed(1)
-      : "—";
+  const {
+    scoredChapters,
+    hookPullChapters,
+    avgFinal,
+    avgLint,
+    avgNat,
+    avgHookPull,
+  } = useMemo(() => {
+    const scored = chapters.filter((c) => typeof c.finalScore === "number");
+    const lint = chapters.filter((c) => typeof c.linterScore === "number");
+    const nat = chapters.filter((c) => typeof c.naturalnessScore === "number");
+    const hookPull = chapters.filter((c) => typeof c.hookPullScore === "number");
+    const mean = (list: ChapterListItem[], pick: (c: ChapterListItem) => number) =>
+      list.length > 0 ? (list.reduce((sum, c) => sum + pick(c), 0) / list.length).toFixed(1) : "—";
+    return {
+      scoredChapters: scored,
+      hookPullChapters: hookPull,
+      avgFinal: mean(scored, (c) => c.finalScore ?? 0),
+      avgLint: mean(lint, (c) => c.linterScore ?? 0),
+      avgNat: mean(nat, (c) => c.naturalnessScore ?? 0),
+      avgHookPull: mean(hookPull, (c) => c.hookPullScore ?? 0),
+    };
+  }, [chapters]);
 
   const totalWords = overview.stats.totalWords;
   const avgWords = chapters.length > 0 ? Math.round(totalWords / chapters.length) : 0;
@@ -92,49 +90,88 @@ export function AnalyticsDashboard({
   const yFor = (val: number) =>
     PAD_T + plotH - ((Math.max(minY, Math.min(maxY, val)) - minY) / (maxY - minY)) * plotH;
 
-  const buildPath = (getter: (c: ChapterListItem) => number | null) => {
-    const pts: string[] = [];
-    chartChapters.forEach((c, idx) => {
-      const v = getter(c);
-      if (typeof v !== "number") return;
-      pts.push(
-        `${pts.length === 0 ? "M" : "L"} ${xFor(idx, chartChapters.length).toFixed(1)} ${yFor(v).toFixed(1)}`,
-      );
+  // Bucket 500–2,000 chapter line charts to <= 120 SVG points so hover/render stays < 2ms
+  const lineChapters = useMemo<ChapterListItem[]>(() => {
+    if (chartChapters.length <= 120) return chartChapters;
+    const step = Math.ceil(chartChapters.length / 120);
+    const avgNullable = (slice: ChapterListItem[], pick: (c: ChapterListItem) => number | null | undefined) => {
+      const nums = slice.map(pick).filter((v): v is number => typeof v === "number");
+      if (nums.length === 0) return null;
+      return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10;
+    };
+    return Array.from({ length: Math.ceil(chartChapters.length / step) }, (_, bIdx) => {
+      const slice = chartChapters.slice(bIdx * step, (bIdx + 1) * step);
+      const last = slice[slice.length - 1]!;
+      const first = slice[0]!;
+      return {
+        ...last,
+        title:
+          first.chapterNumber === last.chapterNumber
+            ? last.title
+            : `第${first.chapterNumber}–${last.chapterNumber}章均值（末章：${last.title}）`,
+        wordCount: Math.round(slice.reduce((s, c) => s + c.wordCount, 0) / slice.length),
+        finalScore: avgNullable(slice, (c) => c.finalScore),
+        linterScore: avgNullable(slice, (c) => c.linterScore),
+        naturalnessScore: avgNullable(slice, (c) => c.naturalnessScore),
+        hookPullScore: avgNullable(slice, (c) => c.hookPullScore) ?? undefined,
+      };
     });
-    return pts.join(" ");
-  };
+  }, [chartChapters]);
 
-  const maxWords = Math.max(3500, ...chartChapters.map((c) => c.wordCount));
-  const barStep = chartChapters.length > 100 ? Math.ceil(chartChapters.length / 100) : 1;
-  const barItems =
-    barStep === 1
-      ? chartChapters.map((c) => ({
-          key: String(c.chapterNumber),
-          jumpChapter: c.chapterNumber,
-          label: String(c.chapterNumber),
-          wordCount: c.wordCount,
-          emotionalBeat: c.emotionalBeat,
-          titleText: `第 ${c.chapterNumber} 章《${c.title}》 · ${c.wordCount} 字`,
-        }))
-      : Array.from({ length: Math.ceil(chartChapters.length / barStep) }, (_, bIdx) => {
-          const slice = chartChapters.slice(bIdx * barStep, (bIdx + 1) * barStep);
-          const first = slice[0]!;
-          const last = slice[slice.length - 1]!;
-          const avgBucketWords = Math.round(
-            slice.reduce((sum, c) => sum + c.wordCount, 0) / slice.length,
-          );
-          return {
-            key: `${first.chapterNumber}-${last.chapterNumber}`,
-            jumpChapter: last.chapterNumber,
-            label:
-              first.chapterNumber === last.chapterNumber
-                ? String(first.chapterNumber)
-                : `${first.chapterNumber}–${last.chapterNumber}`,
-            wordCount: avgBucketWords,
-            emotionalBeat: last.emotionalBeat,
-            titleText: `第 ${first.chapterNumber}–${last.chapterNumber} 章 · 均 ${avgBucketWords} 字`,
-          };
-        });
+  const { lintPath, natPath, hookPath, finalPath } = useMemo(() => {
+    const buildPath = (getter: (c: ChapterListItem) => number | null) => {
+      const pts: string[] = [];
+      lineChapters.forEach((c, idx) => {
+        const v = getter(c);
+        if (typeof v !== "number") return;
+        pts.push(
+          `${pts.length === 0 ? "M" : "L"} ${xFor(idx, lineChapters.length).toFixed(1)} ${yFor(v).toFixed(1)}`,
+        );
+      });
+      return pts.join(" ");
+    };
+    return {
+      lintPath: buildPath((c) => c.linterScore),
+      natPath: buildPath((c) => c.naturalnessScore),
+      hookPath: buildPath((c) => c.hookPullScore ?? null),
+      finalPath: buildPath((c) => c.finalScore),
+    };
+  }, [lineChapters]);
+
+  const { maxWords, barItems } = useMemo(() => {
+    const computedMaxWords = Math.max(3500, ...chartChapters.map((c) => c.wordCount));
+    const barStep = chartChapters.length > 100 ? Math.ceil(chartChapters.length / 100) : 1;
+    const items =
+      barStep === 1
+        ? chartChapters.map((c) => ({
+            key: String(c.chapterNumber),
+            jumpChapter: c.chapterNumber,
+            label: String(c.chapterNumber),
+            wordCount: c.wordCount,
+            emotionalBeat: c.emotionalBeat,
+            titleText: `第 ${c.chapterNumber} 章《${c.title}》 · ${c.wordCount} 字`,
+          }))
+        : Array.from({ length: Math.ceil(chartChapters.length / barStep) }, (_, bIdx) => {
+            const slice = chartChapters.slice(bIdx * barStep, (bIdx + 1) * barStep);
+            const first = slice[0]!;
+            const last = slice[slice.length - 1]!;
+            const avgBucketWords = Math.round(
+              slice.reduce((sum, c) => sum + c.wordCount, 0) / slice.length,
+            );
+            return {
+              key: `${first.chapterNumber}-${last.chapterNumber}`,
+              jumpChapter: last.chapterNumber,
+              label:
+                first.chapterNumber === last.chapterNumber
+                  ? String(first.chapterNumber)
+                  : `${first.chapterNumber}–${last.chapterNumber}`,
+              wordCount: avgBucketWords,
+              emotionalBeat: last.emotionalBeat,
+              titleText: `第 ${first.chapterNumber}–${last.chapterNumber} 章 · 均 ${avgBucketWords} 字`,
+            };
+          });
+    return { maxWords: computedMaxWords, barItems: items };
+  }, [chartChapters]);
   const activeBarChars = [...memory.characters]
     .sort((a, b) => b.lastAppearedChapter - a.lastAppearedChapter)
     .slice(0, 8);
@@ -292,14 +329,14 @@ export function AnalyticsDashboard({
             ))}
 
             <path
-              d={buildPath((c) => c.linterScore)}
+              d={lintPath}
               fill="none"
               stroke="#10b981"
               strokeWidth={1.8}
               strokeOpacity={0.75}
             />
             <path
-              d={buildPath((c) => c.naturalnessScore)}
+              d={natPath}
               fill="none"
               stroke="#f59e0b"
               strokeWidth={1.8}
@@ -307,7 +344,7 @@ export function AnalyticsDashboard({
             />
             {hookPullChapters.length > 0 && (
               <path
-                d={buildPath((c) => c.hookPullScore ?? null)}
+                d={hookPath}
                 fill="none"
                 stroke="#8b5cf6"
                 strokeWidth={1.8}
@@ -315,14 +352,14 @@ export function AnalyticsDashboard({
                 strokeDasharray="4 2"
               />
             )}
-            <path d={buildPath((c) => c.finalScore)} fill="none" stroke="#1c1917" strokeWidth={2.4} />
+            <path d={finalPath} fill="none" stroke="#1c1917" strokeWidth={2.4} />
 
-            {chartChapters.map((c, idx) => {
-              const x = xFor(idx, chartChapters.length);
+            {lineChapters.map((c, idx) => {
+              const x = xFor(idx, lineChapters.length);
               const showLabel =
-                chartChapters.length <= 20 ||
-                idx % Math.ceil(chartChapters.length / 15) === 0 ||
-                idx === chartChapters.length - 1;
+                lineChapters.length <= 20 ||
+                idx % Math.ceil(lineChapters.length / 15) === 0 ||
+                idx === lineChapters.length - 1;
               return (
                 <g key={c.chapterNumber}>
                   {showLabel && (
@@ -343,13 +380,13 @@ export function AnalyticsDashboard({
                       r={
                         hoveredCh?.chapterNumber === c.chapterNumber
                           ? 6
-                          : chartChapters.length > 100
-                            ? 2.5
+                          : lineChapters.length > 80
+                            ? 2.8
                             : 4
                       }
                       fill="#1c1917"
                       stroke="#ffffff"
-                      strokeWidth={chartChapters.length > 100 ? 0.8 : 1.5}
+                      strokeWidth={lineChapters.length > 80 ? 0.9 : 1.5}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredCh(c)}
                       onMouseLeave={() => setHoveredCh(null)}

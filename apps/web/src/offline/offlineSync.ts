@@ -13,6 +13,38 @@ export interface OfflineCacheProgress {
   total: number;
 }
 
+export interface MissingChapterRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Merges sorted missing chapter numbers into contiguous/near-contiguous intervals
+ * (bridging tiny gaps <= maxBridgeGap) so sparse gap refills never re-download
+ * hundreds of already-cached chapters in between.
+ */
+export function mergeMissingChapterRanges(
+  sortedMissingNums: readonly number[],
+  maxBridgeGap = 10,
+): MissingChapterRange[] {
+  if (sortedMissingNums.length === 0) return [];
+  const ranges: MissingChapterRange[] = [];
+  let start = sortedMissingNums[0]!;
+  let end = start;
+  for (let i = 1; i < sortedMissingNums.length; i++) {
+    const num = sortedMissingNums[i]!;
+    if (num - end <= maxBridgeGap + 1) {
+      end = num;
+    } else {
+      ranges.push({ start, end });
+      start = num;
+      end = num;
+    }
+  }
+  ranges.push({ start, end });
+  return ranges;
+}
+
 /**
  * Downloads all (or missing/new) chapters of a novel in fast batches into IndexedDB
  * so the PWA can open the book, read chapters, and track progress completely offline.
@@ -33,7 +65,7 @@ export async function cacheNovelOffline(
   const totalChapters = overview.chapters.length;
   const existingSet = new Set<number>(existing?.cachedChapterNumbers ?? []);
 
-  // Determine missing chapters; if contiguous prefix is cached, we can start from max+1
+  // Determine missing chapters and group into bounded ranges
   const missingNums = overview.chapters
     .map((c) => c.chapterNumber)
     .filter((num) => options?.forceFull || !existingSet.has(num))
@@ -54,23 +86,35 @@ export async function cacheNovelOffline(
   let downloadedCount = totalChapters - missingNums.length;
   options?.onProgress?.({ done: downloadedCount, total: totalChapters });
 
-  let nextFrom: number | null = missingNums[0] ?? 1;
+  const ranges = mergeMissingChapterRanges(missingNums, 10);
   let lastSaved = existing;
 
-  while (nextFrom !== null) {
-    const bundle = await api.getOfflineBundle(slug, { from: nextFrom, limit: 80 });
-    if (bundle.chapters.length > 0) {
-      lastSaved = await saveOfflineChaptersBatch(slug, overview, bundle.chapters, options?.listItem);
-      downloadedCount = Math.min(
-        totalChapters,
-        lastSaved?.cachedChapterNumbers.length ?? downloadedCount + bundle.chapters.length,
-      );
-      options?.onProgress?.({ done: downloadedCount, total: totalChapters });
+  for (const range of ranges) {
+    let nextFrom: number | null = range.start;
+    while (nextFrom !== null && nextFrom <= range.end) {
+      const bundle = await api.getOfflineBundle(slug, {
+        from: nextFrom,
+        to: range.end,
+        limit: 80,
+      });
+      if (bundle.chapters.length > 0) {
+        lastSaved = await saveOfflineChaptersBatch(
+          slug,
+          overview,
+          bundle.chapters,
+          options?.listItem,
+        );
+        downloadedCount = Math.min(
+          totalChapters,
+          lastSaved?.cachedChapterNumbers.length ?? downloadedCount + bundle.chapters.length,
+        );
+        options?.onProgress?.({ done: downloadedCount, total: totalChapters });
+      }
+      if (!bundle.hasMore || !bundle.nextFromChapter || bundle.nextFromChapter <= nextFrom) {
+        break;
+      }
+      nextFrom = bundle.nextFromChapter;
     }
-    if (!bundle.hasMore || !bundle.nextFromChapter || bundle.nextFromChapter <= nextFrom) {
-      break;
-    }
-    nextFrom = bundle.nextFromChapter;
   }
 
   const finalBook = lastSaved ?? (await getOfflineBook(slug));

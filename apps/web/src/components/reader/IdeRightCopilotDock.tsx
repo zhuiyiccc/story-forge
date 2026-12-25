@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 import { Bot, Compass, PanelRightClose } from "lucide-react";
 import type {
   ChapterDetail,
@@ -51,7 +51,7 @@ export interface IdeRightCopilotDockProps {
   onInsertReference: (snippet: string) => void;
 }
 
-export function IdeRightCopilotDock({
+export const IdeRightCopilotDock = memo(function IdeRightCopilotDock({
   slug,
   chapters,
   selectedChapter,
@@ -197,4 +197,4 @@ export function IdeRightCopilotDock({
       {creatingChapter ? null : null}
     </>
   );
-}
+});

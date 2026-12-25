@@ -31,7 +31,7 @@ import {
   generateStoryProposals,
   lintChapter,
   locateSelectionSpan,
-  packZip,
+  packZipAsync,
   reshapeStyleGuideForMode,
   resolveActiveDirectorNotes,
   rewriteParagraphSelection,
@@ -523,6 +523,9 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
           settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
         isSlugBusy: (slug) => ctx.isNovelBusy(slug),
       });
+      for (const imp of result.imported) {
+        ctx.evictRepo(imp.slug);
+      }
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -545,6 +548,9 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
           settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
         isSlugBusy: (slug) => ctx.isNovelBusy(slug),
       });
+      for (const imp of result.imported) {
+        ctx.evictRepo(imp.slug);
+      }
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -587,6 +593,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       }
       const repo = ctx.getRepo(slug);
       if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      ctx.evictRepo(slug);
       await fs.rm(repo.rootDir, { recursive: true, force: true });
       jobs.deleteNovel(slug);
       return c.json({ ok: true, deleted: slug });
@@ -619,7 +626,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     };
 
     await walk(repo.rootDir, "");
-    const zipBuf = packZip(entries);
+    const zipBuf = await packZipAsync(entries);
     const encoded = encodeURIComponent(`${config.title}-backup.zip`);
     return new Response(new Uint8Array(zipBuf), {
       status: 200,

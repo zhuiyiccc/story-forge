@@ -628,6 +628,16 @@ export function formatDynamicChapterContext(input: {
         : "";
       sections.push(`本章章末钩子/下章驱动力${hookFlavor}：${input.beats.chapterHook}`);
     }
+    if (input.beats.chapterContract) {
+      const cc = input.beats.chapterContract;
+      const deliverables =
+        cc.requiredDeliverables.length > 0
+          ? `｜必达交付物（正文不可写漏）：${cc.requiredDeliverables.join("；")}`
+          : "";
+      sections.push(
+        `【本章交付契约】收尾位置：${cc.endLocation}（${cc.nextChapterHandoffStatus}）｜交接：${cc.handoffNote}${deliverables}`,
+      );
+    }
     if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {
       sections.push(`本章禁用收尾意象：${input.beats.forbiddenClosingMotifs.join("、")}`);
     }

@@ -1,4 +1,5 @@
 import type { ChapterBeats, VolumeOutline } from "../schemas/index.js";
+import { parseChineseOrArabicNumber } from "./numeric-ledger.js";
 
 const NEXT_SKETCH_IN_SETTLEMENT_REGEX =
   /(?:去镇上|在镇上|镇上铁匠铺|铁匠铺|酒肆|酒馆|客栈|集市|城中|城内|府中|府内|宗门内|村中|村里|铺子里|学堂|衙门)/;
@@ -16,6 +17,118 @@ const SKETCH_MARK_INCREASE_REGEX =
 
 const NO_DEATH_YET_MARK_GREW_REGEX =
   /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡)[^。；\n]{0,28}(?:烙印|暗红纹路|纹路)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|三道|四道|五道)|(?:烙印|暗红纹路|纹路)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死))/;
+
+const QUANTIFIED_TITLE_OUTCOME_REGEX =
+  /(?!第)([一二两三四五六七八九十\d]+)(道|枚|块|颗|把|件|重|层)([\u4e00-\u9fff]{2,5})/g;
+
+const TRANSITION_TARGET_OUTCOME_REGEX =
+  /([\u4e00-\u9fff]{2,5})?[^。；，\n]{0,10}(?:增至|涨至|涨到|升至|变为|达到|攒到|凑齐|凑到|共得|共有)([一二两三四五六七八九十\d]+)(道|枚|块|颗|把|件|重|层)([\u4e00-\u9fff]{0,5})/g;
+
+const IGNORED_QUANTIFIED_NOUN_REGEX =
+  /^(?:山河|江山|天地|人间|风云|沧海|霜雪|星辰|日月|风雨|重围|阴影|迷雾|门户|光影|身影|人影|路口|方向|时候|地方)$/;
+
+const CHINESE_NUM_VARIANTS: Record<number, string[]> = {
+  1: ["一", "1"],
+  2: ["二", "两", "2"],
+  3: ["三", "3"],
+  4: ["四", "4"],
+  5: ["五", "5"],
+  6: ["六", "6"],
+  7: ["七", "7"],
+  8: ["八", "8"],
+  9: ["九", "9"],
+  10: ["十", "10"],
+};
+
+function buildCountUnitRegex(count: number, unit: string): RegExp {
+  const variants = CHINESE_NUM_VARIANTS[count] ?? [String(count)];
+  const numAlt = variants.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const unitEsc = unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:第?(?:${numAlt}))${unitEsc}`);
+}
+
+export interface ExpectedQuantifiedOutcome {
+  count: number;
+  unit: string;
+  noun: string;
+  source: string;
+}
+
+/**
+ * Extracts concrete quantified target outcomes from chapter title and `chapterContract.requiredDeliverables`
+ * (e.g. title "三道烙印与一块碎铁" or deliverable "烙印从两道增至三道" -> { count: 3, unit: "道", noun: "烙印" }).
+ */
+export function extractExpectedQuantifiedOutcomes(
+  beats?: Pick<ChapterBeats, "title" | "chapterContract"> | null,
+): ExpectedQuantifiedOutcome[] {
+  if (!beats) return [];
+  const byKey = new Map<string, ExpectedQuantifiedOutcome>();
+
+  const register = (count: number, unit: string, noun: string, source: string) => {
+    if (count < 2 || count > 20) return;
+    const cleanNoun = noun.trim();
+    if (cleanNoun && IGNORED_QUANTIFIED_NOUN_REGEX.test(cleanNoun)) return;
+    const key = `${unit}:${cleanNoun || "generic"}`;
+    const existing = byKey.get(key);
+    if (!existing || count > existing.count) {
+      byKey.set(key, { count, unit, noun: cleanNoun, source });
+    }
+  };
+
+  // 1. Quantified items in title (e.g. "三道烙印与一块碎铁")
+  if (beats.title?.trim()) {
+    QUANTIFIED_TITLE_OUTCOME_REGEX.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = QUANTIFIED_TITLE_OUTCOME_REGEX.exec(beats.title)) !== null) {
+      const n = m[1] ? parseChineseOrArabicNumber(m[1]) : null;
+      if (n !== null && m[2] && m[3]) {
+        register(n, m[2], m[3], `标题《${beats.title.trim()}》`);
+      }
+    }
+  }
+
+  // 2. Explicit target states in chapterContract.requiredDeliverables (e.g. "烙印从两道增至三道")
+  for (const item of beats.chapterContract?.requiredDeliverables ?? []) {
+    TRANSITION_TARGET_OUTCOME_REGEX.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = TRANSITION_TARGET_OUTCOME_REGEX.exec(item)) !== null) {
+      const n = m[2] ? parseChineseOrArabicNumber(m[2]) : null;
+      const unit = m[3];
+      const noun = (m[4] && m[4].trim().length >= 2 ? m[4] : m[1] ?? "").trim();
+      if (n !== null && unit) {
+        register(n, unit, noun, `必达交付物「${item.slice(0, 36)}」`);
+      }
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+/**
+ * Deterministic 0-token verification that drafted prose actually realizes quantified outcomes
+ * promised by the chapter's title or `chapterContract.requiredDeliverables`.
+ */
+export function detectDraftQuantifiedDeliverableMismatch(
+  body: string,
+  beats?: Pick<ChapterBeats, "title" | "chapterContract"> | null,
+): string[] {
+  if (!body.trim() || !beats) return [];
+  const expected = extractExpectedQuantifiedOutcomes(beats);
+  const issues: string[] = [];
+
+  for (const target of expected) {
+    const matcher = buildCountUnitRegex(target.count, target.unit);
+    if (matcher.test(body)) {
+      continue;
+    }
+    const label = `${target.count}${target.unit}${target.noun}`;
+    issues.push(
+      `[正文交付物缺失/数量未兑现] ${target.source} 明确要求达成「${label}」，但正文中未出现「${target.count}${target.unit}」及对应达成过程（疑被写漏），请补齐达成「${label}」的关键情节与结果，确保正文、标题与细纲严格一致。`,
+    );
+  }
+
+  return issues;
+}
 
 export interface ChapterContractGateInput {
   beats: ChapterBeats;
@@ -131,15 +244,17 @@ export function validateChapterContractGate(input: ChapterContractGateInput): st
 }
 
 /**
- * Deterministic 0-token post-draft verification against causal progression rules.
+ * Deterministic 0-token post-draft verification against causal progression rules
+ * and quantified deliverables promised by title / chapterContract.
  * Returns concise issue lines to feed into Critic's consistency pre-check (empty when clean).
  */
 export function checkDraftContractConsistency(input: {
   body: string;
   volumeOutline: VolumeOutline;
   chapterNumber: number;
+  beats?: Pick<ChapterBeats, "title" | "chapterContract"> | null;
 }): string[] {
-  const { body, volumeOutline, chapterNumber } = input;
+  const { body, volumeOutline, chapterNumber, beats } = input;
   const issues: string[] = [];
   if (!body.trim()) return issues;
 
@@ -156,5 +271,8 @@ export function checkDraftContractConsistency(input: {
       `[章内因果契约冲突] 卷纲规定本章烙印增长源于死亡回溯，但正文出现「未死却新增烙印」的自相矛盾表述，请核查并修正。`,
     );
   }
+
+  issues.push(...detectDraftQuantifiedDeliverableMismatch(body, beats));
+
   return issues;
 }

@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import { Loader2, Sparkles, X } from "lucide-react";
 import type { InlineRewriteAction } from "../../../types";
+import { isImeComposing } from "../../../utils/keyboard";
 import type { ReaderPalette } from "../readerTheme";
 
 const CMDK_PRESETS: Array<{ action: InlineRewriteAction; label: string }> = [
@@ -41,8 +42,8 @@ export function CmdKCommandBar({
       className={`border-b border-amber-400/80 bg-amber-500/[0.06] px-3 py-2.5 text-xs ${palette.text}`}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 font-semibold text-amber-800">
-          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+        <div className="flex min-w-0 items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span className="truncate">
             ⌘K 行内改写{chapterTitle ? ` · ${chapterTitle}` : ""}（已选 {selectedLength} 字）
           </span>
@@ -78,6 +79,7 @@ export function CmdKCommandBar({
           disabled={busy}
           onChange={(e) => onChangeInstruction(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter" && instruction.trim()) {
               e.preventDefault();
               onRunRewrite("custom", instruction);
@@ -104,7 +106,7 @@ export function CmdKCommandBar({
         </button>
       </div>
 
-      {error && <p className="mt-1.5 text-[11px] text-rose-600">{error}</p>}
+      {error && <p className="mt-1.5 text-[11px] text-rose-600 dark:text-rose-400">{error}</p>}
     </div>
   );
 }

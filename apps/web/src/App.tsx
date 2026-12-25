@@ -50,7 +50,8 @@ import type {
 type StudioTab = "reader" | "run" | "bible" | "memory";
 
 export function App() {
-  const updater = useAppUpdater();
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const updater = useAppUpdater({ deferAutoReload: hasUnsavedChanges });
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [novels, setNovels] = useState<NovelListItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -427,6 +428,29 @@ export function App() {
     }
   };
 
+  const confirmDiscardUnsavedChanges = useCallback((): boolean => {
+    if (!hasUnsavedChanges) return true;
+    const confirmed = window.confirm(
+      "当前页面有未保存的编辑内容，确定离开当前视图吗？（手改草稿已自动暂存在本地）",
+    );
+    if (confirmed) {
+      setHasUnsavedChanges(false);
+    }
+    return confirmed;
+  }, [hasUnsavedChanges]);
+
+  const handleSwitchStudioTab = useCallback(
+    (nextTab: StudioTab) => {
+      if (nextTab === activeTab) return;
+      if (!confirmDiscardUnsavedChanges()) return;
+      if (nextTab === "reader") {
+        setSkipReaderRestore(false);
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, confirmDiscardUnsavedChanges],
+  );
+
   if (lanDisabledMessage) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-stone-50 p-4">
@@ -567,6 +591,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
+                if (!confirmDiscardUnsavedChanges()) return;
                 chapterInitSlugRef.current = null;
                 setSelectedSlug(null);
                 void refreshLibrary();
@@ -618,12 +643,7 @@ export function App() {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => {
-                    if (t.id === "reader") {
-                      setSkipReaderRestore(false);
-                    }
-                    setActiveTab(t.id);
-                  }}
+                  onClick={() => handleSwitchStudioTab(t.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
                       ? shellPalette.activeTab
@@ -682,8 +702,9 @@ export function App() {
             readingLeading={readingLeading}
             onReadingLeadingChange={handleReadingLeadingChange}
             onChapterEdited={() => void refreshOverview(selectedSlug)}
-            onOpenBriefing={() => setActiveTab("memory")}
-            onOpenBible={() => setActiveTab("bible")}
+            onOpenBriefing={() => handleSwitchStudioTab("memory")}
+            onOpenBible={() => handleSwitchStudioTab("bible")}
+            onUnsavedChangesChange={setHasUnsavedChanges}
           />
         </ErrorBoundary>
       ) : isOffline ? (
@@ -728,6 +749,7 @@ export function App() {
           <BibleEditorView
             slug={selectedSlug}
             onSaved={() => void refreshOverview(selectedSlug)}
+            onUnsavedChangesChange={setHasUnsavedChanges}
           />
         </ErrorBoundary>
       ) : (
@@ -758,12 +780,7 @@ export function App() {
             <button
               key={t.id}
               type="button"
-              onClick={() => {
-                if (t.id === "reader") {
-                  setSkipReaderRestore(false);
-                }
-                setActiveTab(t.id);
-              }}
+              onClick={() => handleSwitchStudioTab(t.id)}
               className={`flex flex-col items-center gap-0.5 rounded-lg px-3 py-1 text-[11px] font-medium transition ${
                 active ? shellPalette.accentText : shellPalette.muted
               }`}

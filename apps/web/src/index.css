@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-studio-theme="dark"], [data-studio-theme="dark"] *));
 
 @layer base {
   :root {
@@ -145,6 +146,10 @@
   color: #065f46;
 }
 
+[data-studio-theme="dark"] .cm-inline-diff-title {
+  color: #6ee7b7;
+}
+
 .cm-inline-diff-actions {
   display: flex;
   align-items: center;
@@ -179,6 +184,12 @@
   background-color: rgba(244, 63, 94, 0.12);
   border-color: rgba(244, 63, 94, 0.35);
   color: #be123c;
+}
+
+[data-studio-theme="dark"] .cm-inline-diff-btn-reject {
+  background-color: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.4);
+  color: #fda4af;
 }
 
 .cm-inline-diff-btn-reject:hover:not(:disabled) {
@@ -226,6 +237,12 @@
   line-height: 1.6;
   vertical-align: middle;
   cursor: pointer;
+}
+
+[data-studio-theme="dark"] .cm-ghost-hint {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.45);
+  background-color: rgba(245, 158, 11, 0.18);
 }
 
 .cm-search-match {

@@ -381,11 +381,15 @@ export const NovelCodeMirrorEditor = forwardRef<
         keymap.of([
           {
             key: "Tab",
-            run: () => acceptGhostRef.current(),
+            run: (view) => {
+              if (view.composing) return false;
+              return acceptGhostRef.current();
+            },
           },
           {
             key: "Alt-\\",
-            run: () => {
+            run: (view) => {
+              if (view.composing) return false;
               void triggerGhostRef.current();
               return true;
             },
@@ -412,6 +416,13 @@ export const NovelCodeMirrorEditor = forwardRef<
             },
           },
           {
+            key: "Mod-Alt-f",
+            run: () => {
+              openFindRef.current(true);
+              return true;
+            },
+          },
+          {
             key: "Mod-k",
             run: () => {
               openCmdKRef.current();
@@ -421,6 +432,7 @@ export const NovelCodeMirrorEditor = forwardRef<
           {
             key: "Escape",
             run: (view) => {
+              if (view.composing) return false;
               if (ghostStateRef.current) {
                 ghostStateRef.current = null;
                 view.dispatch({ effects: setGhostTextEffect.of(null) });
@@ -435,8 +447,19 @@ export const NovelCodeMirrorEditor = forwardRef<
           ...defaultKeymap,
           ...historyKeymap,
         ]),
+        EditorView.domEventHandlers({
+          compositionend: (_event, view) => {
+            // Flush latest document text once CJK IME composition finishes
+            window.queueMicrotask(() => {
+              if (!view.composing) {
+                onChangeRef.current(view.state.doc.toString());
+              }
+            });
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !update.view.composing) {
             onChangeRef.current(update.state.doc.toString());
           }
         }),
@@ -476,7 +499,7 @@ export const NovelCodeMirrorEditor = forwardRef<
   // Push 0-token StyleLinter + ConsistencyChecker diagnostics into CodeMirror squigglies
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || view.composing) return;
     const docText = view.state.doc.toString();
     const cmDiagnostics: Diagnostic[] = diagnostics.map((item) => {
       const { from, to } = locateDiagnosticRange(docText, item);

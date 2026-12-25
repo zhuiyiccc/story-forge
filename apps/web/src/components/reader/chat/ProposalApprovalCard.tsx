@@ -115,7 +115,7 @@ export function ProposalApprovalCard({
                   <span className="font-semibold">标题变更：</span>
                   <span className="line-through opacity-65">{proposal.payload.beforeTitle}</span>
                   {" → "}
-                  <span className="font-semibold text-emerald-700">
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
                     {proposal.payload.afterTitle}
                   </span>
                 </div>
@@ -143,7 +143,7 @@ export function ProposalApprovalCard({
                             className="h-3.5 w-3.5 rounded accent-amber-600"
                           />
                         )}
-                        <span className="font-mono text-[10px] text-amber-700">
+                        <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
                           P{hunk.paragraphStart + 1}
                           {hunk.paragraphEnd > hunk.paragraphStart
                             ? `–P${hunk.paragraphEnd + 1}`
@@ -170,14 +170,14 @@ export function ProposalApprovalCard({
                         ) : sp.kind === "del" ? (
                           <del
                             key={idx}
-                            className="rounded bg-rose-500/20 px-0.5 text-rose-700 line-through"
+                            className="rounded bg-rose-500/20 px-0.5 text-rose-700 line-through dark:text-rose-300"
                           >
                             {sp.text}
                           </del>
                         ) : (
                           <ins
                             key={idx}
-                            className="rounded bg-emerald-500/20 px-0.5 text-emerald-800 no-underline"
+                            className="rounded bg-emerald-500/20 px-0.5 text-emerald-800 no-underline dark:text-emerald-300"
                           >
                             {sp.text}
                           </ins>
@@ -196,7 +196,7 @@ export function ProposalApprovalCard({
                   className={`space-y-1.5 rounded-xl border p-2 ${palette.border} ${palette.bg}`}
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-bold text-amber-800">
+                    <span className="font-bold text-amber-800 dark:text-amber-300">
                       第 {chEdit.chapterNumber} 章《{chEdit.afterTitle}》（{chEdit.hunks.length} 处）
                     </span>
                     {onInspectInEditor && (
@@ -218,7 +218,7 @@ export function ProposalApprovalCard({
                   {chEdit.beforeTitle !== chEdit.afterTitle && (
                     <div className="rounded bg-amber-500/5 px-2 py-1 text-[10px]">
                       标题：<span className="line-through opacity-65">{chEdit.beforeTitle}</span> →{" "}
-                      <span className="font-semibold text-emerald-700">{chEdit.afterTitle}</span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-300">{chEdit.afterTitle}</span>
                     </div>
                   )}
                   {chEdit.hunks.map((hunk) => {
@@ -244,7 +244,7 @@ export function ProposalApprovalCard({
                                 className="h-3.5 w-3.5 rounded accent-amber-600"
                               />
                             )}
-                            <span className="font-mono text-amber-700">
+                            <span className="font-mono text-amber-700 dark:text-amber-300">
                               P{hunk.paragraphStart + 1}
                               {hunk.paragraphEnd > hunk.paragraphStart
                                 ? `–P${hunk.paragraphEnd + 1}`

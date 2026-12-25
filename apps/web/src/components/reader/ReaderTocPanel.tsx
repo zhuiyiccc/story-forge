@@ -269,7 +269,7 @@ export function ReaderTocDesktopSidebar({
                     onClick={() => onOpenProjectDoc(kind)}
                     className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                       isActive
-                        ? "bg-amber-500/15 font-semibold text-amber-700"
+                        ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300"
                         : `${palette.text} hover:bg-stone-500/10`
                     }`}
                   >
@@ -430,10 +430,13 @@ export function ReaderTocMobileDrawer({
                   <button
                     key={kind}
                     type="button"
-                    onClick={() => onOpenProjectDoc(kind)}
+                    onClick={() => {
+                      onOpenProjectDoc(kind);
+                      onClose();
+                    }}
                     className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                       isActive
-                        ? "bg-amber-500/15 font-semibold text-amber-700"
+                        ? "bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300"
                         : `${palette.text} hover:bg-stone-500/10`
                     }`}
                   >

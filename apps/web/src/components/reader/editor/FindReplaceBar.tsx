@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { ChevronDown, ChevronUp, Replace, Search, X } from "lucide-react";
+import { isImeComposing } from "../../../utils/keyboard";
 import type { ReaderPalette } from "../readerTheme";
 
 export interface FindReplaceBarProps {
@@ -60,6 +61,7 @@ export function FindReplaceBar({
           value={query}
           onChange={(e) => onChangeQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               if (e.shiftKey) onPrevMatch();
@@ -86,7 +88,7 @@ export function FindReplaceBar({
           title="区分大小写"
           className={`rounded-md border px-1.5 py-1 font-mono text-[11px] font-semibold transition ${
             caseSensitive
-              ? "border-amber-500 bg-amber-500/20 text-amber-800"
+              ? "border-amber-500 bg-amber-500/20 text-amber-800 dark:text-amber-300"
               : `${palette.border} ${palette.muted} hover:bg-stone-500/10`
           }`}
         >
@@ -119,10 +121,10 @@ export function FindReplaceBar({
           onClick={onToggleShowReplace}
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
             showReplace
-              ? "border-amber-500 bg-amber-500/15 text-amber-800"
+              ? "border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300"
               : `${palette.border} hover:bg-stone-500/10`
           }`}
-          title="展开/收起替换栏 (⌘H / Ctrl+H)"
+          title="展开/收起替换栏 (⌘⌥F / Ctrl+H)"
         >
           <Replace className="h-3 w-3" />
           替换
@@ -145,6 +147,7 @@ export function FindReplaceBar({
             value={replaceText}
             onChange={(e) => onChangeReplaceText(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 onReplaceOne();

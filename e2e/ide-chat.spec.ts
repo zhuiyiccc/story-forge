@@ -245,4 +245,87 @@ test.describe("Novel IDE 三栏写作器与 AI 协同对话闭环", () => {
       .click();
     await expect(page.getByRole("heading", { name: /第1章 三箱轴承/ })).toBeVisible();
   });
+
+  test("防丢稿与中文输入交互：IME 组合态 Enter 不误发、Option+← 不误切章、切页拦截与本地草稿自动恢复", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
+
+    // Jump to Chapter 2 so prevCh (Chapter 1) exists for testing Alt+ArrowLeft
+    await page
+      .locator("#reader-toc-sidebar")
+      .getByRole("button", { name: /第2章/ })
+      .click();
+    await expect(page.getByRole("heading", { name: /第2章/ })).toBeVisible();
+
+    // 1. IME composition Enter in ChatComposer must NOT submit the message
+    const chatPanel = page.getByTestId("ide-chat-panel");
+    const composer = chatPanel.locator("textarea");
+    await composer.fill("正在用拼音输入半截句子");
+    await composer.evaluate((el) => {
+      const evt = new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      el.dispatchEvent(evt);
+    });
+    // Input text remains intact (not sent)
+    await expect(composer).toHaveValue("正在用拼音输入半截句子");
+
+    // 2. Alt+ArrowLeft (macOS Option+← word cursor movement) inside textarea must NOT switch to Chapter 1
+    await composer.focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(page.getByRole("heading", { name: /第2章/ })).toBeVisible();
+    await composer.fill("");
+
+    // 3. Enter manual edit -> modify prose -> switching Studio tab prompts dirty guard -> cancel editing saves recoverable draft
+    await page.getByRole("button", { name: "手改" }).click();
+    const cmContent = page.getByTestId("novel-codemirror-wrapper").locator(".cm-content");
+    await cmContent.click();
+    await page.keyboard.type("【本地防丢自动暂存测试句】");
+    await expect(cmContent).toContainText("【本地防丢自动暂存测试句】");
+
+    // Alt+ArrowLeft inside CodeMirror also must NOT switch chapters
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(cmContent).toContainText("【本地防丢自动暂存测试句】");
+
+    // Attempting to switch to "自动创作" triggers confirmation dialog; dismissing keeps us in editor
+    let dialogMessage = "";
+    page.once("dialog", async (dialog) => {
+      dialogMessage = dialog.message();
+      await dialog.dismiss();
+    });
+    await page.getByRole("button", { name: "自动创作" }).click();
+    expect(dialogMessage).toContain("未保存");
+    await expect(cmContent).toContainText("【本地防丢自动暂存测试句】");
+
+    // Cancel editing -> prose reverts cleanly, while local draft remains recoverable on next edit
+    await page.getByRole("button", { name: "取消编辑" }).click();
+    await expect(page.locator("article")).not.toContainText("【本地防丢自动暂存测试句】");
+
+    await page.getByRole("button", { name: "手改" }).click();
+    const recoveryBanner = page.getByTestId("draft-recovery-banner");
+    await expect(recoveryBanner).toBeVisible();
+    await recoveryBanner.getByRole("button", { name: "恢复草稿" }).click();
+    await expect(cmContent).toContainText("【本地防丢自动暂存测试句】");
+
+    // Cancel again and explicitly discard draft so localStorage stays clean
+    await page.getByRole("button", { name: "取消编辑" }).click();
+    await page.getByRole("button", { name: "手改" }).click();
+    await expect(recoveryBanner).toBeVisible();
+    await recoveryBanner.getByRole("button", { name: "丢弃草稿" }).click();
+    await expect(recoveryBanner).toHaveCount(0);
+    await page.getByRole("button", { name: "取消编辑" }).click();
+
+    // Restore reading progress to Chapter 1
+    await page
+      .locator("#reader-toc-sidebar")
+      .getByRole("button", { name: /第1章\s*三箱轴承/ })
+      .click();
+    await expect(page.getByRole("heading", { name: /第1章 三箱轴承/ })).toBeVisible();
+  });
 });

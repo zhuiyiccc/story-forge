@@ -119,6 +119,7 @@ export const ChatProposalPayloadSchema = z.discriminatedUnion("target", [
     entityType: z.enum(["character", "foreshadowing", "canonical_fact", "director_note"]),
     operation: z.enum(["upsert", "delete"]),
     entityLabel: z.string(),
+    entityId: z.string().optional(),
     beforeJson: z.string(),
     afterJson: z.string(),
   }),

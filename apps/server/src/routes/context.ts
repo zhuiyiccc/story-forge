@@ -8,6 +8,7 @@ import {
   FileSystemNovelRepository,
   type LLMGateway,
   type NovelConfig,
+  type RunState,
 } from "@story-forge/core";
 import type { JobManager } from "../job-manager.js";
 import type { GlobalSettingsStore } from "../settings-store.js";
@@ -189,6 +190,49 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
+export function createKeyedAsyncMutex(): <T>(key: string, fn: () => Promise<T>) => Promise<T> {
+  const locks = new Map<string, Promise<void>>();
+  return async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => gate);
+    locks.set(key, chained);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (locks.get(key) === chained) {
+        locks.delete(key);
+      }
+    }
+  };
+}
+
+export function mergeIncrementalUsage(
+  latestUsage: RunState["usage"],
+  beforeCallUsage: RunState["usage"],
+  afterCallUsage: RunState["usage"],
+): RunState["usage"] {
+  return {
+    totalPromptTokens:
+      latestUsage.totalPromptTokens +
+      Math.max(0, afterCallUsage.totalPromptTokens - beforeCallUsage.totalPromptTokens),
+    totalCacheHitTokens:
+      latestUsage.totalCacheHitTokens +
+      Math.max(0, afterCallUsage.totalCacheHitTokens - beforeCallUsage.totalCacheHitTokens),
+    totalCompletionTokens:
+      latestUsage.totalCompletionTokens +
+      Math.max(0, afterCallUsage.totalCompletionTokens - beforeCallUsage.totalCompletionTokens),
+    estimatedCostUsd:
+      latestUsage.estimatedCostUsd +
+      Math.max(0, afterCallUsage.estimatedCostUsd - beforeCallUsage.estimatedCostUsd),
+  };
+}
+
 export interface ServerRouteContext {
   options: ServerAppOptions;
   env: Record<string, string | undefined>;
@@ -214,7 +258,14 @@ export interface ServerRouteContext {
   assertHostPathAllowed: (
     rawPath: string,
   ) => { ok: true; resolved: string } | { ok: false; status: 400 | 403; error: string };
+  isNovelBusy: (slug: string) => boolean;
   withMediaLock: <T>(slug: string, fn: () => Promise<T>) => Promise<T>;
+  withNovelLock: <T>(slug: string, fn: () => Promise<T>) => Promise<T>;
+  withChatSessionLock: <T>(
+    slug: string,
+    sessionId: string,
+    fn: () => Promise<T>,
+  ) => Promise<T>;
   countNovelsInDir: (dir: string) => Promise<number>;
   readWebBuildMeta: () => Promise<{ buildId?: string; builtAt?: string }>;
   getRepo: (slug: string) => FileSystemNovelRepository;

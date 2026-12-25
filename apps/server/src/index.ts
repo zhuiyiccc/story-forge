@@ -1,10 +1,9 @@
-import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { serve, type ServerType } from "@hono/node-server";
-import { createServerApp } from "./app.js";
+import { createRebindableServerController, createServerApp } from "./app.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
@@ -19,18 +18,6 @@ const initialHost = process.env.HOST ?? (initialLanEnabled ? "0.0.0.0" : "127.0.
 const novelsRootDir = path.resolve(process.env.NOVELS_DIR ?? path.join(repoRoot, "novels"));
 const webDistDir = path.resolve(process.env.WEB_DIST_DIR ?? path.join(repoRoot, "apps", "web", "dist"));
 
-let activeServer: ServerType | null = null;
-let rebindChain: Promise<void> = Promise.resolve();
-
-function closeServer(srv: ServerType | null): Promise<void> {
-  if (!srv) return Promise.resolve();
-  return new Promise((resolve) => {
-    const httpSrv = srv as unknown as Partial<Server>;
-    httpSrv.closeAllConnections?.();
-    srv.close(() => resolve());
-  });
-}
-
 function listenOn(appFetch: typeof app.fetch, hostname: string, targetPort: number): Promise<ServerType> {
   return new Promise((resolve, reject) => {
     const srv = serve({ fetch: appFetch, port: targetPort, hostname }, () => {
@@ -40,6 +27,11 @@ function listenOn(appFetch: typeof app.fetch, hostname: string, targetPort: numb
   });
 }
 
+const serverController = createRebindableServerController<ServerType>({
+  initialHostname: initialHost,
+  listen: (hostname) => listenOn(app.fetch, hostname, port),
+});
+
 const app = createServerApp({
   novelsRootDir,
   webDistDir,
@@ -48,17 +40,10 @@ const app = createServerApp({
   lanEnabled: initialLanEnabled,
   onLanModeChange: async (enabled) => {
     const targetHost = enabled ? "0.0.0.0" : "127.0.0.1";
-    const task = rebindChain.then(async () => {
-      const prev = activeServer;
-      activeServer = null;
-      await closeServer(prev);
-      activeServer = await listenOn(app.fetch, targetHost, port);
-      console.log(
-        `[Story Forge Server] 局域网手机追更已${enabled ? `开启 (${targetHost}:${port})` : `关闭，仅限本机 (${targetHost}:${port})`}`,
-      );
-    });
-    rebindChain = task.catch(() => {});
-    return task;
+    await serverController.rebind(targetHost);
+    console.log(
+      `[Story Forge Server] 局域网手机追更已${enabled ? `开启 (${targetHost}:${port})` : `关闭，仅限本机 (${targetHost}:${port})`}`,
+    );
   },
 });
 
@@ -75,8 +60,7 @@ function getLanAddresses(): string[] {
   return addrs;
 }
 
-void listenOn(app.fetch, initialHost, port).then((srv) => {
-  activeServer = srv;
+void serverController.rebind(initialHost).then(() => {
   console.log("\n📚 Story Forge 跨端创作与追更引擎服务已启动");
   console.log(`   本机安全访问：http://127.0.0.1:${port}`);
   if (initialLanEnabled) {
@@ -90,7 +74,7 @@ void listenOn(app.fetch, initialHost, port).then((srv) => {
 });
 
 const gracefulShutdown = () => {
-  void closeServer(activeServer).finally(() => process.exit(0));
+  void serverController.shutdown().finally(() => process.exit(0));
 };
 process.on("SIGINT", gracefulShutdown);
 process.on("SIGTERM", gracefulShutdown);

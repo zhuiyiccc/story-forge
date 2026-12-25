@@ -193,10 +193,12 @@ export async function runExtractAndCommitStage(params: {
     await archiveCompletedVolumeIfNeeded({ repo, gateway, emit }, config, volumeNumber);
   }
 
-  // Mark any chapter-scoped director notes as consumed once committed
+  // Mark any chapter-scoped director notes as consumed once committed.
+  // Re-read from disk right before writing so notes added concurrently during generation are never lost.
   if (appliedChapterNoteIds.length > 0) {
     const consumedSet = new Set(appliedChapterNoteIds);
-    const updatedNotes = directorNotes.map((n) =>
+    const latestNotes = await repo.readDirectorNotes();
+    const updatedNotes = latestNotes.map((n) =>
       consumedSet.has(n.id)
         ? { ...n, status: "consumed" as const, consumedAtChapter: chapterNumber }
         : n,

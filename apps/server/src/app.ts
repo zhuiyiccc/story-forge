@@ -26,6 +26,10 @@ export {
   type ImportedNovelResult,
 } from "./folder-importer.js";
 export {
+  createRebindableServerController,
+  type RebindableServerController,
+} from "./lan-rebind.js";
+export {
   BUILTIN_IMAGE_PRESETS,
   ImageSettingsSchema,
   buildDefaultCoverPrompt,
@@ -73,6 +77,7 @@ import {
   InvalidSlugError,
   ReadingProgressSchema,
   SLUG_REGEX,
+  createKeyedAsyncMutex,
   exists,
   getContentType,
   getLanIpv4Addresses,
@@ -110,26 +115,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
   const settingsStore = new GlobalSettingsStore(settingsFilePath, options.envFilePath, env);
   const speechAudioCache = new SpeechAudioCache();
   const extendingSlugs = new Set<string>();
-  const mediaManifestLocks = new Map<string, Promise<void>>();
-
-  const withMediaLock = async <T>(slug: string, fn: () => Promise<T>): Promise<T> => {
-    const prev = mediaManifestLocks.get(slug) ?? Promise.resolve();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const chained = prev.then(() => gate);
-    mediaManifestLocks.set(slug, chained);
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (mediaManifestLocks.get(slug) === chained) {
-        mediaManifestLocks.delete(slug);
-      }
-    }
-  };
+  const withMediaLock = createKeyedAsyncMutex();
+  const withNovelLock = createKeyedAsyncMutex();
+  const withChatSessionLockByKey = createKeyedAsyncMutex();
+  const withChatSessionLock = <T>(
+    slug: string,
+    sessionId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> => withChatSessionLockByKey(`${slug}:${sessionId}`, fn);
+  const isNovelBusy = (slug: string): boolean =>
+    jobs.isRunning(slug) || extendingSlugs.has(slug);
 
   const savedNovelsDir = settingsStore.getSavedNovelsRootDirSync();
   let activeNovelsRootDir =
@@ -499,7 +494,10 @@ export function createServerApp(options: ServerAppOptions): Hono {
     hasValidLanSession,
     isLoopbackClient,
     assertHostPathAllowed,
+    isNovelBusy,
     withMediaLock,
+    withNovelLock,
+    withChatSessionLock,
     countNovelsInDir,
     readWebBuildMeta,
     getRepo,

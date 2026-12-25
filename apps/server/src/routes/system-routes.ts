@@ -383,8 +383,8 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
 
   app.put("/api/settings/library", async (c) => {
     const activeJobs = jobs.listSnapshots().filter((j) => j.status === "running");
-    if (activeJobs.length > 0) {
-      return c.json({ error: "当前有写作任务正在运行，请先停止任务后再切换书库目录。" }, 409);
+    if (activeJobs.length > 0 || ctx.extendingSlugs.size > 0) {
+      return c.json({ error: "当前有写作或扩容任务正在运行，请先停止任务后再切换书库目录。" }, 409);
     }
 
     const parsed = SaveLibraryDirBodySchema.safeParse(await c.req.json());
@@ -495,6 +495,8 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
       if (nextEnabled !== currentEnabled) {
         await options.onLanModeChange?.(nextEnabled);
         ctx.setLanSharingEnabled(nextEnabled);
+        // Hint HTTP client to release the pre-rebind socket cleanly after receiving this JSON response
+        c.header("Connection", "close");
       }
       if (shouldRotate) {
         ctx.rotateLanPairingCredentials();

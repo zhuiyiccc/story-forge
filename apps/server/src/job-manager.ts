@@ -86,6 +86,19 @@ export class JobManager {
     }
   }
 
+  deleteNovel(slug: string): void {
+    const state = this.jobs.get(slug);
+    if (state) {
+      if (state.snapshot.status === "running") {
+        state.controller.abort();
+        state.forceController.abort();
+      }
+      state.subscribers.clear();
+      this.jobs.delete(slug);
+    }
+    this.slugNextSeq.delete(slug);
+  }
+
   getSnapshot(slug: string): NovelJobSnapshot | null {
     const state = this.jobs.get(slug);
     return state ? cloneSnapshot(state.snapshot) : null;

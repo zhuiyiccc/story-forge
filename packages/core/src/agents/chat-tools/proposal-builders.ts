@@ -18,6 +18,49 @@ import type { NovelRepository } from "../../storage/novel-repository.js";
 import { splitParagraphs } from "../../quality/text-utils.js";
 import { makeChatToolId, type ExecuteChatToolResult } from "./read-handlers.js";
 
+function normalizeParagraphSequence(paras: readonly string[]): string {
+  return paras
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function locateMatchingParagraphRange(
+  paragraphs: readonly string[],
+  expectedParas: readonly string[],
+  hintStart: number,
+): { start: number; end: number } | null {
+  if (expectedParas.length === 0 || paragraphs.length < expectedParas.length) {
+    return null;
+  }
+  const expectedNorm = normalizeParagraphSequence(expectedParas);
+  if (!expectedNorm) return null;
+
+  const spanLen = expectedParas.length;
+  // Fast path: check exact hinted position first
+  if (hintStart >= 0 && hintStart + spanLen <= paragraphs.length) {
+    const sliceNorm = normalizeParagraphSequence(
+      paragraphs.slice(hintStart, hintStart + spanLen),
+    );
+    if (sliceNorm === expectedNorm) {
+      return { start: hintStart, end: hintStart + spanLen - 1 };
+    }
+  }
+
+  // Fallback: relocate to nearest matching contiguous paragraph sequence (handles prior hunk insertions/deletions)
+  let bestMatch: { start: number; end: number; distance: number } | null = null;
+  for (let i = 0; i <= paragraphs.length - spanLen; i++) {
+    const sliceNorm = normalizeParagraphSequence(paragraphs.slice(i, i + spanLen));
+    if (sliceNorm === expectedNorm) {
+      const distance = Math.abs(i - hintStart);
+      if (!bestMatch || distance < bestMatch.distance) {
+        bestMatch = { start: i, end: i + spanLen - 1, distance };
+      }
+    }
+  }
+  return bestMatch ? { start: bestMatch.start, end: bestMatch.end } : null;
+}
+
 export function applyChapterHunks(
   beforeBody: string,
   hunks: ChapterEditHunk[],
@@ -28,19 +71,61 @@ export function applyChapterHunks(
   if (activeHunks.length === 0) return beforeBody;
 
   const paragraphs = splitParagraphs(beforeBody);
-  // Sort descending by paragraphStart so earlier splices don't shift indices of remaining hunks
-  const sorted = [...activeHunks].sort((a, b) => {
-    if (b.paragraphStart !== a.paragraphStart) return b.paragraphStart - a.paragraphStart;
-    return b.paragraphEnd - a.paragraphEnd;
+
+  // Resolve and validate actual target positions against `beforeText` before splicing
+  const resolved = activeHunks.map((hunk) => {
+    const expectedParas = splitParagraphs(hunk.beforeText);
+    if (hunk.mode === "insert_after") {
+      if (paragraphs.length === 0) {
+        return { hunk, start: 0, end: -1 };
+      }
+      if (expectedParas.length > 0) {
+        const matched = locateMatchingParagraphRange(paragraphs, expectedParas, hunk.paragraphStart);
+        if (matched) {
+          return { hunk, start: matched.start, end: matched.end };
+        }
+      }
+      const clampedEnd = Math.min(paragraphs.length - 1, Math.max(-1, hunk.paragraphEnd));
+      return { hunk, start: Math.max(0, clampedEnd), end: clampedEnd };
+    }
+
+    if (paragraphs.length === 0) {
+      if (expectedParas.length > 0) {
+        throw new Error(
+          `第 ${hunk.paragraphStart + 1} 段原文已发生变更（当前正文为空），请基于最新正文重新生成修改提案。`,
+        );
+      }
+      return { hunk, start: 0, end: -1 };
+    }
+
+    if (expectedParas.length > 0) {
+      const matched = locateMatchingParagraphRange(paragraphs, expectedParas, hunk.paragraphStart);
+      if (!matched) {
+        throw new Error(
+          `第 ${hunk.paragraphStart + 1} 段原文已发生变更，与该提案基线冲突，请基于最新正文重新生成修改提案。`,
+        );
+      }
+      return { hunk, start: matched.start, end: matched.end };
+    }
+
+    const start = Math.max(0, Math.min(hunk.paragraphStart, paragraphs.length - 1));
+    const end = Math.max(start, Math.min(hunk.paragraphEnd, paragraphs.length - 1));
+    return { hunk, start, end };
   });
 
-  for (const hunk of sorted) {
+  // Sort descending by resolved start index so earlier splices don't shift indices of remaining hunks
+  const sorted = [...resolved].sort((a, b) => {
+    if (b.start !== a.start) return b.start - a.start;
+    return b.end - a.end;
+  });
+
+  for (const { hunk, start, end } of sorted) {
     const newParas = splitParagraphs(hunk.afterText);
     if (hunk.mode === "insert_after") {
       if (paragraphs.length === 0) {
         paragraphs.push(...newParas);
       } else {
-        const insertAt = Math.min(paragraphs.length, Math.max(0, hunk.paragraphEnd + 1));
+        const insertAt = Math.min(paragraphs.length, Math.max(0, end + 1));
         paragraphs.splice(insertAt, 0, ...newParas);
       }
       continue;
@@ -53,9 +138,7 @@ export function applyChapterHunks(
       continue;
     }
 
-    const start = Math.max(0, Math.min(hunk.paragraphStart, paragraphs.length - 1));
-    const end = Math.max(start, Math.min(hunk.paragraphEnd, paragraphs.length - 1));
-    const deleteCount = end - start + 1;
+    const deleteCount = Math.max(1, end - start + 1);
     if (hunk.mode === "delete") {
       paragraphs.splice(start, deleteCount);
     } else {
@@ -83,32 +166,37 @@ async function buildMemoryUpdateProposal(
 
   if (entityType === "character") {
     const list = await repo.readCharacters();
-    const beforeJson = JSON.stringify(list, null, 2);
     const targetId = String(data.id ?? "").trim();
     const targetName = String(data.name ?? "").trim();
     const idx = list.findIndex(
       (c) => (targetId && c.id === targetId) || (targetName && c.name === targetName),
     );
-    const nextList = [...list];
+    const existingItem = idx >= 0 ? list[idx]! : null;
+    const beforeJson = existingItem ? JSON.stringify(existingItem, null, 2) : "";
+    let resolvedId = existingItem?.id ?? targetId;
+    let afterJson = "";
     let label = targetName || targetId || "角色";
     if (operation === "delete") {
-      if (idx < 0) {
+      if (!existingItem) {
         return { ok: false, resultText: `未找到待删除角色「${label}」。`, resultSummary: "未找到角色" };
       }
-      label = nextList[idx]!.name;
-      nextList.splice(idx, 1);
+      label = existingItem.name;
+      resolvedId = existingItem.id;
+      afterJson = JSON.stringify({ deleted: true, id: resolvedId, name: label }, null, 2);
     } else {
       const base: Partial<CharacterState> =
-        idx >= 0
-          ? nextList[idx]!
-          : {
-              id: targetId || makeChatToolId("char"),
-              name: targetName || "未命名角色",
-              role: "supporting",
-              status: "alive",
-              location: "未知",
-              lastAppearedChapter: 1,
-            };
+        existingItem ?? {
+          id: targetId || makeChatToolId("char"),
+          name: targetName || "未命名角色",
+          role: "supporting",
+          status: "alive",
+          location: "未知",
+          personalityCore: "待补充性格特征",
+          speechStyle: "自然平实",
+          voiceSamples: ["先看看情况再说。"],
+          currentGoal: "推进当前行动",
+          lastAppearedChapter: 1,
+        };
       const parsed = CharacterStateSchema.safeParse({ ...base, ...data });
       if (!parsed.success) {
         return {
@@ -118,8 +206,8 @@ async function buildMemoryUpdateProposal(
         };
       }
       label = parsed.data.name;
-      if (idx >= 0) nextList[idx] = parsed.data;
-      else nextList.push(parsed.data);
+      resolvedId = parsed.data.id;
+      afterJson = JSON.stringify(parsed.data, null, 2);
     }
     const proposal: ChatProposal = {
       id: makeChatToolId("prop"),
@@ -130,8 +218,9 @@ async function buildMemoryUpdateProposal(
         entityType: "character",
         operation,
         entityLabel: label,
+        entityId: resolvedId,
         beforeJson,
-        afterJson: JSON.stringify(nextList, null, 2),
+        afterJson,
       },
       createdAt: new Date().toISOString(),
     };
@@ -145,30 +234,33 @@ async function buildMemoryUpdateProposal(
 
   if (entityType === "foreshadowing") {
     const list = await repo.readForeshadowing();
-    const beforeJson = JSON.stringify(list, null, 2);
     const targetId = String(data.id ?? "").trim();
     const idx = targetId ? list.findIndex((f) => f.id === targetId) : -1;
-    const nextList = [...list];
+    const existingItem = idx >= 0 ? list[idx]! : null;
+    const beforeJson = existingItem ? JSON.stringify(existingItem, null, 2) : "";
+    let resolvedId = existingItem?.id ?? targetId;
+    let afterJson = "";
     let label = String(data.summary ?? data.clue ?? targetId ?? "伏笔").slice(0, 24);
     if (operation === "delete") {
-      if (idx < 0) return { ok: false, resultText: "未找到待删除伏笔。", resultSummary: "未找到伏笔" };
-      label = nextList[idx]!.summary.slice(0, 24);
-      nextList.splice(idx, 1);
+      if (!existingItem) return { ok: false, resultText: "未找到待删除伏笔。", resultSummary: "未找到伏笔" };
+      label = existingItem.summary.slice(0, 24);
+      resolvedId = existingItem.id;
+      afterJson = JSON.stringify({ deleted: true, id: resolvedId, summary: label }, null, 2);
     } else {
+      const fallbackSummary = String(data.summary ?? data.clue ?? "新增伏笔").trim() || "新增伏笔";
       const base: Partial<ForeshadowingItem> =
-        idx >= 0
-          ? nextList[idx]!
-          : {
-              id: targetId || makeChatToolId("fs"),
-              plantedChapter: Number(data.plantedChapter ?? data.introducedChapter) || 1,
-              summary: String(data.summary ?? data.clue ?? "新增伏笔"),
-              clues: Array.isArray(data.clues)
-                ? data.clues.map(String)
-                : data.clue
-                  ? [String(data.clue)]
-                  : [],
-              status: "open",
-            };
+        existingItem ?? {
+          id: targetId || makeChatToolId("fs"),
+          plantedChapter: Number(data.plantedChapter ?? data.introducedChapter) || 1,
+          summary: fallbackSummary,
+          clues:
+            Array.isArray(data.clues) && data.clues.length > 0
+              ? data.clues.map(String)
+              : data.clue
+                ? [String(data.clue)]
+                : [fallbackSummary],
+          status: "open",
+        };
       const parsed = ForeshadowingItemSchema.safeParse({ ...base, ...data });
       if (!parsed.success) {
         return {
@@ -178,8 +270,8 @@ async function buildMemoryUpdateProposal(
         };
       }
       label = parsed.data.summary.slice(0, 24);
-      if (idx >= 0) nextList[idx] = parsed.data;
-      else nextList.push(parsed.data);
+      resolvedId = parsed.data.id;
+      afterJson = JSON.stringify(parsed.data, null, 2);
     }
     const proposal: ChatProposal = {
       id: makeChatToolId("prop"),
@@ -190,8 +282,9 @@ async function buildMemoryUpdateProposal(
         entityType: "foreshadowing",
         operation,
         entityLabel: label,
+        entityId: resolvedId,
         beforeJson,
-        afterJson: JSON.stringify(nextList, null, 2),
+        afterJson,
       },
       createdAt: new Date().toISOString(),
     };
@@ -205,27 +298,28 @@ async function buildMemoryUpdateProposal(
 
   if (entityType === "canonical_fact") {
     const list = await repo.readCanonicalFacts();
-    const beforeJson = JSON.stringify(list, null, 2);
     const targetId = String(data.id ?? "").trim();
     const idx = targetId ? list.findIndex((f) => f.id === targetId) : -1;
-    const nextList = [...list];
+    const existingItem = idx >= 0 ? list[idx]! : null;
+    const beforeJson = existingItem ? JSON.stringify(existingItem, null, 2) : "";
+    let resolvedId = existingItem?.id ?? targetId;
+    let afterJson = "";
     let label = String(data.fact ?? targetId ?? "硬事实").slice(0, 24);
     if (operation === "delete") {
-      if (idx < 0) return { ok: false, resultText: "未找到待删除硬事实。", resultSummary: "未找到硬事实" };
-      label = nextList[idx]!.fact.slice(0, 24);
-      nextList.splice(idx, 1);
+      if (!existingItem) return { ok: false, resultText: "未找到待删除硬事实。", resultSummary: "未找到硬事实" };
+      label = existingItem.fact.slice(0, 24);
+      resolvedId = existingItem.id;
+      afterJson = JSON.stringify({ deleted: true, id: resolvedId, fact: label }, null, 2);
     } else {
       const base: Partial<CanonicalFact> =
-        idx >= 0
-          ? nextList[idx]!
-          : {
-              id: targetId || makeChatToolId("fact"),
-              category: "rule",
-              sourceChapter: Number(data.sourceChapter) || 1,
-              status: "active",
-              entities: [],
-              pinned: false,
-            };
+        existingItem ?? {
+          id: targetId || makeChatToolId("fact"),
+          category: "rule",
+          sourceChapter: Number(data.sourceChapter) || 1,
+          status: "active",
+          entities: [],
+          pinned: false,
+        };
       const parsed = CanonicalFactSchema.safeParse({ ...base, ...data });
       if (!parsed.success) {
         return {
@@ -235,8 +329,8 @@ async function buildMemoryUpdateProposal(
         };
       }
       label = parsed.data.fact.slice(0, 24);
-      if (idx >= 0) nextList[idx] = parsed.data;
-      else nextList.push(parsed.data);
+      resolvedId = parsed.data.id;
+      afterJson = JSON.stringify(parsed.data, null, 2);
     }
     const proposal: ChatProposal = {
       id: makeChatToolId("prop"),
@@ -247,8 +341,9 @@ async function buildMemoryUpdateProposal(
         entityType: "canonical_fact",
         operation,
         entityLabel: label,
+        entityId: resolvedId,
         beforeJson,
-        afterJson: JSON.stringify(nextList, null, 2),
+        afterJson,
       },
       createdAt: new Date().toISOString(),
     };
@@ -262,26 +357,27 @@ async function buildMemoryUpdateProposal(
 
   // director_note
   const notes = await repo.readDirectorNotes();
-  const beforeJson = JSON.stringify(notes, null, 2);
   const targetId = String(data.id ?? "").trim();
   const idx = targetId ? notes.findIndex((n) => n.id === targetId) : -1;
-  const nextNotes = [...notes];
+  const existingNote = idx >= 0 ? notes[idx]! : null;
+  const beforeJson = existingNote ? JSON.stringify(existingNote, null, 2) : "";
+  let resolvedId = existingNote?.id ?? targetId;
+  let afterJson = "";
   let label = String(data.content ?? data.instruction ?? targetId ?? "导演指令").slice(0, 24);
   if (operation === "delete") {
-    if (idx < 0) return { ok: false, resultText: "未找到待删除导演指令。", resultSummary: "未找到导演指令" };
-    label = nextNotes[idx]!.content.slice(0, 24);
-    nextNotes.splice(idx, 1);
+    if (!existingNote) return { ok: false, resultText: "未找到待删除导演指令。", resultSummary: "未找到导演指令" };
+    label = existingNote.content.slice(0, 24);
+    resolvedId = existingNote.id;
+    afterJson = JSON.stringify({ deleted: true, id: resolvedId, content: label }, null, 2);
   } else {
     const base: Partial<DirectorNote> =
-      idx >= 0
-        ? nextNotes[idx]!
-        : {
-            id: targetId || makeChatToolId("dir"),
-            scope: "global",
-            content: String(data.content ?? data.instruction ?? ""),
-            status: "active",
-            createdAt: new Date().toISOString(),
-          };
+      existingNote ?? {
+        id: targetId || makeChatToolId("dir"),
+        scope: "global",
+        content: String(data.content ?? data.instruction ?? ""),
+        status: "active",
+        createdAt: new Date().toISOString(),
+      };
     const parsed = DirectorNoteSchema.safeParse({ ...base, ...data });
     if (!parsed.success) {
       return {
@@ -291,8 +387,8 @@ async function buildMemoryUpdateProposal(
       };
     }
     label = parsed.data.content.slice(0, 24);
-    if (idx >= 0) nextNotes[idx] = parsed.data;
-    else nextNotes.push(parsed.data);
+    resolvedId = parsed.data.id;
+    afterJson = JSON.stringify(parsed.data, null, 2);
   }
   const proposal: ChatProposal = {
     id: makeChatToolId("prop"),
@@ -303,8 +399,9 @@ async function buildMemoryUpdateProposal(
       entityType: "director_note",
       operation,
       entityLabel: label,
+      entityId: resolvedId,
       beforeJson,
-      afterJson: JSON.stringify(nextNotes, null, 2),
+      afterJson,
     },
     createdAt: new Date().toISOString(),
   };

@@ -177,8 +177,8 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   // 9a-3. Save Foreshadowing Ledger
   app.put("/api/novels/:slug/foreshadowing", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改伏笔追踪" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改伏笔追踪" }, 409);
     }
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const parsed = z
@@ -187,27 +187,37 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     if (!parsed.success) {
       return c.json({ error: "伏笔追踪校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await repo.writeForeshadowing(parsed.data.foreshadowing);
-    return c.json({ ok: true, foreshadowing: parsed.data.foreshadowing });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改伏笔追踪" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await repo.writeForeshadowing(parsed.data.foreshadowing);
+      return c.json({ ok: true, foreshadowing: parsed.data.foreshadowing });
+    });
   });
 
   // 9a-4. Save Timeline State
   app.put("/api/novels/:slug/timeline", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改时间线" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改时间线" }, 409);
     }
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const parsed = TimelineStateSchema.safeParse(raw?.timeline ?? raw);
     if (!parsed.success) {
       return c.json({ error: "时间线校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await repo.writeTimeline(parsed.data);
-    return c.json({ ok: true, timeline: parsed.data });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改时间线" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await repo.writeTimeline(parsed.data);
+      return c.json({ ok: true, timeline: parsed.data });
+    });
   });
 
   // 9a-4b. Update a chapter's Previously-On summary (summary, keyEvents, unresolvedThreads, endingState)
@@ -217,46 +227,51 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     if (!Number.isInteger(num) || num < 1) {
       return c.json({ error: "无效章节号" }, 400);
     }
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再编辑前情摘要" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再编辑前情摘要" }, 409);
     }
     const parsed = UpdateChapterSummaryBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json({ error: "前情摘要校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再编辑前情摘要" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const summaries = await repo.readChapterSummaries();
-    const idx = summaries.findIndex((s) => s.chapterNumber === num);
-    if (idx < 0) {
-      return c.json({ error: `第 ${num} 章摘要不存在` }, 404);
-    }
+      const summaries = await repo.readChapterSummaries();
+      const idx = summaries.findIndex((s) => s.chapterNumber === num);
+      if (idx < 0) {
+        return c.json({ error: `第 ${num} 章摘要不存在` }, 404);
+      }
 
-    const prev = summaries[idx]!;
-    const updated = {
-      ...prev,
-      title: parsed.data.title?.trim() || prev.title,
-      summary: parsed.data.summary.trim(),
-      keyEvents: parsed.data.keyEvents.map((e) => e.trim()).filter(Boolean),
-      unresolvedThreads: parsed.data.unresolvedThreads.map((t) => t.trim()).filter(Boolean),
-      closingScenePattern:
-        parsed.data.closingScenePattern !== undefined
-          ? parsed.data.closingScenePattern.trim() || undefined
-          : prev.closingScenePattern,
-      endingState:
-        parsed.data.endingState !== undefined
-          ? parsed.data.endingState.trim() || undefined
-          : prev.endingState,
-    };
-    summaries[idx] = updated;
-    await repo.writeChapterSummaries(summaries);
+      const prev = summaries[idx]!;
+      const updated = {
+        ...prev,
+        title: parsed.data.title?.trim() || prev.title,
+        summary: parsed.data.summary.trim(),
+        keyEvents: parsed.data.keyEvents.map((e) => e.trim()).filter(Boolean),
+        unresolvedThreads: parsed.data.unresolvedThreads.map((t) => t.trim()).filter(Boolean),
+        closingScenePattern:
+          parsed.data.closingScenePattern !== undefined
+            ? parsed.data.closingScenePattern.trim() || undefined
+            : prev.closingScenePattern,
+        endingState:
+          parsed.data.endingState !== undefined
+            ? parsed.data.endingState.trim() || undefined
+            : prev.endingState,
+      };
+      summaries[idx] = updated;
+      await repo.writeChapterSummaries(summaries);
 
-    const body = await repo.readChapterText(num);
-    if (body !== null) {
-      await repo.upsertChapterSearchIndex(num, updated.title, updated.summary, body);
-    }
-    return c.json({ ok: true, summary: updated });
+      const body = await repo.readChapterText(num);
+      if (body !== null) {
+        await repo.upsertChapterSearchIndex(num, updated.title, updated.summary, body);
+      }
+      return c.json({ ok: true, summary: updated });
+    });
   });
 
   // 9a-4c. 0-Token Ledger Consistency Conflict Check (works on saved chapter or live unsaved draft body)
@@ -515,18 +530,23 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   // 9a-2. Save Living World & Faction Ledger
   app.put("/api/novels/:slug/world-ledger", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改势力与世界态势" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改势力与世界态势" }, 409);
     }
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const parsed = WorldLedgerSchema.safeParse(raw?.worldLedger ?? raw);
     if (!parsed.success) {
       return c.json({ error: "世界与势力态势校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await repo.writeWorldLedger(parsed.data);
-    return c.json({ ok: true, worldLedger: parsed.data });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改势力与世界态势" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await repo.writeWorldLedger(parsed.data);
+      return c.json({ ok: true, worldLedger: parsed.data });
+    });
   });
 
   // 9b. Canonical Hard Facts Ledger (read & save)
@@ -540,18 +560,23 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
 
   app.put("/api/novels/:slug/facts", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改硬事实档案" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改硬事实档案" }, 409);
     }
     const raw = await c.req.json();
     const parsed = z.object({ facts: z.array(CanonicalFactSchema) }).safeParse(raw);
     if (!parsed.success) {
       return c.json({ error: "硬事实档案校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await repo.writeCanonicalFacts(parsed.data.facts);
-    return c.json({ ok: true, count: parsed.data.facts.length });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改硬事实档案" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await repo.writeCanonicalFacts(parsed.data.facts);
+      return c.json({ ok: true, count: parsed.data.facts.length });
+    });
   });
 
   // 9c. Layered Director Notes CRUD (global / volume / chapter)
@@ -571,23 +596,25 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     if (!parsed.success) {
       return c.json({ error: "导演指令校验失败", details: parsed.error.issues }, 400);
     }
-    const [notes, runState] = await Promise.all([repo.readDirectorNotes(), repo.readRunState()]);
-    const targetChapter =
-      parsed.data.scope === "chapter"
-        ? (parsed.data.targetChapter ?? runState.completedChapters + 1)
-        : undefined;
-    const note = {
-      id: `dir_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-      scope: parsed.data.scope,
-      targetVolume: parsed.data.scope === "volume" ? parsed.data.targetVolume : undefined,
-      targetChapter,
-      content: parsed.data.content.trim(),
-      status: "active" as const,
-      createdAt: new Date().toISOString(),
-    };
-    notes.push(note);
-    await repo.writeDirectorNotes(notes);
-    return c.json({ ok: true, note, notes }, 201);
+    return ctx.withNovelLock(slug, async () => {
+      const [notes, runState] = await Promise.all([repo.readDirectorNotes(), repo.readRunState()]);
+      const targetChapter =
+        parsed.data.scope === "chapter"
+          ? (parsed.data.targetChapter ?? runState.completedChapters + 1)
+          : undefined;
+      const note = {
+        id: `dir_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        scope: parsed.data.scope,
+        targetVolume: parsed.data.scope === "volume" ? parsed.data.targetVolume : undefined,
+        targetChapter,
+        content: parsed.data.content.trim(),
+        status: "active" as const,
+        createdAt: new Date().toISOString(),
+      };
+      notes.push(note);
+      await repo.writeDirectorNotes(notes);
+      return c.json({ ok: true, note, notes }, 201);
+    });
   });
 
   app.delete("/api/novels/:slug/director-notes/:id", async (c) => {
@@ -595,10 +622,12 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     const noteId = c.req.param("id");
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const notes = await repo.readDirectorNotes();
-    const next = notes.filter((n) => n.id !== noteId);
-    await repo.writeDirectorNotes(next);
-    return c.json({ ok: true, notes: next });
+    return ctx.withNovelLock(slug, async () => {
+      const notes = await repo.readDirectorNotes();
+      const next = notes.filter((n) => n.id !== noteId);
+      await repo.writeDirectorNotes(next);
+      return c.json({ ok: true, notes: next });
+    });
   });
 
   // 9d. Read & Edit Chapter L3 Beats (for Outline-Gate human co-creation)
@@ -621,37 +650,47 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     if (!Number.isInteger(num) || num < 1) {
       return c.json({ error: "无效章节号" }, 400);
     }
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请等待完成或暂停后再编辑细纲" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请等待完成或暂停后再编辑细纲" }, 409);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
     const raw = (await c.req.json()) as Record<string, unknown>;
     const parsed = ChapterBeatsSchema.safeParse(raw?.beats ?? raw);
     if (!parsed.success) {
       return c.json({ error: "章节细纲校验失败", details: parsed.error.issues }, 400);
     }
-    const normalized = { ...parsed.data, chapterNumber: num };
-    await repo.writeChapterBeats(normalized);
-    await repo.writeTempFile(num, "beats.json", JSON.stringify(normalized, null, 2));
-    return c.json({ ok: true, beats: normalized });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请等待完成或暂停后再编辑细纲" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      const normalized = { ...parsed.data, chapterNumber: num };
+      await repo.writeChapterBeats(normalized);
+      await repo.writeTempFile(num, "beats.json", JSON.stringify(normalized, null, 2));
+      return c.json({ ok: true, beats: normalized });
+    });
   });
 
   // 10. Save Character updates
   app.put("/api/novels/:slug/characters", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改人物档案" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改人物档案" }, 409);
     }
     const raw = await c.req.json();
     const parsed = z.object({ characters: z.array(CharacterStateSchema) }).safeParse(raw);
     if (!parsed.success) {
       return c.json({ error: "人物档案校验失败", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await repo.writeCharacters(parsed.data.characters);
-    return c.json({ ok: true, count: parsed.data.characters.length });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改人物档案" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await repo.writeCharacters(parsed.data.characters);
+      return c.json({ ok: true, count: parsed.data.characters.length });
+    });
   });
 
   // 11. Start async chapter generation job
@@ -754,7 +793,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    if (jobs.isRunning(slug)) {
+    if (ctx.isNovelBusy(slug)) {
       return c.json({ error: "该小说已有正在运行的任务" }, 409);
     }
     const parsed = ReviseChapterBodySchema.safeParse(await c.req.json());
@@ -794,7 +833,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    if (jobs.isRunning(slug)) {
+    if (ctx.isNovelBusy(slug)) {
       return c.json({ error: "该小说已有正在运行的任务" }, 409);
     }
     const config = await repo.readConfig();
@@ -884,72 +923,120 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     });
   });
 
-  // 13. SSE live stream for novel job events (with replay on reconnect!)
+  // 13. SSE live stream for novel job events (with replay on reconnect, sequential queue & leak-free cleanup)
   app.get("/api/novels/:slug/stream", (c) => {
     const slug = validateSlug(c.req.param("slug"));
     return streamSSE(c, async (stream) => {
-      const snapshot = jobs.getSnapshot(slug);
-      await stream.writeSSE({
-        event: "snapshot",
-        data: JSON.stringify({ job: snapshot && snapshot.jobId !== "idle" ? snapshot : null }),
-      });
-
       let closed = false;
       let replayFlushed = false;
       const pendingDuringReplay: BufferedEvent[] = [];
+      let writeQueue: BufferedEvent[] = [];
+      let draining = false;
+      let unsubscribeFn: (() => void) | null = null;
 
-      const sendEvent = (item: BufferedEvent) => {
+      const markClosed = () => {
         if (closed) return;
-        void stream
-          .writeSSE({
+        closed = true;
+        writeQueue = [];
+        unsubscribeFn?.();
+        unsubscribeFn = null;
+      };
+
+      const writeFrame = async (item: BufferedEvent) => {
+        if (closed) return;
+        try {
+          await stream.writeSSE({
             id: String(item.seq),
             event: "engine",
             data: JSON.stringify(item),
-          })
-          .catch(() => {});
+          });
+        } catch {
+          markClosed();
+        }
       };
 
-      const { replay, unsubscribe } = jobs.subscribe(slug, (item) => {
+      const drainQueue = async () => {
+        if (draining || closed) return;
+        draining = true;
+        try {
+          while (!closed && writeQueue.length > 0) {
+            const next = writeQueue.shift()!;
+            await writeFrame(next);
+          }
+        } finally {
+          draining = false;
+        }
+      };
+
+      const enqueueEvent = (item: BufferedEvent) => {
         if (closed) return;
-        if (!replayFlushed) {
-          pendingDuringReplay.push(item);
-          return;
+        // Coalesce consecutive transient token deltas if a slow mobile client falls behind (> 64 queued frames)
+        if (writeQueue.length > 64 && item.event.type === "text_stream_delta") {
+          const last = writeQueue[writeQueue.length - 1];
+          if (
+            last &&
+            last.event.type === "text_stream_delta" &&
+            last.event.chapterNumber === item.event.chapterNumber &&
+            last.event.stage === item.event.stage
+          ) {
+            writeQueue[writeQueue.length - 1] = {
+              ...item,
+              event: {
+                ...item.event,
+                delta: last.event.delta + item.event.delta,
+              },
+            };
+            return;
+          }
         }
-        sendEvent(item);
-      });
+        writeQueue.push(item);
+        void drainQueue();
+      };
 
-      let lastReplayedSeq = 0;
-      for (const item of replay) {
-        if (closed) break;
-        lastReplayedSeq = Math.max(lastReplayedSeq, item.seq);
+      stream.onAbort(markClosed);
+
+      try {
+        const snapshot = jobs.getSnapshot(slug);
         await stream.writeSSE({
-          id: String(item.seq),
-          event: "engine",
-          data: JSON.stringify(item),
+          event: "snapshot",
+          data: JSON.stringify({ job: snapshot && snapshot.jobId !== "idle" ? snapshot : null }),
         });
-      }
-      replayFlushed = true;
-      for (const queued of pendingDuringReplay.splice(0)) {
-        if (closed) break;
-        if (queued.seq > lastReplayedSeq) {
-          await stream.writeSSE({
-            id: String(queued.seq),
-            event: "engine",
-            data: JSON.stringify(queued),
-          });
-        }
-      }
 
-      stream.onAbort(() => {
-        closed = true;
-        unsubscribe();
-      });
+        const sub = jobs.subscribe(slug, (item) => {
+          if (closed) return;
+          if (!replayFlushed) {
+            pendingDuringReplay.push(item);
+            return;
+          }
+          enqueueEvent(item);
+        });
+        unsubscribeFn = sub.unsubscribe;
 
-      while (!closed) {
-        await stream.sleep(15_000);
-        if (!closed) {
-          await stream.writeSSE({ event: "ping", data: String(Date.now()) });
+        let lastReplayedSeq = 0;
+        for (const item of sub.replay) {
+          if (closed) break;
+          lastReplayedSeq = Math.max(lastReplayedSeq, item.seq);
+          await writeFrame(item);
         }
+        replayFlushed = true;
+        for (const queued of pendingDuringReplay.splice(0)) {
+          if (closed) break;
+          if (queued.seq > lastReplayedSeq) {
+            await writeFrame(queued);
+          }
+        }
+        void drainQueue();
+
+        while (!closed) {
+          await stream.sleep(15_000);
+          if (!closed) {
+            await stream.writeSSE({ event: "ping", data: String(Date.now()) });
+          }
+        }
+      } catch {
+        // Client disconnected or stream aborted
+      } finally {
+        markClosed();
       }
     });
   });
@@ -957,21 +1044,26 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
   // 14. Rollback to chapter snapshot
   app.post("/api/novels/:slug/rollback", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "任务运行期间禁止回滚，请先停止任务" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "任务运行或扩容期间禁止回滚，请先停止任务" }, 409);
     }
     const parsed = RollbackBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "无效回滚参数", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    try {
-      await repo.rollbackToChapter(parsed.data.targetChapter);
-      return c.json({ ok: true, rolledBackTo: parsed.data.targetChapter });
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-    }
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "任务运行或扩容期间禁止回滚，请先停止任务" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      try {
+        await repo.rollbackToChapter(parsed.data.targetChapter);
+        return c.json({ ok: true, rolledBackTo: parsed.data.targetChapter });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
   });
 
   // 15. Search novel history (FTS5 / fallback + exact match counts & rich excerpts)

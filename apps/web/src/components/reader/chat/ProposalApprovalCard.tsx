@@ -63,12 +63,12 @@ export function ProposalApprovalCard({
 
   const statusBadge =
     proposal.status === "applied"
-      ? { text: "已应用", cls: "bg-emerald-500/15 text-emerald-700" }
+      ? { text: "已应用", cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" }
       : proposal.status === "rejected"
-        ? { text: "已拒绝", cls: "bg-stone-500/15 text-stone-500" }
+        ? { text: "已拒绝", cls: "bg-stone-500/15 text-stone-600 dark:text-stone-400" }
         : proposal.status === "superseded"
-          ? { text: "已撤销", cls: "bg-amber-500/15 text-amber-700" }
-          : { text: "待审批", cls: "bg-sky-500/15 text-sky-700" };
+          ? { text: "已撤销", cls: "bg-amber-500/15 text-amber-800 dark:text-amber-300" }
+          : { text: "待审批", cls: "bg-sky-500/15 text-sky-700 dark:text-sky-300" };
 
   return (
     <div
@@ -269,14 +269,14 @@ export function ProposalApprovalCard({
                             ) : sp.kind === "del" ? (
                               <del
                                 key={idx}
-                                className="rounded bg-rose-500/20 px-0.5 text-rose-700 line-through"
+                                className="rounded bg-rose-500/20 px-0.5 text-rose-700 line-through dark:text-rose-300"
                               >
                                 {sp.text}
                               </del>
                             ) : (
                               <ins
                                 key={idx}
-                                className="rounded bg-emerald-500/20 px-0.5 text-emerald-800 no-underline"
+                                className="rounded bg-emerald-500/20 px-0.5 text-emerald-800 no-underline dark:text-emerald-300"
                               >
                                 {sp.text}
                               </ins>
@@ -358,15 +358,15 @@ export function ProposalApprovalCard({
             )}
 
             {proposal.status === "applied" && proposal.checkpointId && !checkpoint?.restoredAt && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onRestore(proposal.checkpointId!)}
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-45"
-              >
-                <RotateCcw className="h-3 w-3" />
-                撤销本次修改
-              </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onRestore(proposal.checkpointId!)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/70 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-45 dark:text-amber-300"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  撤销本次修改
+                </button>
             )}
           </div>
         </div>

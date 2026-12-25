@@ -1,5 +1,6 @@
 import {
   Loader2,
+  Mic,
   Pause,
   Play,
   Settings2,
@@ -42,9 +43,10 @@ export function ReaderAudioBar({
   onClose,
 }: ReaderAudioBarProps) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-6 sm:pb-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom)+0.35rem)] z-40 px-3 pb-1 sm:bottom-0 sm:px-6 sm:pb-4">
       <div
-        className={`pointer-events-auto mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur ${palette.border} ${palette.card}/95`}
+        data-testid="reader-audio-bar"
+        className={`pointer-events-auto mx-auto flex max-w-4xl flex-col gap-2 rounded-2xl border p-3 shadow-2xl backdrop-blur-md ${palette.border} ${palette.cardGlass}`}
       >
         {/* Progress bar */}
         <div className="h-1 w-full overflow-hidden rounded-full bg-stone-500/15">
@@ -110,9 +112,9 @@ export function ReaderAudioBar({
                 <button
                   type="button"
                   onClick={onOpenTtsSettings}
-                  className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-0.5 font-medium text-white hover:bg-amber-700"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${palette.accentBtn}`}
                 >
-                  <Sparkles className="h-3 w-3" />
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
                   配置 AI 语音
                 </button>
               )}
@@ -134,46 +136,50 @@ export function ReaderAudioBar({
             <button
               type="button"
               onClick={speech.prevParagraph}
-              className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+              aria-label="上一段"
+              className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border p-1.5 transition hover:bg-stone-500/10 sm:min-h-0 sm:min-w-0 ${palette.border}`}
               title="上一段"
             >
-              <SkipBack className="h-4 w-4" />
+              <SkipBack className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={speech.togglePlayPause}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm transition hover:bg-emerald-700"
+              aria-label={speech.loadingAudio ? "语音合成中" : speech.status === "playing" ? "暂停朗读" : "开始朗读"}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm transition hover:bg-emerald-800 dark:bg-emerald-500 dark:text-stone-950 dark:hover:bg-emerald-400 sm:h-9 sm:w-9"
               title={speech.loadingAudio ? "语音合成中..." : speech.status === "playing" ? "暂停" : "播放"}
             >
               {speech.loadingAudio ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : speech.status === "playing" ? (
-                <Pause className="h-4 w-4" />
+                <Pause className="h-4 w-4" aria-hidden="true" />
               ) : (
-                <Play className="h-4 w-4 translate-x-0.5" />
+                <Play className="h-4 w-4 translate-x-0.5" aria-hidden="true" />
               )}
             </button>
             <button
               type="button"
               onClick={speech.nextParagraph}
-              className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+              aria-label="下一段"
+              className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border p-1.5 transition hover:bg-stone-500/10 sm:min-h-0 sm:min-w-0 ${palette.border}`}
               title="下一段"
             >
-              <SkipForward className="h-4 w-4" />
+              <SkipForward className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={speech.stop}
-              className={`rounded-lg border p-1.5 transition hover:bg-stone-500/10 ${palette.border}`}
+              aria-label="停止朗读"
+              className={`inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border p-1.5 transition hover:bg-stone-500/10 sm:min-h-0 sm:min-w-0 ${palette.border}`}
               title="停止"
             >
-              <Square className="h-3.5 w-3.5" />
+              <Square className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             <div className="ml-1 min-w-0">
               <div className="max-w-[150px] truncate text-xs font-semibold sm:max-w-[200px]">
                 第{detail.chapterNumber}章 {detail.title}
               </div>
-              <div className={`flex items-center gap-1.5 text-[11px] ${palette.muted}`}>
+              <div className={`flex items-center gap-1.5 tabular-nums text-[11px] ${palette.muted}`}>
                 <span>
                   {speech.loadingAudio
                     ? "正在合成 AI 语音..."
@@ -182,8 +188,9 @@ export function ReaderAudioBar({
                       : `准备朗读（共 ${paragraphsCount} 段）`}
                 </span>
                 {speech.engine === "ai" && multiVoiceEnabled && speech.activeSpeaker && (
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                    🎙 {speech.activeSpeaker}
+                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Mic className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                    {speech.activeSpeaker}
                   </span>
                 )}
               </div>
@@ -294,7 +301,7 @@ export function ReaderAudioBar({
                 onClick={onOpenVoiceCast}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:bg-stone-500/10 ${
                   multiVoiceEnabled
-                    ? "border-emerald-500/70 bg-emerald-500/10 text-emerald-700"
+                    ? "border-emerald-500/70 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
                     : `${palette.border} ${palette.muted}`
                 }`}
                 title="配置多人有声剧（旁白与各角色专属 AI 音色）"

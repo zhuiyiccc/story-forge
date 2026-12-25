@@ -82,7 +82,7 @@ export function ChapterProseContent({
   return (
     <>
       <header className={`mb-9 border-b pb-5 ${palette.border}`}>
-        <div className={`mb-2 flex flex-wrap items-center gap-2 text-xs ${palette.muted}`}>
+        <div className={`mb-2 flex flex-wrap items-center gap-2 tabular-nums text-xs ${palette.muted}`}>
           <span>第 {detail.summary?.volumeNumber ?? 1} 卷</span>
           <span>·</span>
           <span>第 {detail.chapterNumber} 章</span>
@@ -100,15 +100,15 @@ export function ChapterProseContent({
             );
           })()}
           {loadedFromOffline && (
-            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-              <WifiOff className="h-3 w-3" />
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <WifiOff className="h-3 w-3" aria-hidden="true" />
               离线副本
             </span>
           )}
           {detail.summary?.emotionalBeat && (
             <>
               <span>·</span>
-              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700">
+              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
                 {detail.summary.emotionalBeat}
               </span>
             </>
@@ -120,21 +120,25 @@ export function ChapterProseContent({
             </>
           )}
         </div>
-        <h1 className="reader-serif text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-snug">
+        <h1 className="reader-serif text-balance text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-snug">
           第{detail.chapterNumber}章 {detail.title}
         </h1>
       </header>
 
-      {/* Chapter Illustration */}
+      {/* Chapter Illustration (reserved aspect ratio prevents CLS on load) */}
       {detail.illustration && (
         <figure
           className={`group relative mb-8 overflow-hidden rounded-2xl border shadow-sm ${palette.border} ${palette.card}`}
         >
-          <img
-            src={detail.illustration.url}
-            alt={detail.illustration.caption || `第${detail.chapterNumber}章插画`}
-            className="max-h-[420px] w-full object-cover"
-          />
+          <div className={`aspect-[16/10] max-h-[420px] w-full overflow-hidden ${palette.surface}`}>
+            <img
+              src={detail.illustration.url}
+              alt={detail.illustration.caption || `第${detail.chapterNumber}章插画`}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
+          </div>
           <button
             type="button"
             onClick={onOpenMediaModal}
@@ -205,9 +209,9 @@ export function ChapterProseContent({
                     }
                     aria-label={`引用第${idx + 1}段到AI对话`}
                     title="将此段 @引用到右侧 AI 对话"
-                    className="inline-flex items-center gap-0.5 rounded-full border border-stone-300 bg-white/95 px-2 py-0.5 text-[11px] font-medium text-stone-700 shadow-xs hover:bg-stone-100"
+                    className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[11px] font-medium shadow-xs backdrop-blur-xs transition ${palette.border} ${palette.cardGlass} ${palette.text} ${palette.hover}`}
                   >
-                    <AtSign className="h-3 w-3 text-amber-600" />
+                    <AtSign className={`h-3 w-3 ${palette.accentText}`} aria-hidden="true" />
                     <span>对话</span>
                   </button>
                   <button
@@ -222,9 +226,9 @@ export function ChapterProseContent({
                     }}
                     aria-label={`局部精修第${idx + 1}段`}
                     title="AI 局部精修此段（也可直接鼠标划词选中任意句子）"
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-50/95 px-2 py-0.5 text-[11px] font-medium text-amber-900 shadow-xs hover:bg-amber-100"
+                    className={`inline-flex items-center gap-1 rounded-full border border-amber-400/60 px-2 py-0.5 text-[11px] font-medium shadow-xs backdrop-blur-xs transition hover:bg-amber-500/20 ${palette.cardGlass} ${palette.accentText}`}
                   >
-                    <Sparkles className="h-3 w-3 text-amber-600" />
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
                     <span>局部精修</span>
                   </button>
                 </div>

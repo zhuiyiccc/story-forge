@@ -55,7 +55,7 @@ export function OutlineGateEditorCard({
             type="button"
             disabled={savingBeats}
             onClick={() => onSaveBeats(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
           >
             <Play className="h-3.5 w-3.5" />
             确认细纲并写正文

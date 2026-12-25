@@ -70,7 +70,7 @@ export function IdeDiagnosticsBar({
             </span>
           )}
           {lintScore !== null && (
-            <span className={`hidden text-[11px] sm:inline ${palette.muted}`}>
+            <span className={`hidden tabular-nums text-[11px] sm:inline ${palette.muted}`}>
               文风 {lintScore} · 一致性 {consistencyScore ?? 100}
             </span>
           )}
@@ -144,9 +144,9 @@ export function IdeDiagnosticsBar({
                     <button
                       type="button"
                       onClick={() => onAskAiFix(item)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-stone-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-stone-800"
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${palette.primaryBtn}`}
                     >
-                      <Sparkles className="h-3 w-3 text-amber-400" />
+                      <Sparkles className="h-3 w-3 text-amber-500" aria-hidden="true" />
                       AI 修复
                     </button>
                   )}

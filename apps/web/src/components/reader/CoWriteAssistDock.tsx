@@ -70,8 +70,8 @@ export function CoWriteAssistDock({
               onClick={() => setMode(opt.id)}
               className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
                 mode === opt.id
-                  ? "bg-amber-600 text-white"
-                  : `border ${palette.border} opacity-80 hover:opacity-100`
+                  ? palette.accentPillActive
+                  : `border ${palette.border} ${palette.muted} ${palette.hover}`
               }`}
               title={opt.hint}
             >
@@ -92,23 +92,27 @@ export function CoWriteAssistDock({
           type="button"
           disabled={busy}
           onClick={() => void handleGenerate()}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50"
+          className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${palette.primaryBtn}`}
         >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-amber-400" />}
+          {busy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+          )}
           {busy ? "AI 结合前文续写中…" : "AI 带上下文续写"}
         </button>
       </div>
 
       {error && (
-        <div className="rounded-xl bg-rose-500/10 px-3 py-2 text-rose-700 ring-1 ring-rose-300/60">
+        <div className="rounded-xl bg-rose-500/10 px-3 py-2 text-rose-700 ring-1 ring-rose-300/60 dark:text-rose-300">
           {error}
         </div>
       )}
 
       {result && (
-        <div className="space-y-2.5 rounded-xl border border-amber-300/80 bg-amber-500/5 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
-            <span className="font-semibold">
+        <div className="space-y-2.5 rounded-xl border border-amber-400/60 bg-amber-500/8 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+            <span className="font-semibold tabular-nums">
               续写建议（+{result.wordCount} 字）· 已注入 {result.usedExistingSummary.factionsCount} 势力 /{" "}
               {result.usedExistingSummary.charactersCount} 人物 / {result.usedExistingSummary.factsCount} 硬事实 /{" "}
               {result.usedExistingSummary.summariesCount} 章前情（~{result.contextTokensEstimate.toLocaleString()} tok）
@@ -125,7 +129,7 @@ export function CoWriteAssistDock({
               onClick={() => setResult(null)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] ${palette.border}`}
             >
-              <X className="h-3 w-3" />
+              <X className="h-3 w-3" aria-hidden="true" />
               丢弃
             </button>
             <button
@@ -134,7 +138,7 @@ export function CoWriteAssistDock({
               onClick={() => void handleGenerate()}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] ${palette.border}`}
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
               换一版
             </button>
             <button
@@ -143,9 +147,9 @@ export function CoWriteAssistDock({
                 onAppendContinuation(result.continuation);
                 setResult(null);
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+              className={`inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-[11px] font-semibold transition ${palette.accentBtn}`}
             >
-              <Check className="h-3.5 w-3.5" />
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
               追加到正文末尾
             </button>
           </div>

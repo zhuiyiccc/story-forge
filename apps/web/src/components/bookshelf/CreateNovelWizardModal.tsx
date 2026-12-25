@@ -463,10 +463,10 @@ export function CreateNovelWizardModal({
                   <span
                     className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                       isActive
-                        ? "bg-amber-600 text-white"
+                        ? "bg-amber-700 text-white"
                         : isDone
-                          ? "bg-emerald-600 text-white"
-                          : "bg-stone-200 text-stone-500"
+                          ? "bg-emerald-700 text-white"
+                          : "bg-stone-200 text-stone-600"
                     }`}
                   >
                     {isDone && !isActive ? <CheckCircle2 className="h-3.5 w-3.5" /> : s.step}
@@ -1371,7 +1371,7 @@ export function CreateNovelWizardModal({
                   type="button"
                   disabled={generatingProposals}
                   onClick={() => void handleGenerateProposals()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-amber-800 disabled:opacity-50"
                 >
                   {generatingProposals ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

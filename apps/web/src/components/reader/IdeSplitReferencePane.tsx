@@ -125,7 +125,7 @@ export function IdeSplitReferencePane({
   return (
     <aside
       data-testid="ide-split-pane"
-      className={`flex min-h-[320px] flex-col border-t xl:sticky xl:top-24 xl:h-[calc(100vh-7rem)] xl:w-[44%] xl:min-w-[300px] xl:max-w-[520px] xl:shrink-0 xl:border-t-0 xl:border-r ${palette.border} ${palette.bg}`}
+      className={`flex min-h-[320px] flex-col border-t xl:sticky xl:top-[6.25rem] xl:h-[calc(100vh-6.25rem)] xl:w-[44%] xl:min-w-[300px] xl:max-w-[520px] xl:shrink-0 xl:border-t-0 xl:border-r ${palette.border} ${palette.bg}`}
     >
       {/* Header Controls */}
       <div className={`flex flex-wrap items-center justify-between gap-1.5 border-b px-3 py-2 text-xs ${palette.border} ${palette.card}`}>
@@ -144,7 +144,7 @@ export function IdeSplitReferencePane({
               onClick={() => setSource(id)}
               className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                 source === id
-                  ? "bg-amber-600 text-white"
+                  ? palette.accentPillActive
                   : `${palette.muted} hover:bg-stone-500/10`
               }`}
             >
@@ -204,7 +204,7 @@ export function IdeSplitReferencePane({
             正在加载对照内容…
           </div>
         ) : error ? (
-          <div className="rounded-xl border border-rose-300/70 bg-rose-500/10 p-3 text-xs text-rose-700">
+          <div className="rounded-xl border border-rose-300/70 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
             {error}
           </div>
         ) : source === "chapter" ? (
@@ -247,7 +247,7 @@ export function IdeSplitReferencePane({
                   </p>
                 )}
                 {beats.payoffPoint && (
-                  <p className="mt-1 leading-relaxed text-emerald-700">
+                  <p className="mt-1 leading-relaxed text-emerald-700 dark:text-emerald-300">
                     <strong>爽点兑现：</strong>
                     {beats.payoffPoint}
                   </p>
@@ -259,7 +259,7 @@ export function IdeSplitReferencePane({
                   className={`space-y-1 rounded-xl border p-3 ${palette.border} ${palette.card}`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="rounded bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-white">
+                    <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${palette.activeSegBtn}`}>
                       Beat {b.order}
                     </span>
                     <span className={`truncate text-[11px] ${palette.muted}`}>
@@ -277,12 +277,12 @@ export function IdeSplitReferencePane({
                     </p>
                   )}
                   {b.turn && (
-                    <p className="leading-relaxed text-amber-800">
+                    <p className="leading-relaxed text-amber-800 dark:text-amber-300">
                       <strong>转折：</strong>
                       {b.turn}
                     </p>
                   )}
-                  <p className="leading-relaxed text-emerald-700">
+                  <p className="leading-relaxed text-emerald-700 dark:text-emerald-300">
                     <strong>落地变化：</strong>
                     {b.delta}
                   </p>

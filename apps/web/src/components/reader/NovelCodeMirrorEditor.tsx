@@ -771,23 +771,23 @@ export const NovelCodeMirrorEditor = forwardRef<
       <div
         className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${palette.border} ${palette.card}`}
       >
-        <div className={`flex flex-wrap items-center gap-2 ${palette.muted}`}>
-          <span className="font-mono font-semibold text-amber-700">CodeMirror</span>
+        <div className={`flex flex-wrap items-center gap-2 tabular-nums ${palette.muted}`}>
+          <span className={`font-mono font-semibold ${palette.accentText}`}>CodeMirror</span>
           <span>
             {stats.words} 字 · {stats.paragraphs} 段
           </span>
           {errorCount > 0 && (
-            <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-700">
+            <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
               {errorCount} 冲突波浪线
             </span>
           )}
           {warnCount > 0 && (
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800">
+            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
               {warnCount} 文风提示
             </span>
           )}
           {inlineDiffEntries.length > 0 && (
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-700">
+            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
               {inlineDiffEntries.length} 处行内 Diff 待确认
             </span>
           )}
@@ -848,7 +848,7 @@ export const NovelCodeMirrorEditor = forwardRef<
       </div>
 
       {ghostError && (
-        <div className="border-b border-rose-300/70 bg-rose-500/10 px-3 py-1 text-[11px] text-rose-700">
+        <div className="border-b border-rose-400/70 bg-rose-500/10 px-3 py-1 text-[11px] text-rose-700 dark:text-rose-300">
           行内续写失败：{ghostError}
         </div>
       )}

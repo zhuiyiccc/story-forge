@@ -6,11 +6,18 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.15.1 确定性创作底座、分级自动驾驶、写作质量四阶段引擎、超长篇架构、AI 原生小说 IDE、性能分包与全栈安全加固演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.16.0 确定性创作底座、分级自动驾驶、写作质量四阶段引擎、超长篇架构、AI 原生小说 IDE、性能安全加固与纸墨设计系统升级演进记录）
+- [design-system/story-forge/MASTER.md](./design-system/story-forge/MASTER.md)（墨工坊 UI/UX 设计系统主规范与书架 / 阅读器 IDE / 工作台页面规范）
 
 ---
 
-## 核心能力（v0.15.1）
+## 核心能力（v0.16.0）
+
+- **墨工坊纸墨设计系统、全局三主题联动、统一无障碍弹窗与数据图谱无障碍升级（v0.16.0 UI/UX 全面打磨）**：
+  - **官方 UI/UX 设计规范沉淀（#73）**：沉淀覆盖纸白 / 护眼米黄 / 夜间暗黑三主题 Token 矩阵、WCAG 2.2 AA 对比度标准、排版密度、组件交互规范与书架 / 阅读器 IDE / 工作台子页规范的完整设计文档（`design-system/story-forge/`）。
+  - **三主题对比度止血与 IDE 空间收拢（#74）**：修复暗黑/护眼模式动态透明玻璃背景失效与黑底黑字问题，统一全站主行动按钮至 WCAG AA 对比度；右侧合并为「`AI 对话 | 实时态势 | 审校`」三合一面板并消除嵌套边栏、编辑态顶栏吸顶保存按钮、修复分屏对照吸顶与听书条重叠，对齐 Electron 桌面端窗口纸墨底色。
+  - **全站三主题穿透与核心流程精简（#75）**：三主题 Token 全局穿透书架与全部 4 个工作台标签页（重构清晰命名为 `阅读写作 / 自动创作 / 蓝本大纲 / 记忆档案`），书架新增一键换肤按钮、去重无封面卡片标题并增设「继续创作」直达入口；合并 0 章引导卡、补齐 `⌘S` 保存与骨架屏加载体验。
+  - **统一无障碍 `ModalShell`、应用内主题反馈与图表键盘化（#76）**：全站 12 个独立弹窗及内联确认框统一接入 `ModalShell`（`role="dialog"` / `aria-modal="true"` / `Tab` 焦点陷阱 / IME 安全 `Esc` 关闭与焦点归还）；以三主题应用内确认框与 `aria-live` Toast 彻底替换全部浏览器原生 `window.confirm` 与 `alert`；质量折线图新增多通道线型编码与键盘跳章，人物关系图支持节点键盘聚焦切换与三主题变量适配。
 
 - **全栈防丢稿并发锁、多模型流式兼容、首屏分包压缩 78% 与纵深安全加固（v0.15.1 稳定性、性能与安全升级）**：
   - **编辑器草稿零丢失与中文 IME 保护（#66）**：全栈补齐中文拼音组合态 `Enter` 防误触与 macOS `Option + ←/→` 快捷键保护；接入 `500ms` 防抖 `localStorage` 本地草稿自动暂存与崩溃恢复横幅，统一拦截未保存切页与 PWA 更新强刷，并修复移动端项目文档抽屉与夜间主题对比度。

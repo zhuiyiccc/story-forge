@@ -1,4 +1,4 @@
-# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范（v0.15.0）
+# 03. 核心数据结构（Zod Schema）与 Prompt 工程规范（v0.15.1）
 
 > 本文档定义系统所有关键数据结构（TypeScript + Zod 规格）、前缀缓存友好型上下文拼装规范、结构化分流自修复管道，以及各核心节点的 Prompt 设计原则，与 `packages/core/src/schemas/` 当前实现保持同步。
 

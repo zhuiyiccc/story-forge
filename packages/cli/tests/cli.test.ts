@@ -28,8 +28,11 @@ afterEach(async () => {
 });
 
 describe("Story Forge CLI argument parsers, renderer & subcommands", () => {
-  it("parses autonomy tiers (L2/L3/L4), API key env vars, numeric bounds, and synced v0.15.0 version", () => {
-    expect(resolveCliVersion()).toBe("0.15.0");
+  it("parses autonomy tiers (L2/L3/L4), API key env vars, numeric bounds, and synced workspace version", async () => {
+    const rootPkg = JSON.parse(
+      await fs.readFile(path.resolve(process.cwd(), "package.json"), "utf8"),
+    ) as { version: string };
+    expect(resolveCliVersion()).toBe(rootPkg.version);
     expect(parseAutonomyFlag("L2")).toBe("director_every_chapter");
     expect(parseAutonomyFlag("l3")).toBe("director_key_chapters");
     expect(parseAutonomyFlag("L4")).toBe("full_auto");

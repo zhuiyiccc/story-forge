@@ -6,6 +6,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "main": "./dist/main.bundle.cjs",
   "scripts": {
     "build": "tsc -b && node scripts/bundle-main.mjs",

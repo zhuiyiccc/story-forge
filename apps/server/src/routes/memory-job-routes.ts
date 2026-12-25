@@ -656,7 +656,11 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       return c.json({ error: "当前正在运行生成或扩容任务，请等待完成或暂停后再编辑细纲" }, 409);
     }
     const raw = (await c.req.json()) as Record<string, unknown>;
-    const parsed = ChapterBeatsSchema.safeParse(raw?.beats ?? raw);
+    const candidate =
+      raw && typeof raw.beats === "object" && raw.beats !== null && !Array.isArray(raw.beats)
+        ? raw.beats
+        : raw;
+    const parsed = ChapterBeatsSchema.safeParse(candidate);
     if (!parsed.success) {
       return c.json({ error: "章节细纲校验失败", details: parsed.error.issues }, 400);
     }

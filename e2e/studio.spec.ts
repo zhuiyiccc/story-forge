@@ -1210,4 +1210,154 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("局域网 6 位配对码鉴权解锁、二段式细纲拍板编辑与快照安全回滚闭环", async ({
+    page,
+    request,
+  }) => {
+    const errors = trackPageErrors(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 1. Simulate unauthenticated LAN mobile client receiving 401 requiresPairing -> pair with 6-digit PIN
+    let lanPaired = false;
+    await page.route("**/api/health", async (route) => {
+      if (!lanPaired) {
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "局域网设备尚未配对，请输入 6 位配对码",
+            requiresPairing: true,
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route("**/api/auth/pair", async (route) => {
+      const payload = route.request().postDataJSON() as { code?: string };
+      if (payload?.code === "654321") {
+        lanPaired = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, authenticated: true }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: "配对码错误" }),
+      });
+    });
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "局域网设备安全配对" })).toBeVisible();
+    await page.getByPlaceholder("6 位数字配对码").fill("654321");
+    await page.getByRole("button", { name: "验证并连接书架" }).click();
+    await expect(page.getByRole("heading", { name: "《雾港测试卷》" })).toBeVisible();
+    await page.unroute("**/api/health");
+    await page.unroute("**/api/auth/pair");
+
+    // 2. Seed an isolated 2-chapter novel via manuscript import so rollback doesn't affect shared fixtures
+    const importSlug = `e2e-gate-rb-${Date.now().toString(36).slice(-4)}`;
+    const importRes = await request.post("/api/novels/import", {
+      data: {
+        slug: importSlug,
+        title: "拍板与回滚专测",
+        genre: "都市悬疑",
+        premise: "测试二段式细纲拍板与分层快照回滚",
+        targetTotalChapters: 15,
+        chaptersPerVolume: 5,
+        rawText:
+          "第1章 初探旧档\n\n陈砚推开档案室铁门，翻出尘封的货运底单。\n\n第2章 雨夜追踪\n\n黑色货车在三号高架桥下急停，尾灯映亮积水。",
+      },
+    });
+    expect(importRes.status()).toBe(201);
+
+    // Seed pending Chapter 3 L3 beats for Outline Gate review
+    const saveBeatsRes = await request.put(`/api/novels/${importSlug}/chapters/3/beats`, {
+      data: {
+        chapterNumber: 3,
+        volumeNumber: 1,
+        title: "待拍板第三章",
+        povCharacter: "陈砚",
+        openingType: "action",
+        endingType: "hook_dialogue",
+        emotionalBeat: "reversal",
+        conflictPattern: "正面交锋",
+        chapterHook: "神秘来电揭穿内鬼身份",
+        featuredCharacters: ["char_protagonist"],
+        beats: [
+          {
+            order: 1,
+            weight: "normal",
+            sceneLocation: "码头调度塔",
+            characters: ["陈砚"],
+            action: "潜入夜班调度室核对通讯日志",
+            delta: "发现深夜异常通话频段",
+          },
+          {
+            order: 2,
+            weight: "spotlight",
+            sceneLocation: "调度塔顶层",
+            characters: ["陈砚"],
+            action: "截获加密对讲频道",
+            delta: "锁定三号仓内鬼",
+          },
+        ],
+        doNotRecap: [],
+        forbiddenClosingMotifs: [],
+        secretsDoNotRevealYet: [],
+        foreshadowingToPlant: [],
+        foreshadowingToAdvanceOrResolve: [],
+        targetWordRange: [2000, 3200],
+      },
+    });
+    expect(saveBeatsRes.status()).toBe(200);
+
+    // Expose pendingOutlineChapter=3 on overview so OutlineGateEditorCard mounts in RunConsoleView
+    await page.route(`**/api/novels/${importSlug}`, async (route) => {
+      const real = await route.fetch();
+      const json = (await real.json()) as Record<string, unknown>;
+      await route.fulfill({
+        response: real,
+        body: JSON.stringify({
+          ...json,
+          pendingOutlineChapter: 3,
+          runState: {
+            ...(json.runState as Record<string, unknown>),
+            currentStage: "DRAFT",
+            currentChapter: 3,
+          },
+        }),
+      });
+    });
+
+    await page.reload();
+    await page.getByRole("heading", { name: "《拍板与回滚专测》" }).click();
+    await page.getByRole("button", { name: "自动创作" }).click();
+    await expect(page.getByText("二段式共创 · 待确认第 3 章细纲")).toBeVisible();
+    await page.getByRole("button", { name: "仅保存细纲" }).click();
+    await expect(page.getByText("已保存第 3 章细纲修改。")).toBeVisible();
+    await page.unroute(`**/api/novels/${importSlug}`);
+
+    // 3. Navigate to 设定与档案 -> 快照回滚 -> rollback from 2 chapters back to baseline Chapter 0
+    await page.getByRole("button", { name: "设定与档案" }).click();
+    await page.getByTestId("memory-tab-rollback").click();
+    await expect(page.getByText("第 0 章（刚完成 init 的初始状态）")).toBeVisible();
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    const rbPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/novels/${importSlug}/rollback`) &&
+        res.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "回滚至此" }).first().click();
+    expect((await rbPromise).status()).toBe(200);
+    await expect(page.getByText(/已成功回滚至第 0 章快照/)).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

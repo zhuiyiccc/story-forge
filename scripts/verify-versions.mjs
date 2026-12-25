@@ -9,6 +9,10 @@ function readJson(relPath) {
   return JSON.parse(readFileSync(path.join(rootDir, relPath), "utf8"));
 }
 
+const rootPkg = readJson("package.json");
+const corePkg = readJson("packages/core/package.json");
+const cliPkg = readJson("packages/cli/package.json");
+const webPkg = readJson("apps/web/package.json");
 const desktopPkg = readJson("apps/desktop/package.json");
 const serverPkg = readJson("apps/server/package.json");
 const lockfile = readJson("package-lock.json");
@@ -26,9 +30,18 @@ if (!appVersionMatch?.[1]) {
 }
 
 const entries = [
+  ["package.json", rootPkg.version],
+  ["packages/core/package.json", corePkg.version],
+  ["packages/cli/package.json", cliPkg.version],
+  ["apps/web/package.json", webPkg.version],
   ["apps/desktop/package.json", desktopPkg.version],
   ["apps/server/package.json", serverPkg.version],
   ["apps/server/src/update-check.ts (APP_VERSION)", appVersionMatch[1]],
+  ["package-lock.json (root)", lockfile.version],
+  ["package-lock.json (packages[''])", lockfile.packages?.[""]?.version],
+  ["package-lock.json (packages/core)", lockfile.packages?.["packages/core"]?.version],
+  ["package-lock.json (packages/cli)", lockfile.packages?.["packages/cli"]?.version],
+  ["package-lock.json (apps/web)", lockfile.packages?.["apps/web"]?.version],
   ["package-lock.json (apps/desktop)", lockfile.packages?.["apps/desktop"]?.version],
   ["package-lock.json (apps/server)", lockfile.packages?.["apps/server"]?.version],
 ];

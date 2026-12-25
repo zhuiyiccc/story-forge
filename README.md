@@ -6,7 +6,7 @@
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md)（总体架构与跨端演进）
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md)（反重复、去啰嗦与保人味双向设计）
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md)（Zod Schema 与 DeepSeek 前缀缓存规范）
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.14.0 写作质量四阶段引擎、超长篇架构、状态机硬门禁、全链路模式解耦、作家中心共创台、AI 原生小说 IDE 与出版/剧情板/Eval 2.0 演进记录）
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md)（v0.4–v0.15.0 确定性创作底座、分级自动驾驶、写作质量四阶段引擎、超长篇架构、AI 原生小说 IDE、性能分包与全栈安全加固演进记录）
 
 ---
 

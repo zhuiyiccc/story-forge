@@ -1,9 +1,12 @@
 {
   "name": "@story-forge/web",
-  "version": "0.2.0",
+  "version": "0.15.0",
   "license": "MIT",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

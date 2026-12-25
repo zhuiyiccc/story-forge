@@ -53,6 +53,7 @@ import {
   ReadingProgressSchema,
   SLUG_REGEX,
   mapWithConcurrency,
+  mergeIncrementalUsage,
   type ServerRouteContext,
 } from "./context.js";
 
@@ -520,10 +521,12 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
         sanitizeImportedConfig: (cfg) =>
           settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
+        isSlugBusy: (slug) => ctx.isNovelBusy(slug),
       });
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, msg.includes("正在运行后台") ? 409 : 400);
     }
   });
 
@@ -540,41 +543,54 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         configureConfig: (base) => settingsStore.applyModelSelectionsToNovelConfig(base, {}),
         sanitizeImportedConfig: (cfg) =>
           settingsStore.validateOrSanitizeNovelProviders(cfg, "sanitize"),
+        isSlugBusy: (slug) => ctx.isNovelBusy(slug),
       });
       return c.json({ ok: true, ...result }, 201);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ error: msg }, msg.includes("正在运行后台") ? 409 : 400);
     }
   });
 
   // 3d. Rename a novel title
   app.patch("/api/novels/:slug", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
+    if (ctx.isNovelBusy(slug)) {
       return c.json({ error: "任务运行期间暂不可重命名，请先停止任务" }, 409);
     }
     const parsed = RenameNovelBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "无效书名", details: parsed.error.issues }, 400);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const config = await repo.readConfig();
-    config.title = parsed.data.title.trim();
-    await repo.writeConfig(config);
-    return c.json({ ok: true, slug, title: config.title });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "任务运行期间暂不可重命名，请先停止任务" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      const config = await repo.readConfig();
+      config.title = parsed.data.title.trim();
+      await repo.writeConfig(config);
+      return c.json({ ok: true, slug, title: config.title });
+    });
   });
 
   // 3e. Delete a novel project safely
   app.delete("/api/novels/:slug", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
+    if (ctx.isNovelBusy(slug)) {
       return c.json({ error: "任务运行期间禁止删除，请先停止任务" }, 409);
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    await fs.rm(repo.rootDir, { recursive: true, force: true });
-    return c.json({ ok: true, deleted: slug });
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "任务运行期间禁止删除，请先停止任务" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      await fs.rm(repo.rootDir, { recursive: true, force: true });
+      jobs.deleteNovel(slug);
+      return c.json({ ok: true, deleted: slug });
+    });
   });
 
   // 3f. Export full novel project backup (.zip)
@@ -890,8 +906,8 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
   // 5d. Create a new human-authored / co-written chapter directly from the Writer Desk
   app.post("/api/novels/:slug/chapters", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再新建章节" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再新建章节" }, 409);
     }
     const parsed = CreateChapterBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -900,90 +916,96 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         400,
       );
     }
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再新建章节" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    const [config, runState, existingNums, summaries, chars] = await Promise.all([
-      repo.readConfig(),
-      repo.readRunState(),
-      repo.listChapterNumbers(),
-      repo.readChapterSummaries(),
-      repo.readCharacters(),
-    ]);
+      const [config, runState, existingNums, summaries, chars] = await Promise.all([
+        repo.readConfig(),
+        repo.readRunState(),
+        repo.listChapterNumbers(),
+        repo.readChapterSummaries(),
+        repo.readCharacters(),
+      ]);
 
-    const maxExisting = existingNums.reduce((m, n) => Math.max(m, n), 0);
-    const nextNum = parsed.data.chapterNumber ?? Math.max(runState.completedChapters, maxExisting) + 1;
-    if (existingNums.includes(nextNum)) {
-      return c.json({ error: `第 ${nextNum} 章已存在，请直接在编辑器中修改` }, 409);
-    }
+      const maxExisting = existingNums.reduce((m, n) => Math.max(m, n), 0);
+      const nextNum =
+        parsed.data.chapterNumber ?? Math.max(runState.completedChapters, maxExisting) + 1;
+      if (existingNums.includes(nextNum)) {
+        return c.json({ error: `第 ${nextNum} 章已存在，请直接在编辑器中修改` }, 409);
+      }
 
-    const title = parsed.data.title.trim();
-    const body = parsed.data.body.trim();
-    const wordCount = Math.max(1, countChineseWords(body));
-    const volumeNumber = Math.floor((nextNum - 1) / Math.max(1, config.chaptersPerVolume)) + 1;
+      const title = parsed.data.title.trim();
+      const body = parsed.data.body.trim();
+      const wordCount = Math.max(1, countChineseWords(body));
+      const volumeNumber = Math.floor((nextNum - 1) / Math.max(1, config.chaptersPerVolume)) + 1;
 
-    await repo.writeChapterText(nextNum, title, body);
+      await repo.writeChapterText(nextNum, title, body);
 
-    const whitelist = extractEntityWhitelist(
-      chars,
-      config.style.antiRepetition.customWhitelistEntities,
-    );
-    const lintReport = lintChapter({
-      body,
-      styleConfig: config.style,
-      beatCount: 4,
-      whitelistEntities: whitelist,
-    });
-
-    const snippet = body.replace(/\s+/g, " ").slice(0, 220);
-    const nextSummaries = [
-      ...summaries.filter((s) => s.chapterNumber !== nextNum),
-      {
-        chapterNumber: nextNum,
-        volumeNumber,
-        title,
-        wordCount,
-        openingType: "detail" as const,
-        endingType: "reveal" as const,
-        emotionalBeat: "buildup" as const,
-        conflictPattern: "作家手写共创",
-        summary: snippet || `作家新建第 ${nextNum} 章《${title}》`,
-        keyEvents: [`撰写第 ${nextNum} 章《${title}》`],
-        unresolvedThreads: [],
-      },
-    ].sort((a, b) => a.chapterNumber - b.chapterNumber);
-
-    await repo.writeChapterSummaries(nextSummaries);
-    await repo.upsertChapterSearchIndex(nextNum, title, snippet, body);
-
-    const newCompleted = Math.max(runState.completedChapters, nextNum);
-    if (newCompleted > config.targetTotalChapters) {
-      await repo.writeConfig({
-        ...config,
-        targetTotalChapters: Math.min(2000, newCompleted + config.chaptersPerVolume),
+      const whitelist = extractEntityWhitelist(
+        chars,
+        config.style.antiRepetition.customWhitelistEntities,
+      );
+      const lintReport = lintChapter({
+        body,
+        styleConfig: config.style,
+        beatCount: 4,
+        whitelistEntities: whitelist,
       });
-    }
 
-    await repo.writeRunState({
-      ...runState,
-      completedChapters: newCompleted,
-      currentChapter: newCompleted + 1,
-      currentStage: "OUTLINE",
-      rewriteAttempt: 0,
-      updatedAt: new Date().toISOString(),
+      const snippet = body.replace(/\s+/g, " ").slice(0, 220);
+      const nextSummaries = [
+        ...summaries.filter((s) => s.chapterNumber !== nextNum),
+        {
+          chapterNumber: nextNum,
+          volumeNumber,
+          title,
+          wordCount,
+          openingType: "detail" as const,
+          endingType: "reveal" as const,
+          emotionalBeat: "buildup" as const,
+          conflictPattern: "作家手写共创",
+          summary: snippet || `作家新建第 ${nextNum} 章《${title}》`,
+          keyEvents: [`撰写第 ${nextNum} 章《${title}》`],
+          unresolvedThreads: [],
+        },
+      ].sort((a, b) => a.chapterNumber - b.chapterNumber);
+
+      await repo.writeChapterSummaries(nextSummaries);
+      await repo.upsertChapterSearchIndex(nextNum, title, snippet, body);
+
+      const newCompleted = Math.max(runState.completedChapters, nextNum);
+      if (newCompleted > config.targetTotalChapters) {
+        await repo.writeConfig({
+          ...config,
+          targetTotalChapters: Math.min(2000, newCompleted + config.chaptersPerVolume),
+        });
+      }
+
+      await repo.writeRunState({
+        ...runState,
+        completedChapters: newCompleted,
+        currentChapter: newCompleted + 1,
+        currentStage: "OUTLINE",
+        rewriteAttempt: 0,
+        updatedAt: new Date().toISOString(),
+      });
+      await repo.saveSnapshot(nextNum);
+
+      return c.json(
+        {
+          ok: true,
+          chapterNumber: nextNum,
+          title,
+          wordCount,
+          lintReport,
+        },
+        201,
+      );
     });
-    await repo.saveSnapshot(nextNum);
-
-    return c.json(
-      {
-        ok: true,
-        chapterNumber: nextNum,
-        title,
-        wordCount,
-        lintReport,
-      },
-      201,
-    );
   });
 
   // 6c. Writer Desk context-aware AI continuation (uses saved ContextPinConfig + full existing world state)
@@ -993,8 +1015,8 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     if (!Number.isInteger(num) || num < 1) {
       return c.json({ error: "无效章节号" }, 400);
     }
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再调用 AI 续写" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再调用 AI 续写" }, 409);
     }
     const parsed = ContinueChapterBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -1089,10 +1111,13 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         pinConfig: contextPin,
       });
 
-      await repo.writeRunState({
-        ...runState,
-        usage: gateway.getUsage(),
-        updatedAt: new Date().toISOString(),
+      await ctx.withNovelLock(slug, async () => {
+        const latestRunState = await repo.readRunState();
+        await repo.writeRunState({
+          ...latestRunState,
+          usage: mergeIncrementalUsage(latestRunState.usage, runState.usage, gateway.getUsage()),
+          updatedAt: new Date().toISOString(),
+        });
       });
 
       return c.json({
@@ -1119,65 +1144,70 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     if (!Number.isInteger(num) || num < 1) {
       return c.json({ error: "无效章节号" }, 400);
     }
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在生成章节，请等待完成或暂停后再编辑" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在生成或扩容章节，请等待完成或暂停后再编辑" }, 409);
     }
     const parsed = UpdateChapterBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "参数校验失败", details: parsed.error.issues }, 400);
     }
 
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const [config, summaries, chars, beats, prevBody] = await Promise.all([
-      repo.readConfig(),
-      repo.readChapterSummaries(),
-      repo.readCharacters(),
-      repo.readChapterBeats(num),
-      repo.readChapterText(num),
-    ]);
-    const existingSum = summaries.find((s) => s.chapterNumber === num);
-    const title = parsed.data.title ?? existingSum?.title ?? beats?.title ?? `第${num}章`;
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在生成或扩容章节，请等待完成或暂停后再编辑" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      const [config, summaries, chars, beats, prevBody] = await Promise.all([
+        repo.readConfig(),
+        repo.readChapterSummaries(),
+        repo.readCharacters(),
+        repo.readChapterBeats(num),
+        repo.readChapterText(num),
+      ]);
+      const existingSum = summaries.find((s) => s.chapterNumber === num);
+      const title = parsed.data.title ?? existingSum?.title ?? beats?.title ?? `第${num}章`;
 
-    await repo.writeChapterText(num, title, parsed.data.body);
-    if (prevBody !== null && prevBody !== parsed.data.body) {
-      await repo.writeChapterDiff({
-        chapterNumber: num,
-        beforeBody: prevBody,
-        afterBody: parsed.data.body,
-        source: "manual_edit",
-        recordedAt: new Date().toISOString(),
+      await repo.writeChapterText(num, title, parsed.data.body);
+      if (prevBody !== null && prevBody !== parsed.data.body) {
+        await repo.writeChapterDiff({
+          chapterNumber: num,
+          beforeBody: prevBody,
+          afterBody: parsed.data.body,
+          source: "manual_edit",
+          recordedAt: new Date().toISOString(),
+        });
+      }
+
+      const whitelist = extractEntityWhitelist(
+        chars,
+        config.style.antiRepetition.customWhitelistEntities,
+      );
+      const lintReport = lintChapter({
+        body: parsed.data.body,
+        styleConfig: config.style,
+        beatCount: beats?.beats.length ?? 4,
+        whitelistEntities: whitelist,
       });
-    }
 
-    const whitelist = extractEntityWhitelist(
-      chars,
-      config.style.antiRepetition.customWhitelistEntities,
-    );
-    const lintReport = lintChapter({
-      body: parsed.data.body,
-      styleConfig: config.style,
-      beatCount: beats?.beats.length ?? 4,
-      whitelistEntities: whitelist,
-    });
+      if (existingSum) {
+        existingSum.title = title;
+        existingSum.wordCount = lintReport.wordCount;
+        await repo.writeChapterSummaries(summaries);
+      }
+      await repo.upsertChapterSearchIndex(
+        num,
+        title,
+        existingSum?.summary ?? "",
+        parsed.data.body,
+      );
 
-    if (existingSum) {
-      existingSum.title = title;
-      existingSum.wordCount = lintReport.wordCount;
-      await repo.writeChapterSummaries(summaries);
-    }
-    await repo.upsertChapterSearchIndex(
-      num,
-      title,
-      existingSum?.summary ?? "",
-      parsed.data.body,
-    );
-
-    return c.json({
-      ok: true,
-      chapterNumber: num,
-      title,
-      lintReport,
+      return c.json({
+        ok: true,
+        chapterNumber: num,
+        title,
+        lintReport,
+      });
     });
   });
 
@@ -1188,8 +1218,8 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     if (!Number.isInteger(num) || num < 1) {
       return c.json({ error: "无效章节号" }, 400);
     }
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请等待完成或暂停后再进行局部精修" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请等待完成或暂停后再进行局部精修" }, 409);
     }
     const parsed = InlineRewriteBodySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -1260,10 +1290,13 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         instruction: parsed.data.instruction?.trim() || undefined,
       });
 
-      await repo.writeRunState({
-        ...runState,
-        usage: gateway.getUsage(),
-        updatedAt: new Date().toISOString(),
+      await ctx.withNovelLock(slug, async () => {
+        const latestRunState = await repo.readRunState();
+        await repo.writeRunState({
+          ...latestRunState,
+          usage: mergeIncrementalUsage(latestRunState.usage, runState.usage, gateway.getUsage()),
+          updatedAt: new Date().toISOString(),
+        });
       });
 
       if (!result.rewrittenText) {
@@ -1324,92 +1357,102 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
   // 8. Save edits to World Bible, Style Guide, or Config YAML
   app.put("/api/novels/:slug/bible", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改设定或配置" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改设定或配置" }, 409);
     }
     const parsed = UpdateBibleBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "参数校验失败", details: parsed.error.issues }, 400);
     }
 
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-
-    if (parsed.data.worldMarkdown !== undefined) {
-      await repo.writeWorldBible(parsed.data.worldMarkdown);
-    }
-    if (parsed.data.styleGuideMarkdown !== undefined) {
-      await repo.writeStyleGuide(parsed.data.styleGuideMarkdown);
-    }
-    if (parsed.data.configYaml !== undefined) {
-      try {
-        const parsedCfg = NovelConfigSchema.parse(YAML.parse(parsed.data.configYaml));
-        if (parsedCfg.slug !== slug) {
-          return c.json({ error: "不能修改配置文件中的 slug 标识" }, 400);
-        }
-        const safeCfg = await settingsStore.validateOrSanitizeNovelProviders(parsedCfg, "reject");
-        await repo.writeConfig(safeCfg);
-      } catch (err) {
-        return c.json(
-          { error: `YAML 配置校验失败：${err instanceof Error ? err.message : String(err)}` },
-          400,
-        );
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改设定或配置" }, 409);
       }
-    }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    return c.json({ ok: true });
+      if (parsed.data.worldMarkdown !== undefined) {
+        await repo.writeWorldBible(parsed.data.worldMarkdown);
+      }
+      if (parsed.data.styleGuideMarkdown !== undefined) {
+        await repo.writeStyleGuide(parsed.data.styleGuideMarkdown);
+      }
+      if (parsed.data.configYaml !== undefined) {
+        try {
+          const parsedCfg = NovelConfigSchema.parse(YAML.parse(parsed.data.configYaml));
+          if (parsedCfg.slug !== slug) {
+            return c.json({ error: "不能修改配置文件中的 slug 标识" }, 400);
+          }
+          const safeCfg = await settingsStore.validateOrSanitizeNovelProviders(parsedCfg, "reject");
+          await repo.writeConfig(safeCfg);
+        } catch (err) {
+          return c.json(
+            { error: `YAML 配置校验失败：${err instanceof Error ? err.message : String(err)}` },
+            400,
+          );
+        }
+      }
+
+      return c.json({ ok: true });
+    });
   });
 
   // 8b. Update Multi-Provider & Per-Role Model Routing visually
   app.put("/api/novels/:slug/models", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改模型路由" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改模型路由" }, 409);
     }
     const parsed = UpdateModelsBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {
       return c.json({ error: "模型路由配置校验失败", details: parsed.error.issues }, 400);
     }
 
-    const repo = ctx.getRepo(slug);
-    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
-    const existing = await repo.readConfig();
-
-    // Ensure every referenced provider exists in providers map
-    const normalizedModels: Record<string, unknown> = {};
-    for (const [role, route] of Object.entries(parsed.data.models)) {
-      if (!route) continue;
-      if (!parsed.data.providers[route.provider]) {
-        return c.json(
-          { error: `角色 "${role}" 引用了未定义的 Provider "${route.provider}"` },
-          400,
-        );
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改模型路由" }, 409);
       }
-      normalizedModels[role] = route;
-    }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      const existing = await repo.readConfig();
 
-    try {
-      const nextConfig = NovelConfigSchema.parse({
-        ...existing,
-        providers: parsed.data.providers,
-        models: normalizedModels,
-      });
-      const safeConfig = await settingsStore.validateOrSanitizeNovelProviders(
-        nextConfig,
-        "reject",
-      );
-      await repo.writeConfig(safeConfig);
-      return c.json({ ok: true, config: safeConfig });
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-    }
+      // Ensure every referenced provider exists in providers map
+      const normalizedModels: Record<string, unknown> = {};
+      for (const [role, route] of Object.entries(parsed.data.models)) {
+        if (!route) continue;
+        if (!parsed.data.providers[route.provider]) {
+          return c.json(
+            { error: `角色 "${role}" 引用了未定义的 Provider "${route.provider}"` },
+            400,
+          );
+        }
+        normalizedModels[role] = route;
+      }
+
+      try {
+        const nextConfig = NovelConfigSchema.parse({
+          ...existing,
+          providers: parsed.data.providers,
+          models: normalizedModels,
+        });
+        const safeConfig = await settingsStore.validateOrSanitizeNovelProviders(
+          nextConfig,
+          "reject",
+        );
+        await repo.writeConfig(safeConfig);
+        return c.json({ ok: true, config: safeConfig });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
   });
 
   // 8c. Update novel narrative mode / style preferences
   app.put("/api/novels/:slug/style", async (c) => {
     const slug = c.req.param("slug");
-    if (jobs.isRunning(slug)) {
-      return c.json({ error: "当前正在运行生成任务，请先暂停后再修改叙事模式" }, 409);
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行生成或扩容任务，请先暂停后再修改叙事模式" }, 409);
     }
     const parsed = UpdateStyleBodySchema.safeParse(await c.req.json());
     if (!parsed.success) {

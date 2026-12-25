@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +15,12 @@ import {
 } from "electron";
 import { serve, type ServerType } from "@hono/node-server";
 import dotenv from "dotenv";
-import { createServerApp, JobManager } from "@story-forge/server/app";
+import {
+  createRebindableServerController,
+  createServerApp,
+  JobManager,
+  type RebindableServerController,
+} from "@story-forge/server/app";
 import { isSafeExternalHttpUrl } from "./self-replace.js";
 import { DesktopUpdater } from "./updater.js";
 
@@ -25,24 +29,14 @@ const currentDir =
 const repoRoot = path.resolve(currentDir, "..", "..", "..");
 
 let mainWindow: BrowserWindow | null = null;
-let httpServer: ServerType | null = null;
+let serverController: RebindableServerController<ServerType> | null = null;
 let activePort = 3456;
 let currentNovelsRootDir = "";
 let desktopIpcRegistered = false;
 let confirmedQuitWithActiveJob = false;
 const approvedHostPaths = new Set<string>();
 const desktopJobManager = new JobManager();
-let rebindChain: Promise<void> = Promise.resolve();
 const desktopUpdater = new DesktopUpdater(() => mainWindow);
-
-function closeHttpServer(srv: ServerType | null): Promise<void> {
-  if (!srv) return Promise.resolve();
-  return new Promise((resolve) => {
-    const httpSrv = srv as unknown as Partial<Server>;
-    httpSrv.closeAllConnections?.();
-    srv.close(() => resolve());
-  });
-}
 
 function openSafeExternal(rawUrl: string): void {
   if (isSafeExternalHttpUrl(rawUrl)) {
@@ -114,32 +108,31 @@ function startEmbeddedServer(
     },
     onLanModeChange: async (enabled) => {
       const targetHost = enabled ? "0.0.0.0" : "127.0.0.1";
-      const task = rebindChain.then(async () => {
-        const prev = httpServer;
-        httpServer = null;
-        await closeHttpServer(prev);
-        await new Promise<void>((resolve, reject) => {
-          const srv = serve(
-            { fetch: honoApp.fetch, port: activePort, hostname: targetHost },
-            () => {
-              httpServer = srv;
-              resolve();
-            },
-          );
-          srv.once("error", (err) => reject(err));
-        });
-      });
-      rebindChain = task.catch(() => {});
-      return task;
+      if (!serverController) {
+        throw new Error("Embedded HTTP server is not initialized");
+      }
+      await serverController.rebind(targetHost);
     },
   });
+
+  const listenOnHost = (hostname: string, targetPort: number): Promise<ServerType> =>
+    new Promise((resolve, reject) => {
+      const srv = serve({ fetch: honoApp.fetch, port: targetPort, hostname }, () => {
+        resolve(srv);
+      });
+      srv.once("error", (err) => reject(err));
+    });
 
   return new Promise((resolve, reject) => {
     const tryListen = (port: number, fallbackStep: number) => {
       const server = serve(
         { fetch: honoApp.fetch, port, hostname: initialHostname },
         (info: AddressInfo) => {
-          httpServer = server;
+          serverController = createRebindableServerController<ServerType>({
+            initialServer: server,
+            initialHostname,
+            listen: (hostname) => listenOnHost(hostname, info.port),
+          });
           resolve(info.port);
         },
       );
@@ -299,7 +292,7 @@ async function ensureEmbeddedServer(paths: {
   novelsRootDir: string;
   webDistDir: string;
 }): Promise<number> {
-  if (httpServer) {
+  if (serverController?.getServer()) {
     return activePort;
   }
   const preferredPort = Number.parseInt(process.env.PORT ?? "3456", 10);
@@ -444,9 +437,10 @@ app.on("before-quit", (event) => {
   }
 
   desktopUpdater.dispose();
-  if (httpServer) {
-    void closeHttpServer(httpServer);
-    httpServer = null;
+  if (serverController) {
+    const ctrl = serverController;
+    serverController = null;
+    void ctrl.shutdown();
   }
 });
 

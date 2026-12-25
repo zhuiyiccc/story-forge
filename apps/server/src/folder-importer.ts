@@ -540,6 +540,7 @@ export async function importLocalFolder(options: {
   maxBudgetUsd?: number;
   configureConfig?: (base: NovelConfig) => Promise<NovelConfig>;
   sanitizeImportedConfig?: (cfg: NovelConfig) => Promise<NovelConfig>;
+  isSlugBusy?: (slug: string) => boolean;
 }): Promise<{
   kind: FolderScanResult["kind"];
   imported: ImportedNovelResult[];
@@ -605,6 +606,11 @@ export async function importLocalFolder(options: {
           destDir = path.join(targetRoot, finalSlug);
           await assertSafeNovelTargetDir(destDir);
         } else if (policy === "overwrite") {
+          if (options.isSlugBusy?.(finalSlug)) {
+            throw new Error(
+              `目标小说 "${finalSlug}" 当前正在运行后台生成或扩容任务，禁止覆盖导入，请先暂停任务`,
+            );
+          }
           await fs.rm(destDir, { recursive: true, force: true });
         }
       }
@@ -644,6 +650,11 @@ export async function importLocalFolder(options: {
         finalSlug = await pickAvailableSlug(finalSlug, targetRoot);
         await assertSafeNovelTargetDir(path.join(targetRoot, finalSlug));
       } else if (policy === "overwrite") {
+        if (options.isSlugBusy?.(finalSlug)) {
+          throw new Error(
+            `目标小说 "${finalSlug}" 当前正在运行后台生成或扩容任务，禁止覆盖导入，请先暂停任务`,
+          );
+        }
         await fs.rm(path.join(targetRoot, finalSlug), { recursive: true, force: true });
       } else {
         throw new Error(`书库中已存在标识 "${finalSlug}"，请更换目录标识或选择覆盖/重命名`);
@@ -707,6 +718,7 @@ export async function importUploadedFolderFiles(options: {
   maxBudgetUsd?: number;
   configureConfig?: (base: NovelConfig) => Promise<NovelConfig>;
   sanitizeImportedConfig?: (cfg: NovelConfig) => Promise<NovelConfig>;
+  isSlugBusy?: (slug: string) => boolean;
 }): Promise<{
   kind: FolderScanResult["kind"];
   imported: ImportedNovelResult[];
@@ -758,6 +770,7 @@ export async function importUploadedFolderFiles(options: {
       maxBudgetUsd: options.maxBudgetUsd,
       configureConfig: options.configureConfig,
       sanitizeImportedConfig: options.sanitizeImportedConfig,
+      isSlugBusy: options.isSlugBusy,
     });
   } finally {
     await fs.rm(tmpStage, { recursive: true, force: true });

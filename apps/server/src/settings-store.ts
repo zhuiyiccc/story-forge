@@ -390,11 +390,27 @@ export async function upsertEnvFileVar(
 }
 
 export class GlobalSettingsStore {
+  private writeChain: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly settingsFilePath: string,
     private readonly envFilePath: string | undefined,
     private readonly env: Record<string, string | undefined>,
   ) {}
+
+  private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.writeChain;
+    let release!: () => void;
+    this.writeChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   getEnvFilePath(): string | undefined {
     return this.envFilePath;
@@ -602,37 +618,39 @@ export class GlobalSettingsStore {
       isLocal: input.isLocal ?? isLocalBaseURL(baseURL),
     });
 
-    const saved = await this.readRaw();
-    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
-    await this.assertSafeKeyBindingOnSave({
-      saved,
-      nextBaseURL: baseURL,
-      apiKeyEnv,
-      providedNewKey,
-      clearKey: Boolean(input.clearKey),
+    return this.withWriteLock(async () => {
+      const saved = await this.readRaw();
+      const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+      await this.assertSafeKeyBindingOnSave({
+        saved,
+        nextBaseURL: baseURL,
+        apiKeyEnv,
+        providedNewKey,
+        clearKey: Boolean(input.clearKey),
+      });
+      saved.providers[id] = parsed;
+      await this.writeRaw(saved);
+
+      if (input.clearKey) {
+        delete this.env[apiKeyEnv];
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, apiKeyEnv, null);
+        }
+      } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+        const cleanKey = input.apiKey.trim();
+        this.env[apiKeyEnv] = cleanKey;
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, apiKeyEnv, cleanKey);
+        }
+      }
+
+      const all = await this.listProviders();
+      const updated = all.providers.find((p) => p.id === id);
+      if (!updated) {
+        throw new Error(`保存厂商 "${id}" 失败`);
+      }
+      return updated;
     });
-    saved.providers[id] = parsed;
-    await this.writeRaw(saved);
-
-    if (input.clearKey) {
-      delete this.env[apiKeyEnv];
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, apiKeyEnv, null);
-      }
-    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
-      const cleanKey = input.apiKey.trim();
-      this.env[apiKeyEnv] = cleanKey;
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, apiKeyEnv, cleanKey);
-      }
-    }
-
-    const all = await this.listProviders();
-    const updated = all.providers.find((p) => p.id === id);
-    if (!updated) {
-      throw new Error(`保存厂商 "${id}" 失败`);
-    }
-    return updated;
   }
 
   async removeProvider(id: string): Promise<void> {
@@ -640,20 +658,24 @@ export class GlobalSettingsStore {
     if (builtin) {
       throw new Error(`内置预设 "${id}" 不可删除，如需清除密钥请点击清除 Key。`);
     }
-    const saved = await this.readRaw();
-    if (!saved.providers[id]) {
-      return;
-    }
-    delete saved.providers[id];
-    await this.writeRaw(saved);
+    await this.withWriteLock(async () => {
+      const saved = await this.readRaw();
+      if (!saved.providers[id]) {
+        return;
+      }
+      delete saved.providers[id];
+      await this.writeRaw(saved);
+    });
   }
 
   async saveDefaults(defaults: DefaultModelProfile): Promise<ResolvedDefaultModelProfile> {
     const validated = normalizeDefaultModelProfile(DefaultModelProfileSchema.parse(defaults));
-    const saved = await this.readRaw();
-    saved.defaults = validated;
-    await this.writeRaw(saved);
-    return validated;
+    return this.withWriteLock(async () => {
+      const saved = await this.readRaw();
+      saved.defaults = validated;
+      await this.writeRaw(saved);
+      return validated;
+    });
   }
 
   async getImageSettings(): Promise<{
@@ -680,41 +702,43 @@ export class GlobalSettingsStore {
     keyMasked: string;
     presets: typeof BUILTIN_IMAGE_PRESETS;
   }> {
-    const saved = await this.readRaw();
-    const merged = ImageSettingsSchema.parse({
-      ...saved.image,
-      ...input,
-      baseURL: (input.baseURL ?? saved.image.baseURL).trim().replace(/\/+$/, ""),
-      apiKeyEnv: (input.apiKeyEnv ?? saved.image.apiKeyEnv).trim().toUpperCase(),
-    });
-    if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
-      throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
-    }
-    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
-    await this.assertSafeKeyBindingOnSave({
-      saved,
-      nextBaseURL: merged.baseURL,
-      apiKeyEnv: merged.apiKeyEnv,
-      providedNewKey,
-      clearKey: Boolean(input.clearKey),
-    });
-    saved.image = merged;
-    await this.writeRaw(saved);
-
-    if (input.clearKey) {
-      delete this.env[merged.apiKeyEnv];
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+    return this.withWriteLock(async () => {
+      const saved = await this.readRaw();
+      const merged = ImageSettingsSchema.parse({
+        ...saved.image,
+        ...input,
+        baseURL: (input.baseURL ?? saved.image.baseURL).trim().replace(/\/+$/, ""),
+        apiKeyEnv: (input.apiKeyEnv ?? saved.image.apiKeyEnv).trim().toUpperCase(),
+      });
+      if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
+        throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
       }
-    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
-      const cleanKey = input.apiKey.trim();
-      this.env[merged.apiKeyEnv] = cleanKey;
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
-      }
-    }
+      const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+      await this.assertSafeKeyBindingOnSave({
+        saved,
+        nextBaseURL: merged.baseURL,
+        apiKeyEnv: merged.apiKeyEnv,
+        providedNewKey,
+        clearKey: Boolean(input.clearKey),
+      });
+      saved.image = merged;
+      await this.writeRaw(saved);
 
-    return this.getImageSettings();
+      if (input.clearKey) {
+        delete this.env[merged.apiKeyEnv];
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+        }
+      } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+        const cleanKey = input.apiKey.trim();
+        this.env[merged.apiKeyEnv] = cleanKey;
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
+        }
+      }
+
+      return this.getImageSettings();
+    });
   }
 
   private resolveDefaultTtsSettings(): TtsSettings {
@@ -772,44 +796,46 @@ export class GlobalSettingsStore {
     isConfigured: boolean;
     presets: ResolvedTtsPresetInfo[];
   }> {
-    const saved = await this.readRaw();
-    const current = saved.tts ?? this.resolveDefaultTtsSettings();
-    const merged = TtsSettingsSchema.parse({
-      ...current,
-      ...input,
-      baseURL: (input.baseURL ?? current.baseURL).trim().replace(/\/+$/, ""),
-      apiKeyEnv: (input.apiKeyEnv ?? current.apiKeyEnv).trim().toUpperCase(),
-      model: (input.model ?? current.model).trim(),
-      voice: (input.voice ?? current.voice).trim(),
-    });
-    if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
-      throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
-    }
-    const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
-    await this.assertSafeKeyBindingOnSave({
-      saved,
-      nextBaseURL: merged.baseURL,
-      apiKeyEnv: merged.apiKeyEnv,
-      providedNewKey,
-      clearKey: Boolean(input.clearKey),
-    });
-    saved.tts = merged;
-    await this.writeRaw(saved);
-
-    if (input.clearKey) {
-      delete this.env[merged.apiKeyEnv];
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+    return this.withWriteLock(async () => {
+      const saved = await this.readRaw();
+      const current = saved.tts ?? this.resolveDefaultTtsSettings();
+      const merged = TtsSettingsSchema.parse({
+        ...current,
+        ...input,
+        baseURL: (input.baseURL ?? current.baseURL).trim().replace(/\/+$/, ""),
+        apiKeyEnv: (input.apiKeyEnv ?? current.apiKeyEnv).trim().toUpperCase(),
+        model: (input.model ?? current.model).trim(),
+        voice: (input.voice ?? current.voice).trim(),
+      });
+      if (!isAllowedApiKeyEnv(merged.apiKeyEnv)) {
+        throw new Error(`环境变量名 "${merged.apiKeyEnv}" 必须以 _API_KEY 结尾`);
       }
-    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
-      const cleanKey = input.apiKey.trim();
-      this.env[merged.apiKeyEnv] = cleanKey;
-      if (this.envFilePath) {
-        await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
-      }
-    }
+      const providedNewKey = typeof input.apiKey === "string" && input.apiKey.trim().length > 0;
+      await this.assertSafeKeyBindingOnSave({
+        saved,
+        nextBaseURL: merged.baseURL,
+        apiKeyEnv: merged.apiKeyEnv,
+        providedNewKey,
+        clearKey: Boolean(input.clearKey),
+      });
+      saved.tts = merged;
+      await this.writeRaw(saved);
 
-    return this.getTtsSettings();
+      if (input.clearKey) {
+        delete this.env[merged.apiKeyEnv];
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, null);
+        }
+      } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+        const cleanKey = input.apiKey.trim();
+        this.env[merged.apiKeyEnv] = cleanKey;
+        if (this.envFilePath) {
+          await upsertEnvFileVar(this.envFilePath, merged.apiKeyEnv, cleanKey);
+        }
+      }
+
+      return this.getTtsSettings();
+    });
   }
 
   resolveEnvValue(envName: string): string | undefined {
@@ -1014,13 +1040,15 @@ export class GlobalSettingsStore {
   }
 
   async saveNovelsRootDir(dir: string | null): Promise<void> {
-    const file = await this.readRaw();
-    if (dir && dir.trim()) {
-      file.novelsRootDir = path.resolve(dir.trim());
-    } else {
-      delete file.novelsRootDir;
-    }
-    await this.writeRaw(file);
+    await this.withWriteLock(async () => {
+      const file = await this.readRaw();
+      if (dir && dir.trim()) {
+        file.novelsRootDir = path.resolve(dir.trim());
+      } else {
+        delete file.novelsRootDir;
+      }
+      await this.writeRaw(file);
+    });
   }
 
   async testConnection(input: {

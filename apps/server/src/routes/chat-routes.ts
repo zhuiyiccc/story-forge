@@ -174,7 +174,9 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
     try {
-      const deleted = await repo.deleteChatSession(sessionId);
+      const deleted = await ctx.withChatSessionLock(slug, sessionId, () =>
+        repo.deleteChatSession(sessionId),
+      );
       if (!deleted) return c.json({ error: "对话会话不存在" }, 404);
       return c.json({ ok: true });
     } catch (err) {
@@ -258,6 +260,13 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
           routeOverride,
           providerOverride,
           signal: ac.signal,
+          persistSession: (updater) =>
+            ctx.withChatSessionLock(slug, sessionId, async () => {
+              const latest = (await repo.readChatSession(sessionId)) ?? activeSession;
+              const next = updater(latest);
+              await repo.writeChatSession(next);
+              return next;
+            }),
           onEvent: (ev) => {
             enqueue(ev.type, ev);
           },
@@ -280,6 +289,12 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
     const slug = c.req.param("slug");
     const sessionId = c.req.param("sessionId");
     const proposalId = c.req.param("proposalId");
+    if (ctx.isNovelBusy(slug)) {
+      return c.json(
+        { error: "当前正在运行后台生成或扩容任务，请先等待完成或暂停后再应用 AI 修改提案" },
+        409,
+      );
+    }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
@@ -288,45 +303,55 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
       return c.json({ error: "参数无效", details: parsedBody.error.issues }, 400);
     }
 
-    let session: ChatSession | null = null;
-    try {
-      session = await repo.readChatSession(sessionId);
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
-    }
-    if (!session) return c.json({ error: "对话会话不存在" }, 404);
+    return ctx.withNovelLock(slug, () =>
+      ctx.withChatSessionLock(slug, sessionId, async () => {
+        if (ctx.isNovelBusy(slug)) {
+          return c.json(
+            { error: "当前正在运行后台生成或扩容任务，请先等待完成或暂停后再应用 AI 修改提案" },
+            409,
+          );
+        }
+        let session: ChatSession | null = null;
+        try {
+          session = await repo.readChatSession(sessionId);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
+        }
+        if (!session) return c.json({ error: "对话会话不存在" }, 404);
 
-    const proposal = session.proposals.find((p) => p.id === proposalId);
-    if (!proposal) return c.json({ error: "修改提案不存在" }, 404);
-    if (proposal.status !== "pending") {
-      return c.json({ error: `该提案当前状态为 ${proposal.status}，无法重复应用` }, 409);
-    }
+        const proposal = session.proposals.find((p) => p.id === proposalId);
+        if (!proposal) return c.json({ error: "修改提案不存在" }, 404);
+        if (proposal.status !== "pending") {
+          return c.json({ error: `该提案当前状态为 ${proposal.status}，无法重复应用` }, 409);
+        }
 
-    try {
-      const applied = await applyChatProposal({
-        repo,
-        sessionId,
-        proposal,
-        acceptedHunkIds: parsedBody.data.acceptedHunkIds,
-      });
+        try {
+          const applied = await applyChatProposal({
+            repo,
+            sessionId,
+            proposal,
+            acceptedHunkIds: parsedBody.data.acceptedHunkIds,
+          });
 
-      const nextSession: ChatSession = {
-        ...session,
-        proposals: session.proposals.map((p) => (p.id === proposalId ? applied.proposal : p)),
-        updatedAt: new Date().toISOString(),
-      };
-      await repo.writeChatSession(nextSession);
+          const nextSession: ChatSession = {
+            ...session,
+            proposals: session.proposals.map((p) => (p.id === proposalId ? applied.proposal : p)),
+            updatedAt: new Date().toISOString(),
+          };
+          await repo.writeChatSession(nextSession);
 
-      return c.json({
-        ok: true,
-        proposal: applied.proposal,
-        checkpoint: applied.checkpoint,
-        updatedChapter: applied.updatedChapter,
-        updatedChapters: applied.updatedChapters,
-      });
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
-    }
+          return c.json({
+            ok: true,
+            proposal: applied.proposal,
+            checkpoint: applied.checkpoint,
+            updatedChapter: applied.updatedChapter,
+            updatedChapters: applied.updatedChapters,
+          });
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+      }),
+    );
   });
 
   // 8. Reject proposal
@@ -337,32 +362,34 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    let session: ChatSession | null = null;
-    try {
-      session = await repo.readChatSession(sessionId);
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
-    }
-    if (!session) return c.json({ error: "对话会话不存在" }, 404);
+    return ctx.withChatSessionLock(slug, sessionId, async () => {
+      let session: ChatSession | null = null;
+      try {
+        session = await repo.readChatSession(sessionId);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
+      }
+      if (!session) return c.json({ error: "对话会话不存在" }, 404);
 
-    const proposal = session.proposals.find((p) => p.id === proposalId);
-    if (!proposal) return c.json({ error: "修改提案不存在" }, 404);
-    if (proposal.status !== "pending") {
-      return c.json({ error: `该提案当前状态为 ${proposal.status}` }, 409);
-    }
+      const proposal = session.proposals.find((p) => p.id === proposalId);
+      if (!proposal) return c.json({ error: "修改提案不存在" }, 404);
+      if (proposal.status !== "pending") {
+        return c.json({ error: `该提案当前状态为 ${proposal.status}` }, 409);
+      }
 
-    const updated = {
-      ...proposal,
-      status: "rejected" as const,
-      rejectedAt: new Date().toISOString(),
-    };
-    const nextSession: ChatSession = {
-      ...session,
-      proposals: session.proposals.map((p) => (p.id === proposalId ? updated : p)),
-      updatedAt: new Date().toISOString(),
-    };
-    await repo.writeChatSession(nextSession);
-    return c.json({ ok: true, proposal: updated });
+      const updated = {
+        ...proposal,
+        status: "rejected" as const,
+        rejectedAt: new Date().toISOString(),
+      };
+      const nextSession: ChatSession = {
+        ...session,
+        proposals: session.proposals.map((p) => (p.id === proposalId ? updated : p)),
+        updatedAt: new Date().toISOString(),
+      };
+      await repo.writeChatSession(nextSession);
+      return c.json({ ok: true, proposal: updated });
+    });
   });
 
   // 9. Restore checkpoint (Undo an applied AI edit)
@@ -370,32 +397,48 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
     const slug = c.req.param("slug");
     const sessionId = c.req.param("sessionId");
     const checkpointId = c.req.param("checkpointId");
+    if (ctx.isNovelBusy(slug)) {
+      return c.json(
+        { error: "当前正在运行后台生成或扩容任务，请先等待完成或暂停后再从检查点撤销修改" },
+        409,
+      );
+    }
     const repo = ctx.getRepo(slug);
     if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
 
-    let session: ChatSession | null = null;
-    try {
-      session = await repo.readChatSession(sessionId);
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
-    }
-    if (!session) return c.json({ error: "对话会话不存在" }, 404);
+    return ctx.withNovelLock(slug, () =>
+      ctx.withChatSessionLock(slug, sessionId, async () => {
+        if (ctx.isNovelBusy(slug)) {
+          return c.json(
+            { error: "当前正在运行后台生成或扩容任务，请先等待完成或暂停后再从检查点撤销修改" },
+            409,
+          );
+        }
+        let session: ChatSession | null = null;
+        try {
+          session = await repo.readChatSession(sessionId);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : "会话 ID 无效" }, 400);
+        }
+        if (!session) return c.json({ error: "对话会话不存在" }, 404);
 
-    const checkpoint = await repo.readChatCheckpoint(checkpointId);
-    if (!checkpoint || checkpoint.sessionId !== sessionId) {
-      return c.json({ error: "检查点不存在" }, 404);
-    }
+        const checkpoint = await repo.readChatCheckpoint(checkpointId);
+        if (!checkpoint || checkpoint.sessionId !== sessionId) {
+          return c.json({ error: "检查点不存在" }, 404);
+        }
 
-    const restored = await restoreChatCheckpoint(repo, checkpoint);
-    const nextSession: ChatSession = {
-      ...session,
-      proposals: session.proposals.map((p) =>
-        p.id === checkpoint.proposalId ? { ...p, status: "superseded" as const } : p,
-      ),
-      updatedAt: new Date().toISOString(),
-    };
-    await repo.writeChatSession(nextSession);
+        const restored = await restoreChatCheckpoint(repo, checkpoint);
+        const nextSession: ChatSession = {
+          ...session,
+          proposals: session.proposals.map((p) =>
+            p.id === checkpoint.proposalId ? { ...p, status: "superseded" as const } : p,
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        await repo.writeChatSession(nextSession);
 
-    return c.json({ ok: true, checkpoint: restored });
+        return c.json({ ok: true, checkpoint: restored });
+      }),
+    );
   });
 }

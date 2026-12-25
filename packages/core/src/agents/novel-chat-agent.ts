@@ -201,6 +201,8 @@ export interface RunNovelChatTurnInput {
   signal?: AbortSignal;
   maxToolRounds?: number;
   onEvent?: (event: ChatStreamEvent) => void;
+  /** Optional serialized session writer (e.g. per-session server mutex) to avoid lost proposal state updates during streaming */
+  persistSession?: (updater: (latest: ChatSession) => ChatSession) => Promise<ChatSession>;
 }
 
 export interface RunNovelChatTurnResult {
@@ -490,24 +492,33 @@ ${briefingMd.slice(0, 6000)}`;
     createdAt: new Date().toISOString(),
   };
 
-  const shouldAutoTitle =
-    session.messages.length === 0 &&
-    (!session.title || session.title === "新对话" || session.title.startsWith("新对话 "));
-  const nextTitle = shouldAutoTitle
-    ? userText.trim().replace(/\s+/g, " ").slice(0, 22) || "新对话"
-    : session.title;
-
-  const updatedSession: ChatSession = {
-    ...session,
-    title: nextTitle,
-    mode,
-    ...(routeOverride ? { modelOverride: routeOverride } : {}),
-    messages: [...session.messages, userMessage, assistantMessage],
-    proposals: [...session.proposals, ...newProposals],
-    updatedAt: new Date().toISOString(),
+  const buildMergedSession = (latest: ChatSession): ChatSession => {
+    const isInitialTurn =
+      latest.messages.length === 0 &&
+      (!latest.title || latest.title === "新对话" || latest.title.startsWith("新对话 "));
+    const mergedTitle = isInitialTurn
+      ? userText.trim().replace(/\s+/g, " ").slice(0, 22) || "新对话"
+      : latest.title;
+    return {
+      ...latest,
+      title: mergedTitle,
+      mode,
+      ...(routeOverride ? { modelOverride: routeOverride } : {}),
+      messages: [...latest.messages, userMessage, assistantMessage],
+      proposals: [...latest.proposals, ...newProposals],
+      updatedAt: new Date().toISOString(),
+    };
   };
 
-  await repo.writeChatSession(updatedSession);
+  let updatedSession: ChatSession;
+  if (input.persistSession) {
+    updatedSession = await input.persistSession(buildMergedSession);
+  } else {
+    const latestOnDisk = await repo.readChatSession(session.id).catch(() => null);
+    updatedSession = buildMergedSession(latestOnDisk ?? session);
+    await repo.writeChatSession(updatedSession);
+  }
+  const nextTitle = updatedSession.title;
 
   onEvent?.({
     type: "chat_done",

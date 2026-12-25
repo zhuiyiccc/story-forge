@@ -80,13 +80,16 @@ export async function applyChatProposal(params: {
     await repo.saveChatCheckpoint(checkpoint);
     await repo.writeChapterText(payload.chapterNumber, nextTitle, nextBody);
 
-    if (existingSum && existingSum.title !== nextTitle) {
-      const nextSummaries = summaries.map((s) =>
-        s.chapterNumber === payload.chapterNumber
-          ? { ...s, title: nextTitle, wordCount: countChineseWords(nextBody) }
-          : s,
-      );
-      await repo.writeChapterSummaries(nextSummaries);
+    if (existingSum) {
+      const nextWordCount = countChineseWords(nextBody);
+      if (existingSum.title !== nextTitle || existingSum.wordCount !== nextWordCount) {
+        const nextSummaries = summaries.map((s) =>
+          s.chapterNumber === payload.chapterNumber
+            ? { ...s, title: nextTitle, wordCount: nextWordCount }
+            : s,
+        );
+        await repo.writeChapterSummaries(nextSummaries);
+      }
     }
 
     await repo.upsertChapterSearchIndex(
@@ -297,18 +300,129 @@ export async function applyChatProposal(params: {
     };
   }
 
-  // memory
-  let currentJson = "[]";
+  // target === "memory"
+  const parsedAfter = JSON.parse(payload.afterJson) as unknown;
+  const targetEntityId =
+    payload.entityId ||
+    (typeof parsedAfter === "object" &&
+    parsedAfter !== null &&
+    !Array.isArray(parsedAfter) &&
+    typeof (parsedAfter as Record<string, unknown>).id === "string"
+      ? String((parsedAfter as Record<string, unknown>).id)
+      : undefined);
+
   if (payload.entityType === "character") {
-    currentJson = JSON.stringify(await repo.readCharacters(), null, 2);
-  } else if (payload.entityType === "foreshadowing") {
-    currentJson = JSON.stringify(await repo.readForeshadowing(), null, 2);
-  } else if (payload.entityType === "canonical_fact") {
-    currentJson = JSON.stringify(await repo.readCanonicalFacts(), null, 2);
-  } else {
-    currentJson = JSON.stringify(await repo.readDirectorNotes(), null, 2);
+    const liveList = await repo.readCharacters();
+    const checkpoint: ChatCheckpoint = {
+      id: checkpointId,
+      sessionId,
+      proposalId: proposal.id,
+      summary: proposal.summary,
+      target: "memory",
+      entityType: payload.entityType,
+      beforeContent: JSON.stringify(liveList, null, 2),
+      createdAt: now,
+    };
+    await repo.saveChatCheckpoint(checkpoint);
+
+    if (Array.isArray(parsedAfter)) {
+      await repo.writeCharacters(parsedAfter.map((x) => CharacterStateSchema.parse(x)));
+    } else if (payload.operation === "delete") {
+      const nextList = liveList.filter(
+        (c) =>
+          !(
+            (targetEntityId && c.id === targetEntityId) ||
+            (!targetEntityId && c.name === payload.entityLabel)
+          ),
+      );
+      await repo.writeCharacters(nextList);
+    } else {
+      const entity = CharacterStateSchema.parse(parsedAfter);
+      const idx = liveList.findIndex(
+        (c) => c.id === entity.id || (targetEntityId && c.id === targetEntityId) || c.name === entity.name,
+      );
+      const nextList = [...liveList];
+      if (idx >= 0) nextList[idx] = entity;
+      else nextList.push(entity);
+      await repo.writeCharacters(nextList);
+    }
+    return {
+      proposal: { ...proposal, status: "applied", appliedAt: now, checkpointId },
+      checkpoint,
+    };
   }
 
+  if (payload.entityType === "foreshadowing") {
+    const liveList = await repo.readForeshadowing();
+    const checkpoint: ChatCheckpoint = {
+      id: checkpointId,
+      sessionId,
+      proposalId: proposal.id,
+      summary: proposal.summary,
+      target: "memory",
+      entityType: payload.entityType,
+      beforeContent: JSON.stringify(liveList, null, 2),
+      createdAt: now,
+    };
+    await repo.saveChatCheckpoint(checkpoint);
+
+    if (Array.isArray(parsedAfter)) {
+      await repo.writeForeshadowing(parsedAfter.map((x) => ForeshadowingItemSchema.parse(x)));
+    } else if (payload.operation === "delete") {
+      const nextList = targetEntityId ? liveList.filter((f) => f.id !== targetEntityId) : liveList;
+      await repo.writeForeshadowing(nextList);
+    } else {
+      const entity = ForeshadowingItemSchema.parse(parsedAfter);
+      const idx = liveList.findIndex(
+        (f) => f.id === entity.id || (targetEntityId && f.id === targetEntityId),
+      );
+      const nextList = [...liveList];
+      if (idx >= 0) nextList[idx] = entity;
+      else nextList.push(entity);
+      await repo.writeForeshadowing(nextList);
+    }
+    return {
+      proposal: { ...proposal, status: "applied", appliedAt: now, checkpointId },
+      checkpoint,
+    };
+  }
+
+  if (payload.entityType === "canonical_fact") {
+    const liveList = await repo.readCanonicalFacts();
+    const checkpoint: ChatCheckpoint = {
+      id: checkpointId,
+      sessionId,
+      proposalId: proposal.id,
+      summary: proposal.summary,
+      target: "memory",
+      entityType: payload.entityType,
+      beforeContent: JSON.stringify(liveList, null, 2),
+      createdAt: now,
+    };
+    await repo.saveChatCheckpoint(checkpoint);
+
+    if (Array.isArray(parsedAfter)) {
+      await repo.writeCanonicalFacts(parsedAfter.map((x) => CanonicalFactSchema.parse(x)));
+    } else if (payload.operation === "delete") {
+      const nextList = targetEntityId ? liveList.filter((f) => f.id !== targetEntityId) : liveList;
+      await repo.writeCanonicalFacts(nextList);
+    } else {
+      const entity = CanonicalFactSchema.parse(parsedAfter);
+      const idx = liveList.findIndex(
+        (f) => f.id === entity.id || (targetEntityId && f.id === targetEntityId),
+      );
+      const nextList = [...liveList];
+      if (idx >= 0) nextList[idx] = entity;
+      else nextList.push(entity);
+      await repo.writeCanonicalFacts(nextList);
+    }
+    return {
+      proposal: { ...proposal, status: "applied", appliedAt: now, checkpointId },
+      checkpoint,
+    };
+  }
+
+  const liveNotes = await repo.readDirectorNotes();
   const checkpoint: ChatCheckpoint = {
     id: checkpointId,
     sessionId,
@@ -316,20 +430,25 @@ export async function applyChatProposal(params: {
     summary: proposal.summary,
     target: "memory",
     entityType: payload.entityType,
-    beforeContent: currentJson,
+    beforeContent: JSON.stringify(liveNotes, null, 2),
     createdAt: now,
   };
   await repo.saveChatCheckpoint(checkpoint);
 
-  const parsedAfter = JSON.parse(payload.afterJson) as unknown[];
-  if (payload.entityType === "character") {
-    await repo.writeCharacters(parsedAfter.map((x) => CharacterStateSchema.parse(x)));
-  } else if (payload.entityType === "foreshadowing") {
-    await repo.writeForeshadowing(parsedAfter.map((x) => ForeshadowingItemSchema.parse(x)));
-  } else if (payload.entityType === "canonical_fact") {
-    await repo.writeCanonicalFacts(parsedAfter.map((x) => CanonicalFactSchema.parse(x)));
-  } else {
+  if (Array.isArray(parsedAfter)) {
     await repo.writeDirectorNotes(parsedAfter.map((x) => DirectorNoteSchema.parse(x)));
+  } else if (payload.operation === "delete") {
+    const nextNotes = targetEntityId ? liveNotes.filter((n) => n.id !== targetEntityId) : liveNotes;
+    await repo.writeDirectorNotes(nextNotes);
+  } else {
+    const entity = DirectorNoteSchema.parse(parsedAfter);
+    const idx = liveNotes.findIndex(
+      (n) => n.id === entity.id || (targetEntityId && n.id === targetEntityId),
+    );
+    const nextNotes = [...liveNotes];
+    if (idx >= 0) nextNotes[idx] = entity;
+    else nextNotes.push(entity);
+    await repo.writeDirectorNotes(nextNotes);
   }
 
   return {
@@ -348,6 +467,18 @@ export async function restoreChatCheckpoint(
     await repo.writeChapterText(checkpoint.chapterNumber, title, checkpoint.beforeContent);
     const summaries = await repo.readChapterSummaries();
     const existingSum = summaries.find((s) => s.chapterNumber === checkpoint.chapterNumber);
+    if (existingSum) {
+      const nextWordCount = countChineseWords(checkpoint.beforeContent);
+      if (existingSum.title !== title || existingSum.wordCount !== nextWordCount) {
+        await repo.writeChapterSummaries(
+          summaries.map((s) =>
+            s.chapterNumber === checkpoint.chapterNumber
+              ? { ...s, title, wordCount: nextWordCount }
+              : s,
+          ),
+        );
+      }
+    }
     await repo.upsertChapterSearchIndex(
       checkpoint.chapterNumber,
       title,

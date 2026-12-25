@@ -19,8 +19,8 @@ import {
 } from "../tts-gen.js";
 import { checkGithubReleaseUpdate } from "../update-check.js";
 import {
+  getClientRemoteAddress,
   getLanIpv4Addresses,
-  timingSafeStringMatch,
   type ServerRouteContext,
 } from "./context.js";
 
@@ -90,8 +90,7 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
     approvedHostPaths,
   } = ctx;
 
-  let failedPairCount = 0;
-  let pairLockoutUntil = 0;
+  const pairAttemptsByIp = new Map<string, { count: number; lockoutUntil: number }>();
 
   app.get("/api/auth/status", (c) => {
     const loopback = ctx.isLoopbackClient(c);
@@ -104,8 +103,10 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
 
   app.post("/api/auth/pair", async (c) => {
     const now = Date.now();
-    if (now < pairLockoutUntil) {
-      return c.json({ error: "配对尝试过于频繁，请稍候 1 分钟再试。" }, 429);
+    const clientIp = getClientRemoteAddress(c);
+    const attempt = pairAttemptsByIp.get(clientIp);
+    if (attempt && now < attempt.lockoutUntil) {
+      return c.json({ error: "当前设备配对尝试过于频繁，请稍候 1 分钟再试。" }, 429);
     }
     const raw = (await c.req.json().catch(() => null)) as {
       token?: unknown;
@@ -114,20 +115,27 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
     const token = typeof raw?.token === "string" ? raw.token.trim() : "";
     const code = typeof raw?.code === "string" ? raw.code.trim() : "";
 
-    const matched =
-      (token.length > 0 && timingSafeStringMatch(token, ctx.getLanPairingToken())) ||
-      (code.length > 0 && timingSafeStringMatch(code, ctx.getLanPairingCode()));
+    const matched = ctx.isLanPairingCredentialValid({ token, code });
 
     if (!matched) {
-      failedPairCount += 1;
-      if (failedPairCount >= 5) {
-        pairLockoutUntil = now + 60_000;
-        failedPairCount = 0;
+      const baseCount =
+        attempt && attempt.lockoutUntil > 0 && now >= attempt.lockoutUntil
+          ? 0
+          : (attempt?.count ?? 0);
+      const nextCount = baseCount + 1;
+      if (pairAttemptsByIp.size >= 256 && !pairAttemptsByIp.has(clientIp)) {
+        const oldestIp = pairAttemptsByIp.keys().next().value;
+        if (oldestIp) pairAttemptsByIp.delete(oldestIp);
+      }
+      if (nextCount >= 5) {
+        pairAttemptsByIp.set(clientIp, { count: 0, lockoutUntil: now + 60_000 });
+      } else {
+        pairAttemptsByIp.set(clientIp, { count: nextCount, lockoutUntil: 0 });
       }
       return c.json({ ok: false, error: "配对码无效或已过期，请核对电脑端「手机扫码」弹窗。" }, 401);
     }
 
-    failedPairCount = 0;
+    pairAttemptsByIp.delete(clientIp);
     const cookieHeader = ctx.issueLanSessionCookie();
     c.header("Set-Cookie", cookieHeader);
     return c.json({ ok: true, authenticated: true });
@@ -287,6 +295,18 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
     const parsed = SynthesizeSpeechBodySchema.safeParse(raw);
     if (!parsed.success) {
       return c.json({ error: "语音合成请求参数无效", details: parsed.error.issues }, 400);
+    }
+    const hasCustomEndpointOrKeyOverride = Boolean(
+      parsed.data.baseURL !== undefined ||
+        parsed.data.apiKey !== undefined ||
+        parsed.data.apiKeyEnv !== undefined ||
+        parsed.data.protocol !== undefined,
+    );
+    if (hasCustomEndpointOrKeyOverride && !ctx.isLoopbackClient(c)) {
+      return c.json(
+        { error: "安全限制：仅允许在电脑本机试听自定义语音接口地址或密钥。" },
+        403,
+      );
     }
     try {
       const savedTts = await settingsStore.getTtsSettings();
@@ -456,6 +476,7 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
       requestedUrl && (lanUrls.includes(requestedUrl) || requestedUrl === localUrl)
         ? requestedUrl
         : (lanUrls[0] ?? localUrl);
+    ctx.ensureFreshLanPairingCredentials();
     const lanEnabled = ctx.getLanSharingEnabled();
     const pairingUrl = `${targetBaseUrl}/?pair=${encodeURIComponent(ctx.getLanPairingToken())}`;
     const qrTarget = lanEnabled ? pairingUrl : localUrl;
@@ -499,7 +520,8 @@ export function registerSystemRoutes(app: Hono, ctx: ServerRouteContext): void {
         c.header("Connection", "close");
       }
       if (shouldRotate) {
-        ctx.rotateLanPairingCredentials();
+        // Revoke active device cookies only when disabling LAN sharing; keep existing paired devices alive when generating a new PIN for an additional device
+        ctx.rotateLanPairingCredentials({ revokeSessions: !nextEnabled });
       }
       const urlHint = typeof raw?.url === "string" ? raw.url : undefined;
       return c.json(await buildNetworkInfoPayload(c, urlHint));

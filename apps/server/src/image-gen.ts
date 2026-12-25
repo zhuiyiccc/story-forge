@@ -1,49 +1,8 @@
 import { z } from "zod";
+import { assertSafeSecondaryMediaUrl } from "./net-safety.js";
 
 const IMAGE_ENV_VAR_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;
 const MAX_GENERATED_IMAGE_BYTES = 25 * 1024 * 1024;
-
-function isPrivateOrMetadataHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    h === "localhost" ||
-    h === "0.0.0.0" ||
-    h === "::1" ||
-    h.endsWith(".local") ||
-    h.endsWith(".internal")
-  ) {
-    return true;
-  }
-  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) {
-    return true;
-  }
-  const m172 = h.match(/^172\.(\d{1,3})\./);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-  const m100 = h.match(/^100\.(\d{1,3})\./);
-  if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
-  if (/^(?:fc|fd|fe80:)/i.test(h)) return true;
-  return false;
-}
-
-function assertSafeSecondaryImageUrl(rawUrl: string, allowLoopbackHttp: boolean): void {
-  let u: URL;
-  try {
-    u = new URL(rawUrl);
-  } catch {
-    throw new Error("生图接口返回的图片下载 URL 格式非法");
-  }
-  const host = u.hostname.toLowerCase();
-  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-  if (allowLoopbackHttp && isLoopback && (u.protocol === "http:" || u.protocol === "https:")) {
-    return;
-  }
-  if (u.protocol !== "https:") {
-    throw new Error("安全拦截：远程生图结果 URL 必须使用 HTTPS 协议");
-  }
-  if (isPrivateOrMetadataHost(host)) {
-    throw new Error("安全拦截：已拒绝访问内网或云元数据地址的图片 URL");
-  }
-}
 
 export function isRecognizedImageMagic(buf: Buffer): boolean {
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
@@ -316,7 +275,11 @@ export async function generateImageAsset(options: {
     }
 
     if (item.url) {
-      assertSafeSecondaryImageUrl(item.url, isLocal);
+      await assertSafeSecondaryMediaUrl(item.url, {
+        allowLoopbackHttp: isLocal,
+        resolveDns: !options.fetchImpl,
+        kindLabel: "生成图片",
+      });
       const imgRes = await fetchImpl(item.url, { signal: controller.signal, redirect: "error" });
       if (!imgRes.ok) {
         throw new Error(`拉取生成图片失败（HTTP ${imgRes.status}）`);

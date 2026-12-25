@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -18,6 +17,7 @@ import dotenv from "dotenv";
 import {
   createRebindableServerController,
   createServerApp,
+  getLanIpv4Addresses,
   JobManager,
   type RebindableServerController,
 } from "@story-forge/server/app";
@@ -36,7 +36,18 @@ let desktopIpcRegistered = false;
 let confirmedQuitWithActiveJob = false;
 const approvedHostPaths = new Set<string>();
 const desktopJobManager = new JobManager();
-const desktopUpdater = new DesktopUpdater(() => mainWindow);
+const desktopUpdater = new DesktopUpdater(() => mainWindow, {
+  hasRunningJobs: () =>
+    desktopJobManager.listSnapshots().some((j) => j.status === "running"),
+  prepareForUpdateQuit: () => {
+    confirmedQuitWithActiveJob = true;
+    for (const job of desktopJobManager.listSnapshots()) {
+      if (job.status === "running") {
+        desktopJobManager.requestStop(job.slug, true);
+      }
+    }
+  },
+});
 
 function openSafeExternal(rawUrl: string): void {
   if (isSafeExternalHttpUrl(rawUrl)) {
@@ -45,15 +56,7 @@ function openSafeExternal(rawUrl: string): void {
 }
 
 function getLanIp(): string | null {
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const net of list ?? []) {
-      if (net.family === "IPv4" && !net.internal) {
-        return net.address;
-      }
-    }
-  }
-  return null;
+  return getLanIpv4Addresses()[0] ?? null;
 }
 
 function resolvePaths() {
@@ -256,6 +259,23 @@ function installDesktopMenu(paths: { envFile: string; novelsRootDir: string }, p
           label: "检查更新…",
           click: () => void desktopUpdater.checkForUpdates({ interactive: true }),
         },
+        ...(process.platform !== "darwin"
+          ? [
+              {
+                label: "关于 Story Forge 墨工坊",
+                click: () => {
+                  void dialog.showMessageBox({
+                    type: "info",
+                    title: "关于 Story Forge 墨工坊",
+                    message: `Story Forge · 墨工坊 v${app.getVersion()}`,
+                    detail: `本地书库目录：${currentNovelsRootDir || paths.novelsRootDir}`,
+                  });
+                },
+              },
+              { type: "separator" as const },
+              { role: "quit" as const, label: "退出墨工坊" },
+            ]
+          : []),
       ],
     },
     {
@@ -312,7 +332,15 @@ async function createMainWindow() {
   installDesktopMenu(paths, activePort);
 
   const devIconPath = path.join(currentDir, "..", "build", "icon.png");
+  const packagedIconPath = app.isPackaged ? path.join(process.resourcesPath, "icon.png") : "";
   const hasDevIcon = !app.isPackaged && existsSync(devIconPath);
+  const resolvedWindowIcon = hasDevIcon
+    ? devIconPath
+    : process.platform === "linux" && packagedIconPath && existsSync(packagedIconPath)
+      ? packagedIconPath
+      : process.platform === "linux" && existsSync(devIconPath)
+        ? devIconPath
+        : undefined;
   if (hasDevIcon && process.platform === "darwin") {
     app.dock?.setIcon(devIconPath);
   }
@@ -324,7 +352,7 @@ async function createMainWindow() {
     minHeight: 620,
     title: "Story Forge · 墨工坊",
     backgroundColor: "#fafaf9",
-    ...(hasDevIcon ? { icon: devIconPath } : {}),
+    ...(resolvedWindowIcon ? { icon: resolvedWindowIcon } : {}),
     webPreferences: {
       preload: path.join(currentDir, "..", "preload.cjs"),
       contextIsolation: true,
@@ -367,7 +395,19 @@ async function createMainWindow() {
   });
 }
 
-app.whenReady().then(() => {
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
   if (!desktopIpcRegistered) {
     desktopIpcRegistered = true;
     ipcMain.handle(
@@ -406,7 +446,8 @@ app.whenReady().then(() => {
       });
     }
   });
-});
+  });
+}
 
 app.on("before-quit", (event) => {
   const runningJobs = desktopJobManager

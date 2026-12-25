@@ -108,17 +108,54 @@ export function parseHostHeader(rawHost?: string): { hostname: string; port?: st
   };
 }
 
-export function getLanIpv4Addresses(): string[] {
+const VIRTUAL_IFACE_REGEX =
+  /^(?:utun|tun|tap|ppp|ipsec|gif|stf|awdl|llw|anpi|bridge|docker|br-|veth|vboxnet|vmnet|tailscale|wg|zerotier|ham|wsl)/i;
+
+function scoreLanCandidate(ifaceName: string, address: string): number {
+  let score = 0;
+  if (!VIRTUAL_IFACE_REGEX.test(ifaceName)) score += 100;
+  if (/^(?:en\d+|eth\d+|wlan\d+|wi-?fi)$/i.test(ifaceName)) score += 30;
+  if (address.startsWith("192.168.")) score += 40;
+  else if (address.startsWith("10.")) score += 30;
+  else if (/^172\.(?:1[6-9]|2\d|3[0-1])\./.test(address)) score += 25;
+  else if (address.startsWith("198.18.") || address.startsWith("198.19.") || address.startsWith("169.254.")) {
+    score -= 200;
+  }
+  return score;
+}
+
+let cachedLanIps: { expiresAt: number; ips: string[] } | null = null;
+
+export function getLanIpv4Addresses(options?: { bypassCache?: boolean }): string[] {
+  const now = Date.now();
+  if (!options?.bypassCache && cachedLanIps && cachedLanIps.expiresAt > now) {
+    return cachedLanIps.ips;
+  }
   const nets = os.networkInterfaces();
-  const lanIps: string[] = [];
-  for (const list of Object.values(nets)) {
+  const candidates: Array<{ address: string; score: number }> = [];
+  const seen = new Set<string>();
+  for (const [ifaceName, list] of Object.entries(nets)) {
     for (const net of list ?? []) {
-      if (net.family === "IPv4" && !net.internal) {
-        lanIps.push(net.address);
+      if (net.family === "IPv4" && !net.internal && !seen.has(net.address)) {
+        seen.add(net.address);
+        candidates.push({
+          address: net.address,
+          score: scoreLanCandidate(ifaceName, net.address),
+        });
       }
     }
   }
-  return lanIps;
+  candidates.sort((a, b) => b.score - a.score);
+  const ips = candidates.map((c) => c.address);
+  cachedLanIps = { expiresAt: now + 5_000, ips };
+  return ips;
+}
+
+export function getClientRemoteAddress(c: Context): string {
+  const addr = (
+    c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+  )?.incoming?.socket?.remoteAddress;
+  return addr?.trim().toLowerCase() || "127.0.0.1";
 }
 
 export function parseCookieHeader(cookieHeader?: string): Record<string, string> {
@@ -251,7 +288,9 @@ export interface ServerRouteContext {
   setLanSharingEnabled: (enabled: boolean) => void;
   getLanPairingToken: () => string;
   getLanPairingCode: () => string;
-  rotateLanPairingCredentials: () => void;
+  ensureFreshLanPairingCredentials: () => void;
+  rotateLanPairingCredentials: (options?: { revokeSessions?: boolean }) => void;
+  isLanPairingCredentialValid: (input: { token?: string; code?: string }) => boolean;
   issueLanSessionCookie: () => string;
   hasValidLanSession: (c: Context) => boolean;
   isLoopbackClient: (c: Context) => boolean;

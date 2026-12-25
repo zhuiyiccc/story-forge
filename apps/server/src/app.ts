@@ -26,6 +26,10 @@ export {
   type ImportedNovelResult,
 } from "./folder-importer.js";
 export {
+  assertSafeSecondaryMediaUrl,
+  isPrivateOrMetadataHost,
+} from "./net-safety.js";
+export {
   createRebindableServerController,
   type RebindableServerController,
 } from "./lan-rebind.js";
@@ -91,6 +95,7 @@ import {
   type ServerAppOptions,
   type ServerRouteContext,
 } from "./routes/context.js";
+export { getLanIpv4Addresses };
 export type { ReadingProgressRecord, ServerAppOptions } from "./routes/context.js";
 import { registerSystemRoutes } from "./routes/system-routes.js";
 import { registerNovelRoutes } from "./routes/novel-routes.js";
@@ -100,6 +105,14 @@ import { registerChatRoutes } from "./routes/chat-routes.js";
 
 const LAN_SESSION_COOKIE = "sf_lan_session";
 const LAN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const LAN_PAIRING_TTL_MS = 15 * 60 * 1000;
+const SPA_CSP_HEADER =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+function sanitizeSameOriginRedirectPath(rawPath?: string): string {
+  const cleaned = (rawPath || "/").replace(/[\r\n\t]/g, "").replace(/^\/+/, "");
+  return `/${cleaned}`;
+}
 
 export function createServerApp(options: ServerAppOptions): Hono {
   const app = new Hono();
@@ -144,12 +157,32 @@ export function createServerApp(options: ServerAppOptions): Hono {
     (env.HOST === "0.0.0.0" || env.STORY_FORGE_ALLOW_LAN === "1");
   let lanPairingToken = crypto.randomBytes(24).toString("base64url");
   let lanPairingCode = String(crypto.randomInt(100000, 1000000));
+  let lanPairingExpiresAt = Date.now() + LAN_PAIRING_TTL_MS;
   const lanSessions = new Map<string, number>();
 
-  const rotateLanPairingCredentials = () => {
+  const rotateLanPairingCredentials = (rotateOpts?: { revokeSessions?: boolean }) => {
     lanPairingToken = crypto.randomBytes(24).toString("base64url");
     lanPairingCode = String(crypto.randomInt(100000, 1000000));
-    lanSessions.clear();
+    lanPairingExpiresAt = Date.now() + LAN_PAIRING_TTL_MS;
+    if (rotateOpts?.revokeSessions !== false) {
+      lanSessions.clear();
+    }
+  };
+
+  const ensureFreshLanPairingCredentials = () => {
+    if (Date.now() > lanPairingExpiresAt) {
+      rotateLanPairingCredentials({ revokeSessions: false });
+    }
+  };
+
+  const isLanPairingCredentialValid = (input: { token?: string; code?: string }): boolean => {
+    if (Date.now() > lanPairingExpiresAt) return false;
+    const token = input.token?.trim() ?? "";
+    const code = input.code?.trim() ?? "";
+    return (
+      (token.length > 0 && timingSafeStringMatch(token, lanPairingToken)) ||
+      (code.length > 0 && timingSafeStringMatch(code, lanPairingCode))
+    );
   };
 
   const issueLanSessionCookie = (): string => {
@@ -347,6 +380,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     if (pathname === "/api/novels/import/folder" || pathname === "/api/novels/import/folder/scan") {
       return true;
     }
+    if (method === "DELETE" && /^\/api\/novels\/[^/]+$/.test(pathname)) {
+      return true;
+    }
     if (pathname === "/api/settings/library" && method !== "GET") return true;
     if (pathname === "/api/settings/providers/test") return true;
     if (
@@ -390,14 +426,15 @@ export function createServerApp(options: ServerAppOptions): Hono {
       if (
         isLanSharingEnabled &&
         pairQuery &&
-        timingSafeStringMatch(pairQuery.trim(), lanPairingToken)
+        isLanPairingCredentialValid({ token: pairQuery })
       ) {
         return new Response(null, {
           status: 302,
           headers: {
-            Location: c.req.path || "/",
+            Location: sanitizeSameOriginRedirectPath(c.req.path),
             "Set-Cookie": issueLanSessionCookie(),
             "Cache-Control": "no-cache, no-store, must-revalidate",
+            "X-Content-Type-Options": "nosniff",
           },
         });
       }
@@ -465,6 +502,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
       }
 
       await next();
+      c.res.headers.set("X-Content-Type-Options", "nosniff");
+      c.res.headers.set("X-Frame-Options", "DENY");
+      c.res.headers.set("Referrer-Policy", "same-origin");
       if (approvedCorsOrigin) {
         c.res.headers.set("Access-Control-Allow-Origin", approvedCorsOrigin);
         c.res.headers.set("Access-Control-Allow-Credentials", "true");
@@ -474,6 +514,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     }
 
     await next();
+    c.res.headers.set("X-Content-Type-Options", "nosniff");
+    c.res.headers.set("X-Frame-Options", "DENY");
+    c.res.headers.set("Referrer-Policy", "same-origin");
   });
 
   app.use("/api/*", async (c, next) => {
@@ -524,7 +567,9 @@ export function createServerApp(options: ServerAppOptions): Hono {
     },
     getLanPairingToken: () => lanPairingToken,
     getLanPairingCode: () => lanPairingCode,
+    ensureFreshLanPairingCredentials,
     rotateLanPairingCredentials,
+    isLanPairingCredentialValid,
     issueLanSessionCookie,
     hasValidLanSession,
     isLoopbackClient,
@@ -582,7 +627,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       const pairSetCookie =
         isLanSharingEnabled &&
         pairQuery &&
-        timingSafeStringMatch(pairQuery.trim(), lanPairingToken)
+        isLanPairingCredentialValid({ token: pairQuery })
           ? issueLanSessionCookie()
           : null;
 
@@ -593,9 +638,16 @@ export function createServerApp(options: ServerAppOptions): Hono {
         const stat = await fs.stat(candidate);
         if (stat.isFile()) {
           const buf = await fs.readFile(candidate);
+          const contentType = getContentType(candidate);
           const headers: Record<string, string> = {
-            "Content-Type": getContentType(candidate),
+            "Content-Type": contentType,
             "Cache-Control": resolveCacheControl(relPath),
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "same-origin",
+            ...(contentType.startsWith("text/html")
+              ? { "Content-Security-Policy": SPA_CSP_HEADER }
+              : {}),
           };
           if (pairSetCookie) {
             headers["Set-Cookie"] = pairSetCookie;
@@ -609,6 +661,10 @@ export function createServerApp(options: ServerAppOptions): Hono {
         const headers: Record<string, string> = {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-cache, no-store, must-revalidate",
+          "Content-Security-Policy": SPA_CSP_HEADER,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "same-origin",
         };
         if (pairSetCookie) {
           headers["Set-Cookie"] = pairSetCookie;

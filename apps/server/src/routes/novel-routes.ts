@@ -539,6 +539,12 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     if (!parsed.success) {
       return c.json({ error: "上传文件夹参数校验失败", details: parsed.error.issues }, 400);
     }
+    if (parsed.data.conflictPolicy === "overwrite" && !ctx.isLoopbackClient(c)) {
+      return c.json(
+        { error: "安全限制：局域网设备禁止使用覆盖模式导入，请在电脑本机操作或改用自动重命名。" },
+        403,
+      );
+    }
     try {
       const result = await importUploadedFolderFiles({
         ...parsed.data,

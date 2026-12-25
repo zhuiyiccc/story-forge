@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { existsSync, lstatSync, promises as fs, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
@@ -38,20 +38,50 @@ export const ALLOWED_PROJECT_ROOT_ENTRIES = new Set([
 
 export const SAFE_ASSET_FILE_REGEX = /^[A-Za-z0-9._-]+\.(?:png|jpg|jpeg|webp|json)$/i;
 
-/**
- * Checks whether a resolved host filesystem path points to an OS root, user home root,
- * or sensitive credential/system directory that must never be used for library or folder scan/import.
- */
-export function checkForbiddenHostDirectory(rawOrResolvedPath: string): string | null {
-  const resolved = path.resolve(expandUserPath(rawOrResolvedPath));
+function resolveRealHostPathWithAncestors(resolvedPath: string, depth = 0): string {
+  if (depth > 16) return resolvedPath;
+  try {
+    if (existsSync(resolvedPath)) {
+      return realpathSync(resolvedPath);
+    }
+  } catch {
+    // fall through to ancestor walk
+  }
+  const suffixParts: string[] = [];
+  let cursor = resolvedPath;
+  while (true) {
+    try {
+      const st = lstatSync(cursor);
+      if (st.isSymbolicLink()) {
+        const linkTarget = readlinkSync(cursor);
+        const nextTarget = path.resolve(path.dirname(cursor), linkTarget, ...suffixParts);
+        return resolveRealHostPathWithAncestors(nextTarget, depth + 1);
+      }
+      if (existsSync(cursor)) {
+        return path.join(realpathSync(cursor), ...suffixParts);
+      }
+    } catch {
+      // cursor does not exist yet; step up to parent
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    suffixParts.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  return resolvedPath;
+}
+
+function checkSingleResolvedHostPath(resolved: string): string | null {
   const home = path.resolve(os.homedir());
+  const homeReal = resolveRealHostPathWithAncestors(home);
   const tmp = path.resolve(os.tmpdir());
+  const tmpReal = resolveRealHostPathWithAncestors(tmp);
   const lower = resolved.toLowerCase();
 
   if (path.dirname(resolved) === resolved) {
     return "禁止使用磁盘根目录作为书库或导入路径";
   }
-  if (resolved === home) {
+  if (resolved === home || resolved === homeReal) {
     return "禁止直接使用用户主目录（~）作为书库路径，请选择专门的子文件夹（如 ~/Documents/StoryForgeNovels）";
   }
 
@@ -59,6 +89,8 @@ export function checkForbiddenHostDirectory(rawOrResolvedPath: string): string |
   if (
     resolved === tmp ||
     resolved.startsWith(tmp + path.sep) ||
+    resolved === tmpReal ||
+    resolved.startsWith(tmpReal + path.sep) ||
     lower.startsWith("/private" + tmp.toLowerCase() + path.sep)
   ) {
     return null;
@@ -113,11 +145,27 @@ export function checkForbiddenHostDirectory(rawOrResolvedPath: string): string |
     "AppData",
   ];
   for (const sub of sensitiveHomeSubdirs) {
-    if (isUnder(path.join(home, sub))) {
+    if (isUnder(path.join(home, sub)) || isUnder(path.join(homeReal, sub))) {
       return `安全限制：禁止访问敏感配置或密钥目录 "${resolved}"`;
     }
   }
+  return null;
+}
 
+/**
+ * Checks whether a resolved host filesystem path (OR its symlink-resolved realpath) points to
+ * an OS root, user home root, or sensitive credential/system directory.
+ */
+export function checkForbiddenHostDirectory(rawOrResolvedPath: string): string | null {
+  const resolved = path.resolve(expandUserPath(rawOrResolvedPath));
+  const lexicalErr = checkSingleResolvedHostPath(resolved);
+  if (lexicalErr) return lexicalErr;
+
+  const realResolved = resolveRealHostPathWithAncestors(resolved);
+  if (realResolved !== resolved) {
+    const realErr = checkSingleResolvedHostPath(realResolved);
+    if (realErr) return realErr;
+  }
   return null;
 }
 

@@ -875,7 +875,7 @@ export class GlobalSettingsStore {
       }
 
       const hasHostSecret = isUsableApiKey(this.env[cleanEnv]);
-      if (hasHostSecret && !isLocalBaseURL(pcfg.baseURL)) {
+      if (hasHostSecret) {
         const targetOrigin = getUrlOrigin(pcfg.baseURL);
         const trusted = await this.getTrustedOriginsForEnv(cleanEnv, saved);
         if (!targetOrigin || !trusted.has(targetOrigin)) {

@@ -128,6 +128,7 @@ export async function applyChatProposal(params: {
       body: nextBody,
       characters: resolvedState.characters,
       worldLedger: resolvedState.worldLedger,
+      ledgerAfterResources: resolvedState.ledgerAfterResources,
       canonicalFacts: resolvedState.canonicalFacts,
       foreshadowing: resolvedState.foreshadowing,
       stateAsOfChapter: resolvedState.stateAsOfChapter,

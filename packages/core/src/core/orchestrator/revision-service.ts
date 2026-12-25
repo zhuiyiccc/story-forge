@@ -175,6 +175,12 @@ export async function executeResyncChapterState(
       openingType: beats.openingType,
       endingType: beats.endingType,
       emotionalBeat: beats.emotionalBeat,
+      ...(beats.hookType ?? existingSummary?.hookType
+        ? { hookType: beats.hookType ?? existingSummary?.hookType }
+        : {}),
+      ...(beats.resolutionType ?? existingSummary?.resolutionType
+        ? { resolutionType: beats.resolutionType ?? existingSummary?.resolutionType }
+        : {}),
       conflictPattern: beats.conflictPattern,
       summary: extracted.diff.chapterSummary.summary,
       keyEvents: extracted.diff.chapterSummary.keyEvents,
@@ -241,13 +247,10 @@ export async function executeReviseCommittedChapter(
   const foreshadowing = prevSnapshot?.foreshadowing ?? (await repo.readForeshadowing());
   const canonicalFacts = prevSnapshot?.canonicalFacts ?? (await repo.readCanonicalFacts());
   const timeline = prevSnapshot?.timeline ?? (await repo.readTimeline());
-  const allSummaries = (await repo.readChapterSummaries()).filter(
-    (s) => s.chapterNumber < chapterNumber,
-  );
+  const fullSummaries = await repo.readChapterSummaries();
+  const allSummaries = fullSummaries.filter((s) => s.chapterNumber < chapterNumber);
   const existingReview = await repo.readReviewLog(chapterNumber);
-  const existingSummary = (await repo.readChapterSummaries()).find(
-    (s) => s.chapterNumber === chapterNumber,
-  );
+  const existingSummary = fullSummaries.find((s) => s.chapterNumber === chapterNumber);
   const existingBeats = await repo.readChapterBeats(chapterNumber);
   const beats: ChapterBeats = existingBeats ?? {
     chapterNumber,

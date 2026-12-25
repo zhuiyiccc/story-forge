@@ -119,7 +119,7 @@ const MAX_ARCHIVED_ITEMS = 40;
 const DISCARDED_ITEM_REGEX = /(?:已交出|已丢弃|已掰断|已销毁|已归档|已上交|已退还|已注销|已遗失|已损坏丢弃)/;
 const NOTE_ENTRY_REGEX = /^(?:笔记本新增|清单背面手写|作废.*笔记|A4纸手写|手机相册新建)/;
 const ABSTRACT_INVENTORY_REGEX =
-  /(?:待投账目|认账账目|学徒账目|灰袍人账目|判词纸账目|情报$|线索$|念头$|计划$|打算$|承诺$|人情债$|人情$|账目$)/;
+  /(?:情报$|线索$|念头$|计划$|打算$|承诺$|人情债$|人情$|账目$|待办$|嫌疑$)/;
 const TRANSIENT_CORE_FACT_REGEX =
   /(?:现为|升至|降至|增至|减至|目前|当前|如今|眼下|尚余|仅余|还剩|剩余|可用(?:源质)?(?:降至|升至|为)?|现占|占用清零|占用落账|待投|拟向|首记亏|首次净赚|净得|明早|明日|明天|今晚|今夜|次日|三日后|三天后|半炷香)/;
 const TRANSIENT_POOL_BALANCE_REGEX =
@@ -327,7 +327,7 @@ function computeTimelineFactExpiry(
 
 function extractMetricSlotPrefix(factText: string): string | null {
   const m = factText.match(
-    /^([\u4e00-\u9fff·]{2,12}?(?:源质上限|源质|圣辉配额|配额|轮回烙印|烙印|印记|符文|碎片|令牌|灵石|兵力|资金|积分|寿命))/,
+    /^([\u4e00-\u9fff·]{2,12}?(?:源质上限|源质|圣辉配额|配额|轮回烙印|烙印|印记|符文|碎片|令牌|灵石|兵力|资金|积分|寿命|好感度|理智值|精神力|气血|真气|法力|魔力|魂力|灵力|声望|功勋|贡献度|弹药|电量|耐久|经验|修为|战力))/,
   );
   return m?.[1] ?? null;
 }

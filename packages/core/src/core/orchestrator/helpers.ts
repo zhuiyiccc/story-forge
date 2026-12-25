@@ -136,6 +136,9 @@ export interface LineEditorGuardInput {
   maxSafeExpandRatio: number;
   maxScoreDrop: number;
   targetMinWords?: number;
+  beforeHardGateViolations?: number;
+  candidateHardGateViolations?: number;
+  candidateHardGateReason?: string;
 }
 
 export interface LineEditorGuardResult {
@@ -193,6 +196,16 @@ export function evaluateLineEditorGuard(input: LineEditorGuardInput): LineEditor
     return {
       allow: false,
       reason: `精修改错核心数值状态 (${beforeLedgerErrs} → ${afterLedgerErrs})`,
+    };
+  }
+  const beforeHardViolations = input.beforeHardGateViolations ?? 0;
+  const candidateHardViolations = input.candidateHardGateViolations ?? 0;
+  if (candidateHardViolations > beforeHardViolations) {
+    return {
+      allow: false,
+      reason: input.candidateHardGateReason
+        ? `精修破坏硬门禁契约/剧透隔离（${input.candidateHardGateReason}）`
+        : `精修新增硬门禁违规 (${beforeHardViolations} → ${candidateHardViolations})`,
     };
   }
   if (candidateLint.verdict === "HARD_FAIL" && beforeLint.verdict !== "HARD_FAIL") {

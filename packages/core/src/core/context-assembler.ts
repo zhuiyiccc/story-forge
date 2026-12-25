@@ -117,9 +117,8 @@ export function buildStaticSystemPrefix(input: {
   const volumeOverview = volumeOverviewLines.join("\n");
 
   const styleReferenceBlock = formatStyleReferenceForPrompt(input.styleReference);
-  const includeEndingAnchor =
-    !isChapterScopedRole ||
-    (currentVolNum !== undefined && volumes.length > 0 && currentVolNum >= volumes.length && audience === "outliner");
+  // Keep static prefix 100% byte-identical across Outliner/Writer/Critic in EVERY volume (including final volume)
+  const includeEndingAnchor = !isChapterScopedRole;
 
   return [
     "================ 固定设定：世界观与规则（World Bible） ================",
@@ -365,12 +364,23 @@ export function formatFeaturedCharacters(
       }
       const relEntries = Object.entries(c.relationships);
       if (relEntries.length > 0) {
-        lines.push(
-          `  关键关系：${relEntries
-            .slice(0, isWriter ? 6 : 8)
-            .map(([k, v]) => `${k}=${v}`)
-            .join("；")}`,
-        );
+        const idToName = new Map(allCharacters.map((ch) => [ch.id, ch.name]));
+        const resolvedMap = new Map<string, string>();
+        for (const [k, v] of relEntries) {
+          const targetName = idToName.get(k) ?? k;
+          if (targetName === c.name) continue;
+          // Later entries override earlier ones for the same resolved character name
+          if (resolvedMap.has(targetName)) {
+            resolvedMap.delete(targetName);
+          }
+          resolvedMap.set(targetName, v);
+        }
+        const recentPairs = Array.from(resolvedMap.entries()).slice(-(isWriter ? 6 : 8));
+        if (recentPairs.length > 0) {
+          lines.push(
+            `  关键关系：${recentPairs.map(([k, v]) => `${k}=${v}`).join("；")}`,
+          );
+        }
       }
       return lines.join("\n");
     })

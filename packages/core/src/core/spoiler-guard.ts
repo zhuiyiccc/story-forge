@@ -34,36 +34,25 @@ const EXPLICIT_UNLOCK_BLOCK_REGEX =
 
 const QUOTED_PHRASE_REGEX = /[“「『]([^”」』\n]{2,36})[”」』]/g;
 
-const GENERIC_NON_SPOILER_TERMS = new Set([
-  "不知道",
-  "没错了",
-  "不能走太深",
-  "去院子喝茶",
-  "往这里灌灵力就能开",
-  "里面还有更值钱的",
-  "被吓到了老实打猎",
-  "野生猎户",
-  "另一个世界",
-  "离开这片天地",
-  "死得其所",
-  "筛选数据",
-  "放在那里",
-  "一万次死亡",
-  "我能不能回去",
-  "变天了",
-  "供奉室",
-]);
+// Linguistic filters that reject everyday conversational quotes, generic location nouns,
+// action clauses, and numeric counts so only genuine proper lore/secret terms are locked.
+const GENERIC_COLLOQUIAL_TERM_REGEX =
+  /^(?:不知道|没错了|变天了|死得其所|另一个世界|筛选数据|(?:[一二两三四五六七八九十百千万]+)(?:次|回|个|人|天|年|步|句|声|眼)[\u4e00-\u9fff]*|(?:去|往|向|从|在|到|把|被|让|给|替|跟|和|同|朝)[\u4e00-\u9fff]{1,9}|(?:里面|外面|上面|下面|前面|后面|这里|那里|放在|留在)[\u4e00-\u9fff]{1,8}|[\u4e00-\u9fff]{1,4}(?:喝茶|喝酒|吃饭|打猎|睡觉|干活|看病|算账|歇脚)|野生[\u4e00-\u9fff]{1,4}|[\u4e00-\u9fff]{1,3}(?:室|房|间|厅|铺|店|馆|院|屋))$/;
 
 function isDistinctiveLoreTerm(raw: string): boolean {
   const s = raw.trim();
   if (s.length < 2 || s.length > 10) return false;
-  if (GENERIC_NON_SPOILER_TERMS.has(s)) return false;
   if (!/^[\u4e00-\u9fff]{2,10}$/.test(s)) return false;
   // Filter everyday conversational / verb-heavy fragments that are not proper lore terms
   if (/[的了呢吗吧啊嘛呀我你他她它这那怎啥谁哪]/.test(s)) return false;
-  if (/^(?:如果|但是|可是|因为|所以|然后|不过|其实|已经|正在|不能|不会|没有|不要|必须|只能|可以|可能|肯定|应该)/.test(s)) {
+  if (
+    /^(?:如果|但是|可是|因为|所以|然后|不过|其实|已经|正在|不能|不会|没有|不要|必须|只能|可以|可能|肯定|应该|离开|回来|回去|出来|进去)/.test(
+      s,
+    )
+  ) {
     return false;
   }
+  if (GENERIC_COLLOQUIAL_TERM_REGEX.test(s)) return false;
   return true;
 }
 
@@ -108,11 +97,15 @@ export function stripLateRevealWorldBibleBlocks(
 
   const currentVol = Math.max(1, options.currentVolumeNumber ?? 1);
   const totalVols = Math.max(currentVol, options.totalVolumes ?? 1);
-  const isDraftOrReviewRole =
-    audience === "writer" || audience === "critic" || audience === "co_writer";
+  const isChapterScopedRole =
+    audience === "outliner" ||
+    audience === "writer" ||
+    audience === "critic" ||
+    audience === "co_writer";
   const isBeforeFinalVolume = totalVols > 1 && currentVol < totalVols;
 
   // 1. Honor explicit <!-- unlock:vol=N --> or <!-- unlock:ch=N --> blocks
+  // Keep chapter-scoped roles (outliner/writer/critic/co_writer) identical in EVERY volume for prefix cache sharing.
   let sanitized = worldBible.replace(
     EXPLICIT_UNLOCK_BLOCK_REGEX,
     (full, kind: string, numRaw: string) => {
@@ -121,17 +114,15 @@ export function stripLateRevealWorldBibleBlocks(
       if (kind.toLowerCase() === "vol") {
         return currentVol >= unlockNum ? full : "";
       }
-      // For chapter-gated explicit blocks, hide from draft/review roles in early volumes
-      // while keeping prefix volume-stable.
-      if (isDraftOrReviewRole || isBeforeFinalVolume) {
+      if (isChapterScopedRole || isBeforeFinalVolume) {
         return "";
       }
       return full;
     },
   );
 
-  // 2. Strip explicit "中后期才会...揭示 / 终局真相" disclosures from early volumes & writer/critic
-  if (isDraftOrReviewRole || isBeforeFinalVolume) {
+  // 2. Strip explicit "中后期才会...揭示 / 终局真相" disclosures from chapter-scoped static prefixes
+  if (isChapterScopedRole || isBeforeFinalVolume) {
     const paragraphs = sanitized.split(/\n{2,}/);
     const cleanedParagraphs: string[] = [];
     for (const rawPara of paragraphs) {

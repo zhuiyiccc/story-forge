@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
-import { AtSign, CheckCircle2, Loader2, RefreshCw, Save } from "lucide-react";
+import { AtSign, CheckCircle2, History, Loader2, RefreshCw, Save } from "lucide-react";
 import { api } from "../../api";
 import type { ChapterBeatsData, ChatContextRef } from "../../types";
+import {
+  buildDocDraftKey,
+  clearLocalDraft,
+  loadLocalDraft,
+  saveLocalDraft,
+  type LocalDraftRecord,
+} from "../../utils/draftStorage";
 import type { ReaderPalette } from "./readerTheme";
 
 interface IdeDocumentPaneProps {
@@ -33,30 +40,50 @@ export function IdeDocumentPane({
   const [originalText, setOriginalText] = useState("");
   const [text, setText] = useState("");
   const [beatsObj, setBeatsObj] = useState<ChapterBeatsData | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<LocalDraftRecord | null>(null);
 
   const tabId = kind === "chapter_beats" ? `beats:${chapterNumber ?? 1}` : kind;
-  const dirty = text !== originalText;
+  const draftKey = buildDocDraftKey(slug, kind, chapterNumber);
+  const dirty = !loading && text !== originalText;
 
   useEffect(() => {
     onDirtyChange?.(tabId, dirty);
   }, [tabId, dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (loading || !dirty) return;
+    const timer = window.setTimeout(() => {
+      saveLocalDraft(draftKey, { body: text });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, loading, dirty, text]);
 
   const load = async () => {
     setLoading(true);
     setError(null);
     setNotice(null);
     try {
+      let loadedContent = "";
       if (kind === "world_bible" || kind === "style_guide") {
         const res = await api.getBible(slug);
-        const content = kind === "world_bible" ? res.worldMarkdown : res.styleGuideMarkdown;
-        setOriginalText(content);
-        setText(content);
+        loadedContent = kind === "world_bible" ? res.worldMarkdown : res.styleGuideMarkdown;
+        setOriginalText(loadedContent);
+        setText(loadedContent);
       } else if (kind === "chapter_beats" && chapterNumber) {
         const res = await api.getChapterBeats(slug, chapterNumber);
         setBeatsObj(res.beats);
-        const pretty = res.beats ? JSON.stringify(res.beats, null, 2) : "";
-        setOriginalText(pretty);
-        setText(pretty);
+        loadedContent = res.beats ? JSON.stringify(res.beats, null, 2) : "";
+        setOriginalText(loadedContent);
+        setText(loadedContent);
+      }
+      const savedDraft = loadLocalDraft(draftKey);
+      if (savedDraft && savedDraft.body !== loadedContent && savedDraft.body.trim().length > 0) {
+        setRecoverableDraft(savedDraft);
+      } else {
+        setRecoverableDraft(null);
+        if (savedDraft && savedDraft.body === loadedContent) {
+          clearLocalDraft(draftKey);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -84,6 +111,8 @@ export function IdeDocumentPane({
         setBeatsObj(parsed);
       }
       setOriginalText(text);
+      clearLocalDraft(draftKey);
+      setRecoverableDraft(null);
       setNotice("已保存并生效");
       onSaved?.();
     } catch (err) {
@@ -163,13 +192,47 @@ export function IdeDocumentPane({
         </div>
       </div>
 
+      {recoverableDraft && !dirty && (
+        <div
+          data-testid="doc-draft-recovery-banner"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/70 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <History className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+            检测到上次未保存的本地文档草稿
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setText(recoverableDraft.body);
+                setRecoverableDraft(null);
+              }}
+              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700"
+            >
+              恢复草稿
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearLocalDraft(draftKey);
+                setRecoverableDraft(null);
+              }}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] hover:bg-stone-500/10 ${palette.border}`}
+            >
+              丢弃
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="mb-3 rounded-xl border border-rose-300 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700">
+        <div className="mb-3 rounded-xl border border-rose-300 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
           {error}
         </div>
       )}
       {notice && (
-        <div className="mb-3 flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700">
+        <div className="mb-3 flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           {notice}
         </div>

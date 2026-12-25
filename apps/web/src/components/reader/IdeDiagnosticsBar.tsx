@@ -54,18 +54,18 @@ export function IdeDiagnosticsBar({
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
           <span className="font-semibold">问题诊断（0-Token）</span>
           {errorCount > 0 ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               <AlertTriangle className="h-3 w-3" />
               {errorCount} 冲突
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
               <ShieldCheck className="h-3 w-3" />
               0 冲突
             </span>
           )}
           {warnCount > 0 && (
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-800">
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-800 dark:text-amber-300">
               {warnCount} 警告
             </span>
           )}
@@ -114,8 +114,8 @@ export function IdeDiagnosticsBar({
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                           item.source === "consistency"
-                            ? "bg-rose-500/15 text-rose-700"
-                            : "bg-amber-500/15 text-amber-800"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                         }`}
                       >
                         {item.source === "consistency" ? "设定冲突" : "文风 Linter"}
@@ -137,7 +137,7 @@ export function IdeDiagnosticsBar({
                       </p>
                     )}
                     {item.suggestion && (
-                      <p className="text-[11px] text-amber-800">建议：{item.suggestion}</p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">建议：{item.suggestion}</p>
                     )}
                   </div>
                   {onAskAiFix && (

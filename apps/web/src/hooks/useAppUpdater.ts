@@ -32,7 +32,13 @@ export interface AppUpdaterController {
 
 const PWA_POLL_INTERVAL_MS = 5 * 60 * 1000;
 
-export function useAppUpdater(): AppUpdaterController {
+export interface UseAppUpdaterOptions {
+  deferAutoReload?: boolean;
+}
+
+export function useAppUpdater(options: UseAppUpdaterOptions = {}): AppUpdaterController {
+  const deferAutoReloadRef = useRef(Boolean(options.deferAutoReload));
+  deferAutoReloadRef.current = Boolean(options.deferAutoReload);
   const desktopBridge = typeof window !== "undefined" ? window.storyForgeDesktop : undefined;
   const isDesktop = Boolean(desktopBridge?.isDesktop && desktopBridge?.updater);
 
@@ -162,6 +168,12 @@ export function useAppUpdater(): AppUpdaterController {
       // First-time SW install claiming an initially uncontrolled tab must NOT force-reload the page
       if (!hadControllerRef.current && !applyingPwaUpdateRef.current) {
         hadControllerRef.current = true;
+        return;
+      }
+      // Never auto-reload over unsaved author drafts unless the user explicitly clicked "立即刷新更新"
+      if (deferAutoReloadRef.current && !applyingPwaUpdateRef.current) {
+        setPwaUpdateAvailable(true);
+        setDismissed(false);
         return;
       }
       if (reloadingRef.current) return;

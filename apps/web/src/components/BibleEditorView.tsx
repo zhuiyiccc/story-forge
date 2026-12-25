@@ -28,6 +28,7 @@ import type {
 interface BibleEditorViewProps {
   slug: string;
   onSaved: () => void;
+  onUnsavedChangesChange?: (dirty: boolean) => void;
 }
 
 type SubTab = "world" | "style" | "styleRef" | "outlines" | "models" | "config";
@@ -43,7 +44,11 @@ const ROLE_META: Array<{ key: RoleKey; label: string; desc: string }> = [
   { key: "auditor", label: "Arc Auditor · 防漂移校准", desc: "每 5 章审视偏差、催收与清理伏笔（推荐推理档）" },
 ];
 
-export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
+export function BibleEditorView({
+  slug,
+  onSaved,
+  onUnsavedChangesChange,
+}: BibleEditorViewProps) {
   const [data, setData] = useState<BiblePayload | null>(null);
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [tab, setTab] = useState<SubTab>("world");
@@ -89,6 +94,29 @@ export function BibleEditorView({ slug, onSaved }: BibleEditorViewProps) {
   useEffect(() => {
     loadAll();
   }, [slug]);
+
+  const isBibleDirty =
+    data !== null &&
+    (worldMd !== data.worldMarkdown ||
+      styleMd !== data.styleGuideMarkdown ||
+      configYaml !== data.configYaml);
+
+  useEffect(() => {
+    onUnsavedChangesChange?.(isBibleDirty);
+    return () => {
+      onUnsavedChangesChange?.(false);
+    };
+  }, [isBibleDirty, onUnsavedChangesChange]);
+
+  useEffect(() => {
+    if (!isBibleDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isBibleDirty]);
 
   const handleSave = async () => {
     setSaving(true);

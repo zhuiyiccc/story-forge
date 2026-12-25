@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import { AtSign, Send, Square, Terminal, X } from "lucide-react";
 import type { ChatContextRef } from "../../../types";
+import { isImeComposing } from "../../../utils/keyboard";
 import type { SlashCommandDef } from "../../../utils/slashCommands";
 import type { ReaderPalette } from "../readerTheme";
 import {
@@ -95,13 +96,13 @@ export function ChatComposer({
                 }}
                 className={`flex w-full items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
                   idx === slashIdx
-                    ? "bg-amber-500/15 font-semibold text-amber-900"
+                    ? "bg-amber-500/15 font-semibold text-amber-900 dark:text-amber-200"
                     : "hover:bg-stone-500/10"
                 }`}
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold text-amber-700">
+                    <span className="font-mono text-[11px] font-bold text-amber-700 dark:text-amber-300">
                       {cmd.usage}
                     </span>
                     <span className="truncate font-medium">{cmd.label}</span>
@@ -150,7 +151,7 @@ export function ChatComposer({
                 }}
                 className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
                   idx === mentionIdx
-                    ? "bg-amber-500/15 font-semibold text-amber-800"
+                    ? "bg-amber-500/15 font-semibold text-amber-800 dark:text-amber-200"
                     : "hover:bg-stone-500/10"
                 }`}
               >
@@ -173,7 +174,7 @@ export function ChatComposer({
             return (
               <span
                 key={key}
-                className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-800"
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-200"
               >
                 <span className="max-w-[160px] truncate">{formatContextRefLabel(ref)}</span>
                 <button
@@ -196,6 +197,7 @@ export function ChatComposer({
         value={inputText}
         onChange={(e) => onInputChange(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (slashOpen && slashCandidates.length > 0) {
             if (e.key === "ArrowDown") {
               e.preventDefault();

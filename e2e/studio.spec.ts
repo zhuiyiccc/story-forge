@@ -527,6 +527,13 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       await page.getByRole("button", { name: /第3章/ }).last().click();
 
       await expect(page.getByRole("heading", { name: "第3章 暗账底单" })).toBeVisible();
+
+      // Open mobile slide-over TOC drawer again -> open project doc world.md and verify drawer closes
+      await page.getByRole("button", { name: "目录" }).click();
+      await expect(page.getByRole("button", { name: "world.md · 世界观" })).toBeVisible();
+      await page.getByRole("button", { name: "world.md · 世界观" }).click();
+      await expect(page.getByRole("button", { name: "关闭目录抽屉" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "world.md · 世界观设定" })).toBeVisible();
       expect(errors).toEqual([]);
     } finally {
       await context.close();

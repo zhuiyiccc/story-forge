@@ -176,13 +176,13 @@ export function useReadingProgressTracker({
   );
 
   const navigateToChapter = useCallback(
-    (num: number, nextTitle?: string) => {
+    (num: number, nextTitle?: string): boolean => {
       if (
         num !== selectedChapter &&
         isEditDirty &&
         !window.confirm("当前章节有未保存的手改内容，确定放弃修改并切换章节吗？")
       ) {
-        return;
+        return false;
       }
       shouldRestoreRef.current = false;
       if (num !== selectedChapter) {
@@ -203,6 +203,7 @@ export function useReadingProgressTracker({
         onSelectChapter(num);
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
+      return true;
     },
     [selectedChapter, isEditDirty, onSelectChapter, persistProgress],
   );

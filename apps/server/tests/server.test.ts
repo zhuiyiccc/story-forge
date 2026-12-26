@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   type LLMCallResult,
   type LLMGateway,
@@ -14,6 +15,7 @@ import { JobManager } from "../src/job-manager.js";
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const d of tempDirs.splice(0)) {
     await fs.rm(d, { recursive: true, force: true });
   }

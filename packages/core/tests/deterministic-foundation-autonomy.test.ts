@@ -9,6 +9,7 @@ import {
   buildOutlinerGateSchema,
   buildStaticSystemPrefix,
   checkDraftContractConsistency,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   detectDraftQuantifiedDeliverableMismatch,
   detectDraftSpoilerLeaks,
@@ -635,6 +636,7 @@ describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
       const finalText = await repo.readChapterText(1);
       expect(finalText).toContain("三道暗红烙印");
     } finally {
+      closeAllNovelRepositories(tmpDir);
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
@@ -644,6 +646,7 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
+    closeAllNovelRepositories();
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!;
       await fs.rm(dir, { recursive: true, force: true });

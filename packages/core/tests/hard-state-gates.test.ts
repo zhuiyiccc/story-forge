@@ -7,6 +7,7 @@ import {
   StoryOrchestrator,
   applyLedgerDeltas,
   buildOutlinerGateSchema,
+  closeAllNovelRepositories,
   computeCooldownLockedResolutionTypes,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
@@ -32,6 +33,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }

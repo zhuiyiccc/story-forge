@@ -5,6 +5,7 @@ import YAML from "yaml";
 import {
   FileSystemNovelRepository,
   NovelConfigSchema,
+  closeAllNovelRepositories,
   type NovelConfig,
 } from "@story-forge/core";
 import {
@@ -541,31 +542,35 @@ async function finalizeCopiedProject(
   totalWords: number;
 }> {
   const repo = new FileSystemNovelRepository(destDir);
-  await repo.initStructure();
-  let cfg = await repo.readConfig();
-  let changed = false;
-  if (cfg.slug !== finalSlug) {
-    cfg = { ...cfg, slug: finalSlug };
-    changed = true;
-  }
-  if (sanitizeConfig) {
-    const sanitized = await sanitizeConfig(cfg);
-    if (JSON.stringify(sanitized.providers) !== JSON.stringify(cfg.providers)) {
-      cfg = sanitized;
+  try {
+    await repo.initStructure();
+    let cfg = await repo.readConfig();
+    let changed = false;
+    if (cfg.slug !== finalSlug) {
+      cfg = { ...cfg, slug: finalSlug };
       changed = true;
     }
-  }
-  if (changed) {
-    await repo.writeConfig(cfg);
-  }
-  await repo.rebuildSearchIndex();
+    if (sanitizeConfig) {
+      const sanitized = await sanitizeConfig(cfg);
+      if (JSON.stringify(sanitized.providers) !== JSON.stringify(cfg.providers)) {
+        cfg = sanitized;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await repo.writeConfig(cfg);
+    }
+    await repo.rebuildSearchIndex();
 
-  const summaries = await repo.readChapterSummaries();
-  return {
-    title: cfg.title,
-    chaptersCount: summaries.length,
-    totalWords: summaries.reduce((acc, s) => acc + s.wordCount, 0),
-  };
+    const summaries = await repo.readChapterSummaries();
+    return {
+      title: cfg.title,
+      chaptersCount: summaries.length,
+      totalWords: summaries.reduce((acc, s) => acc + s.wordCount, 0),
+    };
+  } finally {
+    repo.close();
+  }
 }
 
 /**
@@ -659,6 +664,7 @@ export async function importLocalFolder(options: {
               `目标小说 "${finalSlug}" 当前正在运行后台生成或扩容任务，禁止覆盖导入，请先暂停任务`,
             );
           }
+          closeAllNovelRepositories(destDir);
           await fs.rm(destDir, { recursive: true, force: true });
         }
       }
@@ -703,7 +709,9 @@ export async function importLocalFolder(options: {
             `目标小说 "${finalSlug}" 当前正在运行后台生成或扩容任务，禁止覆盖导入，请先暂停任务`,
           );
         }
-        await fs.rm(path.join(targetRoot, finalSlug), { recursive: true, force: true });
+        const overwriteDir = path.join(targetRoot, finalSlug);
+        closeAllNovelRepositories(overwriteDir);
+        await fs.rm(overwriteDir, { recursive: true, force: true });
       } else {
         throw new Error(`书库中已存在标识 "${finalSlug}"，请更换目录标识或选择覆盖/重命名`);
       }
@@ -716,19 +724,24 @@ export async function importLocalFolder(options: {
       `从本地文件夹「${path.basename(scan.folderPath)}」导入的 ${chapters.length} 章小说草稿，承接前文情节继续创作。`;
 
     const repo = new FileSystemNovelRepository(path.join(targetRoot, finalSlug));
-    const res = await importManuscriptToNovel({
-      repo,
-      slug: finalSlug,
-      title,
-      genre,
-      premise,
-      chapters,
-      targetTotalChapters: Math.max(options.targetTotalChapters ?? 60, chapters.length + 10),
-      chaptersPerVolume: options.chaptersPerVolume ?? 15,
-      pov: options.pov ?? "third_limited",
-      maxBudgetUsd: options.maxBudgetUsd ?? 5,
-      configureConfig: options.configureConfig,
-    });
+    let res: Awaited<ReturnType<typeof importManuscriptToNovel>>;
+    try {
+      res = await importManuscriptToNovel({
+        repo,
+        slug: finalSlug,
+        title,
+        genre,
+        premise,
+        chapters,
+        targetTotalChapters: Math.max(options.targetTotalChapters ?? 60, chapters.length + 10),
+        chaptersPerVolume: options.chaptersPerVolume ?? 15,
+        pov: options.pov ?? "third_limited",
+        maxBudgetUsd: options.maxBudgetUsd ?? 5,
+        configureConfig: options.configureConfig,
+      });
+    } finally {
+      repo.close();
+    }
 
     return {
       kind: "loose_chapters",

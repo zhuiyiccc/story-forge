@@ -294,16 +294,59 @@ async function openNodeSqlite(dbPath: string): Promise<SqliteDatabaseLike | null
 }
 
 const MAX_OPEN_SQLITE_REPOS = 16;
+const SQLITE_IDLE_CLOSE_MS = 30_000;
 const openSqliteReposLru = new Set<FileSystemNovelRepository>();
+
+function isPathInsideOrEqual(targetPath: string, baseDir: string): boolean {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const normBase = process.platform === "win32" ? resolvedBase.toLowerCase() : resolvedBase;
+  const normTarget = process.platform === "win32" ? resolvedTarget.toLowerCase() : resolvedTarget;
+  const rel = path.relative(normBase, normTarget);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Release cached SQLite WAL connections held by open `FileSystemNovelRepository` instances.
+ * Essential on Windows NTFS before removing/overwriting novel directories or test temp folders.
+ */
+export function closeAllNovelRepositories(dirPrefix?: string): number {
+  let closed = 0;
+  for (const repo of Array.from(openSqliteReposLru)) {
+    if (!dirPrefix || isPathInsideOrEqual(repo.rootDir, dirPrefix)) {
+      repo.close();
+      closed += 1;
+    }
+  }
+  return closed;
+}
 
 export class FileSystemNovelRepository implements NovelRepository {
   private sqliteDb: SqliteDatabaseLike | null = null;
   private sqliteDbPath: string | null = null;
+  private sqliteIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private summariesCache: { mtimeMs: number; size: number; items: ChapterSummary[] } | null = null;
 
   constructor(public readonly rootDir: string) {}
 
+  private clearSqliteIdleTimer(): void {
+    if (this.sqliteIdleTimer) {
+      clearTimeout(this.sqliteIdleTimer);
+      this.sqliteIdleTimer = null;
+    }
+  }
+
+  private touchSqliteIdleTimer(): void {
+    this.clearSqliteIdleTimer();
+    const timer = setTimeout(() => {
+      this.close();
+    }, SQLITE_IDLE_CLOSE_MS);
+    timer.unref?.();
+    this.sqliteIdleTimer = timer;
+  }
+
   close(): void {
+    this.clearSqliteIdleTimer();
     openSqliteReposLru.delete(this);
     if (this.sqliteDb) {
       try {
@@ -321,6 +364,7 @@ export class FileSystemNovelRepository implements NovelRepository {
       if (await fileExists(dbPath)) {
         openSqliteReposLru.delete(this);
         openSqliteReposLru.add(this);
+        this.touchSqliteIdleTimer();
         return this.sqliteDb;
       }
       this.close();
@@ -338,6 +382,7 @@ export class FileSystemNovelRepository implements NovelRepository {
     this.sqliteDb = db;
     this.sqliteDbPath = dbPath;
     openSqliteReposLru.add(this);
+    this.touchSqliteIdleTimer();
     return db;
   }
 

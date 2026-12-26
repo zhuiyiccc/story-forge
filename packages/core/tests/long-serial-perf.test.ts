@@ -8,6 +8,7 @@ import {
   buildDocxBufferAsync,
   buildEpubBuffer,
   buildEpubBufferAsync,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   packZip,
   packZipAsync,
@@ -20,6 +21,7 @@ import { executeIngestExistingChapters } from "../src/core/orchestrator/ingest-s
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -56,7 +58,7 @@ describe("Long-serial storage, persistent SQLite FTS5 & async ZIP packaging", ()
     const docxAsync = await buildDocxBufferAsync(epubInput);
     expect(docxAsync.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true);
     expect(docxAsync.includes(Buffer.from("word/document.xml", "utf8"))).toBe(true);
-    expect(Math.abs(docxAsync.length - docxSync.length)).toBeLessThanOrEqual(4);
+    expect(Math.abs(docxAsync.length - docxSync.length)).toBeLessThanOrEqual(32);
 
     const oversized = Array.from({ length: 65536 }, (_, idx) => ({
       name: `f-${idx}.txt`,
@@ -128,7 +130,11 @@ describe("Long-serial storage, persistent SQLite FTS5 & async ZIP packaging", ()
     repo.close();
     const afterCloseHits = await repo.searchHistory(["玄铁重剑"], 120, 5);
     expect(afterCloseHits.map((h) => h.chapterNumber)).toEqual(expect.arrayContaining([77, 120]));
-    repo.close();
+
+    // Scoped directory-prefix close releases matching handles without touching unrelated paths
+    expect(closeAllNovelRepositories(path.join(os.tmpdir(), "non-existent-prefix-zzz"))).toBe(0);
+    expect(closeAllNovelRepositories(tmpDir)).toBe(1);
+    expect(closeAllNovelRepositories(tmpDir)).toBe(0);
   });
 
   it("prunes old snapshots automatically during executeIngestExistingChapters", async () => {

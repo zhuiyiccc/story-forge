@@ -98,6 +98,18 @@ const FlexibleParagraphIndexSchema = z.preprocess(
   z.number().int().nonnegative(),
 );
 
+const ADVICE_KEYS = ["fixSuggestion", "polishAdvice", "fixAdvice", "trimAdvice"] as const;
+
+/** Models mix up the per-list advice key names; accept any of them instead of paying for a repair call. */
+function withAdviceKey<T extends z.ZodRawShape>(key: (typeof ADVICE_KEYS)[number], schema: z.ZodObject<T>) {
+  return z.preprocess((val) => {
+    if (typeof val !== "object" || val === null || key in val) return val;
+    const issue = val as Record<string, unknown>;
+    const alias = ADVICE_KEYS.find((k) => typeof issue[k] === "string");
+    return alias ? { ...issue, [key]: issue[alias] } : val;
+  }, schema);
+}
+
 export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),
@@ -107,12 +119,12 @@ export const CriticReviewSchema = z.object({
   hookPullScore: z.number().min(0).max(100).optional(),
   continuityErrors: z
     .array(
-      z.object({
+      withAdviceKey("fixSuggestion", z.object({
         severity: z.enum(["critical", "minor"]),
         paragraphIndex: FlexibleParagraphIndexSchema.optional(),
         description: z.string(),
         fixSuggestion: z.string(),
-      }),
+      })),
     )
     .default([]),
   oocIssues: z
@@ -125,7 +137,7 @@ export const CriticReviewSchema = z.object({
     .default([]),
   bloatIssues: z
     .array(
-      z.object({
+      withAdviceKey("trimAdvice", z.object({
         paragraphIndex: FlexibleParagraphIndexSchema.default(0),
         type: z.enum([
           "recap",
@@ -136,12 +148,12 @@ export const CriticReviewSchema = z.object({
         ]),
         quote: z.string(),
         trimAdvice: z.string(),
-      }),
+      })),
     )
     .default([]),
   naturalnessIssues: z
     .array(
-      z.object({
+      withAdviceKey("polishAdvice", z.object({
         paragraphIndex: FlexibleParagraphIndexSchema.default(0),
         type: z.enum([
           "robotic_dialogue",
@@ -151,17 +163,17 @@ export const CriticReviewSchema = z.object({
         ]),
         quote: z.string(),
         polishAdvice: z.string(),
-      }),
+      })),
     )
     .default([]),
   engagementIssues: z
     .array(
-      z.object({
+      withAdviceKey("fixAdvice", z.object({
         paragraphIndex: FlexibleParagraphIndexSchema.optional(),
         type: EngagementIssueTypeSchema,
         quote: z.string().optional(),
         fixAdvice: z.string(),
-      }),
+      })),
     )
     .default([]),
   beatCoverage: z.object({

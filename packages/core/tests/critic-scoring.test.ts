@@ -71,6 +71,20 @@ describe("deterministic critic scoring", () => {
     expect(three.overallScore).toBeLessThan(LOCAL_FIX_MIN_OVERALL);
   });
 
+  it("accepts the advice under a sibling list's key name, but not a missing one", () => {
+    const parse = (issue: object) =>
+      CriticReviewSchema.safeParse({
+        pass: true,
+        overallScore: 80,
+        naturalnessScore: 80,
+        beatCoverage: { coveredCount: 1 },
+        engagementIssues: [{ type: "unclear_plot", ...issue }],
+      });
+    expect(parse({ fixSuggestion: "补一句" }).data?.engagementIssues[0]?.fixAdvice).toBe("补一句");
+    expect(parse({ fixAdvice: "a", fixSuggestion: "b" }).data?.engagementIssues[0]?.fixAdvice).toBe("a");
+    expect(parse({}).success).toBe(false);
+  });
+
   it("ranks one critical error below many minor issues", () => {
     const critical = scoreCriticReview(
       review({

@@ -37,7 +37,7 @@
    - `ArcAuditReportSchema` 新增 `bannedConflictPatterns`（可选，向后兼容），审计发现同质桥段后持久化并自动硬注入后续 3–5 章 Outliner，打破“设门槛→被拒→找内线”死循环。
    - `closingScenePattern` 禁复读窗口从 3 章扩大到 6 章，结合章末意象关键词避免“折纸+看手机+塔吊红灯”反复出现。
 3. **Outliner 强策划自检与局部 Critical 智能路由**
-   - `Outliner` Prompt 强制核对时间线算术、道具当前归属与认知边界；`orchestrator.ts` 对 Critic 标出 `pass=false` 但结构完整、仅局部硬伤（`missingBeats` 为空且 `overallScore >= 82`）的草稿，允许走定向精修/快速局部修订策略，减少无谓的整章推倒重来。
+   - `Outliner` Prompt 强制核对时间线算术、道具当前归属与认知边界；`orchestrator.ts` 对 Critic 标出 `pass=false` 但结构完整、仅局部硬伤（`missingBeats` 为空且 `overallScore >= 65`，按问题清单推算的新分制）的草稿，允许走定向精修/快速局部修订策略，减少无谓的整章推倒重来。
 
 ---
 

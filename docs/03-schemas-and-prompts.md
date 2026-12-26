@@ -361,6 +361,7 @@ export const StyleLintReportSchema = z.object({
   issues: z.array(LintIssueSchema),
 });
 
+// 正式分数由代码按问题清单推算（packages/core/src/quality/critic-scoring.ts），模型自评分只存入 modelScores 供对照
 export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),

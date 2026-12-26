@@ -727,8 +727,9 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
 
     // 5. Final review log persists clarityScore & engagementScore and incorporates them into finalScore
     const rev2 = await repo.readReviewLog(2);
-    expect(rev2?.criticReview.clarityScore).toBe(88);
-    expect(rev2?.criticReview.engagementScore).toBe(90);
+    expect(rev2?.criticReview.clarityScore).toBe(93);
+    expect(rev2?.criticReview.engagementScore).toBe(96);
+    expect(rev2?.criticReview.modelScores?.clarityScore).toBe(88);
     expect(rev2?.lineEditorDecision).toBe("applied");
   });
 

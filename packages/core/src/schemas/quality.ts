@@ -169,6 +169,18 @@ export const CriticReviewSchema = z.object({
     missingBeats: z.array(z.string()).default([]),
   }),
   revisionInstructions: z.string().default(""),
+  /** How the official scores were produced; absent on logs that still hold raw model scores. */
+  scoreBasis: z.enum(["issues", "fallback"]).optional(),
+  /** Raw scores reported by the Critic model, kept for comparison only. */
+  modelScores: z
+    .object({
+      overallScore: z.number(),
+      naturalnessScore: z.number(),
+      clarityScore: z.number().optional(),
+      engagementScore: z.number().optional(),
+      hookPullScore: z.number().optional(),
+    })
+    .optional(),
 });
 
 export const ChapterReviewLogSchema = z.object({

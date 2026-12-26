@@ -34,6 +34,7 @@ import {
   extractLockedFutureSpoilerTerms,
 } from "../spoiler-guard.js";
 import type { VolumeClosingContext } from "../closing-mode.js";
+import { CRITIC_REWRITE_GATES, LOCAL_FIX_MIN_OVERALL } from "../../quality/critic-scoring.js";
 import { STAGE_ORDER, computeCompositeScore } from "./helpers.js";
 
 export interface DraftCriticStageResult {
@@ -158,6 +159,7 @@ export async function runDraftLintCriticStage(params: {
     hardIssueDetails: string[] = [],
   ): CriticReview => ({
     pass: false,
+    scoreBasis: "fallback",
     overallScore: Math.max(40, lint.score - 15 - hardIssueDetails.length * 10),
     naturalnessScore: 70,
     continuityErrors: hardIssueDetails.map((detail) => ({
@@ -512,11 +514,11 @@ export async function runDraftLintCriticStage(params: {
     const elevationIssueCount = countElevationIssues(criticReview);
     const hasSevereFlatnessFailure =
       typeof criticReview.hookPullScore === "number" &&
-      criticReview.hookPullScore < 65 &&
+      criticReview.hookPullScore < CRITIC_REWRITE_GATES.hookPull &&
       elevationIssueCount >= 2;
     const hasSevereReadabilityFailure =
-      (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < 75) ||
-      (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < 70) ||
+      (typeof criticReview.clarityScore === "number" && criticReview.clarityScore < CRITIC_REWRITE_GATES.clarity) ||
+      (typeof criticReview.engagementScore === "number" && criticReview.engagementScore < CRITIC_REWRITE_GATES.engagement) ||
       hasSevereFlatnessFailure ||
       (criticReview.engagementIssues ?? []).some((e) => e.type === "broken_opening_seam") ||
       jumpOrRiddleCount >= 2;
@@ -527,7 +529,7 @@ export async function runDraftLintCriticStage(params: {
       !hasSevereReadabilityFailure &&
       lintReport.verdict !== "HARD_FAIL" &&
       criticReview.beatCoverage.missingBeats.length === 0 &&
-      criticReview.overallScore >= 82 &&
+      criticReview.overallScore >= LOCAL_FIX_MIN_OVERALL &&
       criticalErrors.length <= 1 &&
       criticReview.oocIssues.length <= 2 &&
       /不必整章重写|不做整章重写|不必回炉重写|留给\s*LineEditor|定点(?:手术|返工)/.test(

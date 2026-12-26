@@ -30,6 +30,7 @@ import {
 } from "../core/closing-mode.js";
 import { formatNarrativeModeRoleDirective } from "../core/narrative-mode.js";
 import { CRITIC_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
+import { scoreCriticReview } from "../quality/critic-scoring.js";
 import type { ConsistencyCheckReport } from "../quality/consistency-checker.js";
 import { splitParagraphs } from "../quality/text-utils.js";
 
@@ -46,12 +47,6 @@ function buildCriticReviewHint(mode?: NarrativeMode): string {
     : "如何删改水分";
 
   return `{
-  "pass": true,
-  "overallScore": 86,
-  "naturalnessScore": 85,
-  "clarityScore": 86,
-  "engagementScore": 85,
-  "hookPullScore": 84,
   "continuityErrors": [
     { "severity": "critical | minor", "paragraphIndex": 0, "description": "问题描述", "fixSuggestion": "修改建议" }
   ],
@@ -82,7 +77,13 @@ function buildCriticReviewHint(mode?: NarrativeMode): string {
       "fixAdvice": "具体修复或追读升华建议：如补齐1-3句白话前因/转场、放慢镜头写透焦点冲突与人物心理情绪脉冲、或把章末落点改得更有翻页悬念"
     }
   ],
-  "beatCoverage": { "coveredCount": 4, "missingBeats": [] },
+  "beatCoverage": { "coveredCount": <已落实节拍数>, "missingBeats": ["缺失节拍说明，无则空数组"] },
+  "naturalnessScore": <0-100 整数>,
+  "clarityScore": <0-100 整数>,
+  "engagementScore": <0-100 整数>,
+  "hookPullScore": <0-100 整数>,
+  "overallScore": <0-100 整数>,
+  "pass": <true 或 false>,
   "revisionInstructions": "若 pass=false，写给 Writer 的具体返工指令；若 pass=true 可留空"
 }`;
 }
@@ -238,7 +239,7 @@ export async function reviewChapter(
       : result.data;
 
   return {
-    review: normalizedReview,
+    review: scoreCriticReview(normalizedReview),
     reasoning: result.reasoningContent,
   };
 }

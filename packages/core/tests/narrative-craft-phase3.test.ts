@@ -285,9 +285,11 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
             latencyMs: 5,
           };
         }
-        finalOutlinerPrompt = req.messages.map((m) => m.content).join("\n");
+        if (!label.startsWith("outline-check:")) {
+          finalOutlinerPrompt = req.messages.map((m) => m.content).join("\n");
+        }
         return {
-          content: validBeatsJson(1),
+          content: label.startsWith("outline-check:") ? '{"conflicts":[]}' : validBeatsJson(1),
           model: "mock-chat",
           promptTokens: 400,
           completionTokens: 300,
@@ -322,7 +324,7 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
       recentSummaries: [],
     });
 
-    expect(labelsRun).toEqual(["outliner:bakeoff:ch-1", "outliner:ch-1"]);
+    expect(labelsRun).toEqual(["outliner:bakeoff:ch-1", "outliner:ch-1", "outline-check:ch-1"]);
     expect(keyRes.bakeoff?.selectedIndex).toBe(1);
     expect(finalOutlinerPrompt).toContain("借图设局反客为主");
     expect(finalOutlinerPrompt).toContain("失踪大副的私章");
@@ -343,7 +345,7 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
       foreshadowing: [],
       recentSummaries: [],
     });
-    expect(labelsRun).toEqual(["outliner:ch-7"]);
+    expect(labelsRun).toEqual(["outliner:ch-7", "outline-check:ch-7"]);
     expect(stdRes.bakeoff).toBeUndefined();
 
     // 3. Failed bake-off falls back cleanly without blocking chapter beats generation

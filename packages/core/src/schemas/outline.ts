@@ -211,6 +211,35 @@ export const ChapterStateContractSchema = z.object({
   requiredDeliverables: z.array(z.string().min(1)).default([]),
 });
 
+/** Where a countable, plot-relevant prop is after each beat that moves it. */
+export const PropTrackSchema = z.object({
+  item: z.string().min(1),
+  unit: z.string().default("件"),
+  states: z
+    .array(
+      z.object({
+        /** 0 = chapter opening */
+        afterBeat: z.number().int().nonnegative(),
+        /** Every place or holder, including props handed to other characters */
+        holdings: z.array(
+          z.object({ place: z.string().min(1), count: z.number().int().nonnegative() }),
+        ),
+        /** Newly found (+) or destroyed (-) units since the previous state; transfers are 0 */
+        totalChange: z.number().int().default(0),
+      }),
+    )
+    .min(1),
+});
+export type PropTrack = z.infer<typeof PropTrackSchema>;
+
+/** Two statements in the outline that cannot both hold. */
+export const OutlineConflictSchema = z.object({
+  beatOrders: z.array(z.number().int()).default([]),
+  problem: z.string().min(1),
+  fix: z.string().min(1),
+});
+export type OutlineConflict = z.infer<typeof OutlineConflictSchema>;
+
 export const ChapterBeatsSchema = z.object({
   chapterNumber: z.number().int().positive(),
   volumeNumber: z.number().int().positive(),
@@ -235,6 +264,9 @@ export const ChapterBeatsSchema = z.object({
   featuredCharacters: z.array(z.string().min(1)).min(1),
   retiredAntagonistIds: z.array(z.string().min(1)).optional(),
   plannedLedgerDeltas: z.array(LedgerDeltaSchema).optional(),
+  propTracks: z.array(PropTrackSchema).optional(),
+  /** Contradictions still reported after the repair pass; the Writer is told how to resolve them */
+  unresolvedConflicts: z.array(OutlineConflictSchema).optional(),
   beats: z.array(ChapterBeatSchema).min(2).max(6),
   contextGrounding: z.array(z.string().min(1)).optional(),
   doNotRecap: z.array(z.string().min(1)).default([]),

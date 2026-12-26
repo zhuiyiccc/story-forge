@@ -309,10 +309,18 @@ describe("Writing-first context purification & ultra-long serial O(1) caps", () 
       canonicalFacts: fx.canonicalFacts,
       recentSummaries: fx.recentSummaries,
       previousChapterTail: "石门缝隙透出一线暗红微光。",
-      beats: fx.beats,
+      beats: {
+        ...fx.beats,
+        propTracks: [
+          { item: "钥匙", unit: "把", states: [{ afterBeat: 0, holdings: [{ place: "怀中", count: 2 }], totalChange: 0 }] },
+        ],
+        unresolvedConflicts: [{ beatOrders: [1], problem: "钥匙去向不明", fix: "写明先交给老槐" }],
+      },
       worldLedger: fx.worldLedger,
       audience: "writer",
     });
+    expect(dynWriter).toContain("怀中 2把");
+    expect(dynWriter).toContain("写明先交给老槐");
 
     // Cognitive boundary note appears ONCE at section header, not repeated per character
     expect(dynWriter.match(/未列入「已知近期动态」/g)?.length).toBe(1);

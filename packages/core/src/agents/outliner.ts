@@ -26,8 +26,13 @@ import {
   type WorldLedger,
 } from "../schemas/index.js";
 import type { HistorySearchHit } from "../storage/novel-repository.js";
-import type { LLMGateway } from "../llm/gateway.js";
+import type { ChatMessage, LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
+import {
+  findOutlineConflicts,
+  formatOutlineConflicts,
+  validatePropTracks,
+} from "./outline-checker.js";
 import {
   buildStaticSystemPrefix,
   buildVolumeContextMessage,
@@ -294,6 +299,10 @@ export function buildOutlinerGateSchema(options: OutlinerGateOptions) {
       });
     }
 
+    for (const err of validatePropTracks(beats.propTracks ?? [], beats.beats.length)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["propTracks"], message: err });
+    }
+
     if (options.hasDirectorOverride) {
       return;
     }
@@ -507,7 +516,17 @@ function buildChapterBeatsHint(
   "forbiddenClosingMotifs": ["本章避开的近期收尾空间与道具意象"],
   "featuredCharacters": ["出场人物姓名或id"],
   "retiredAntagonistIds": ["仅当本章让某个阶段性对手彻底落幕出局/永久退出当前主线时填入其id，否则留空 []"],
-${plannedLedgerField}  "beats": [
+${plannedLedgerField}  "propTracks": [
+    {
+      "item": "本章数量或去向影响剧情的可计数道具（没有则整个数组留空）",
+      "unit": "量词",
+      "states": [
+        { "afterBeat": 0, "holdings": [{ "place": "开章时在谁手里/放在哪", "count": <数量> }], "totalChange": 0 },
+        { "afterBeat": <发生变动的节拍序号>, "holdings": [{ "place": "每一处都要列，包括已交给别人的", "count": <数量> }], "totalChange": <新获得为正、损毁为负，仅转移填 0> }
+      ]
+    }
+  ],
+  "beats": [
     {
       "order": 1,
       "weight": "brief | normal | spotlight（过渡快切标 brief，焦点名场面标 spotlight，其余 normal）",
@@ -693,7 +712,11 @@ export function formatSelectedBakeoffDirective(bakeoff: ChapterAngleBakeoff): st
 
 export async function generateChapterBeats(
   input: GenerateBeatsInput,
-): Promise<{ beats: ChapterBeats; reasoning?: string; bakeoff?: ChapterAngleBakeoff }> {
+): Promise<{
+  beats: ChapterBeats;
+  reasoning?: string;
+  bakeoff?: ChapterAngleBakeoff;
+}> {
   const staticPrefix = buildStaticSystemPrefix({
     roleInstruction: OUTLINER_SYSTEM_PROMPT,
     worldBible: input.worldBible,
@@ -1014,19 +1037,55 @@ export async function generateChapterBeats(
     lockedSpoilerTerms,
   });
 
-  const result = await generateStructured({
+  const outlineMessages: ChatMessage[] = [
+    { role: "system", content: staticPrefix },
+    { role: "user", content: volumeMsg },
+    { role: "user", content: `${dynamicCtx}\n\n【本次策划任务】\n${directives.join("\n")}` },
+  ];
+  let result = await generateStructured({
     gateway: input.gateway,
     role: "outliner",
-    messages: [
-      { role: "system", content: staticPrefix },
-      { role: "user", content: volumeMsg },
-      { role: "user", content: `${dynamicCtx}\n\n【本次策划任务】\n${directives.join("\n")}` },
-    ],
+    messages: outlineMessages,
     schema: gateSchema,
     schemaHint: beatsHint,
     maxRepairAttempts: 3,
     label: `outliner:ch-${input.chapterNumber}`,
   });
+
+  // Resolve contradictions while they are still cheap to fix: one check, one repair, one re-check.
+  const checkConflicts = () =>
+    findOutlineConflicts({
+      gateway: input.gateway,
+      beats: { ...result.data, chapterNumber: input.chapterNumber },
+      characters: input.characters,
+      previousChapterTail: input.previousChapterTail,
+    });
+  let unresolvedConflicts: Awaited<ReturnType<typeof findOutlineConflicts>> = [];
+  try {
+    unresolvedConflicts = await checkConflicts();
+    if (unresolvedConflicts.length > 0) {
+      result = await generateStructured({
+        gateway: input.gateway,
+        role: "outliner",
+        messages: [
+          ...outlineMessages,
+          { role: "assistant", content: JSON.stringify(result.data) },
+          {
+            role: "user",
+            content: `校对发现这份细纲自相矛盾，照着写正文必然出错。请逐条改正相关节拍、propTracks 与其他受影响字段，其余内容保持不变，并重新输出完整 JSON：\n${formatOutlineConflicts(unresolvedConflicts)}`,
+          },
+        ],
+        schema: gateSchema,
+        schemaHint: beatsHint,
+        maxRepairAttempts: 2,
+        label: `outliner:ch-${input.chapterNumber}:conflict-repair`,
+      });
+      unresolvedConflicts = await checkConflicts();
+    }
+  } catch (err) {
+    // A malformed check or repair must not block writing; budget, abort and network errors still propagate.
+    if (!(err instanceof Error) || !err.message.startsWith("Structured generation failed")) throw err;
+  }
 
   // Normalize exact chapter/volume numbers & enforce closing-mode invariants defensively
   const resolvedResolutionType =
@@ -1044,6 +1103,7 @@ export async function generateChapterBeats(
     ...result.data,
     chapterNumber: input.chapterNumber,
     volumeNumber: input.volumeOutline.volumeNumber,
+    unresolvedConflicts: unresolvedConflicts.length > 0 ? unresolvedConflicts : undefined,
     ...(resolvedResolutionType ? { resolutionType: resolvedResolutionType } : {}),
     emotionalBeat:
       input.closingContext && input.closingContext.mode !== "normal"

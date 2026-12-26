@@ -346,6 +346,26 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(beatsSaveRes.status).toBe(200);
     const beatsGetRes = await app.request("/api/novels/demo-book/chapters/2/beats");
     expect(beatsGetRes.status).toBe(200);
+    const savedBeats = (await beatsGetRes.json()) as { beats?: Record<string, any> } & Record<string, any>;
+    const baseBeats = savedBeats.beats ?? savedBeats;
+    const propTracks = [
+      { item: "钥匙", unit: "把", states: [{ afterBeat: 0, holdings: [{ place: "陈砚", count: 1 }], totalChange: 0 }] },
+    ];
+    const putBeats = async (beats: unknown) =>
+      (await (
+        await app.request("/api/novels/demo-book/chapters/2/beats", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ beats }),
+        })
+      ).json()) as { beats: Record<string, any> };
+    const withProps = await putBeats({ ...baseBeats, propTracks });
+    expect(withProps.beats.propTracks).toEqual(propTracks);
+    const editedBeats = withProps.beats.beats.map((b: Record<string, unknown>, i: number) =>
+      i === 0 ? { ...b, action: "丢掉钥匙" } : b,
+    );
+    // Editing beats without touching the prop table drops the now-stale table.
+    expect((await putBeats({ ...withProps.beats, beats: editedBeats })).beats.propTracks).toBeUndefined();
     const delNoteRes = await app.request(
       `/api/novels/demo-book/director-notes/${noteData.note.id}`,
       { method: "DELETE" },

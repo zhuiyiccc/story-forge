@@ -193,6 +193,17 @@ describe("Outliner bake-off milestone embargo & title-count gate", () => {
     let callIdx = 0;
     const mockGateway: LLMGateway = {
       async complete(req: LLMCallRequest): Promise<LLMCallResult> {
+        if (req.label?.startsWith("outline-check:")) {
+          return {
+            content: '{"conflicts":[]}',
+            model: "mock",
+            promptTokens: 0,
+            cacheHitTokens: 0,
+            completionTokens: 0,
+            estimatedCostUsd: 0,
+            durationMs: 0,
+          };
+        }
         callIdx += 1;
         const userText = req.messages.map((m) => m.content).join("\n");
         capturedPrompts.push(userText);

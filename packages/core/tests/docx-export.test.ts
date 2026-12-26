@@ -7,12 +7,14 @@ import {
   FileSystemNovelRepository,
   buildDocxBuffer,
   buildWebNovelSubmissionText,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) await fs.rm(dir, { recursive: true, force: true });

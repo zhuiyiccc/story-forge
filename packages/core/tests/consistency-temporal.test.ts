@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   checkChapterConsistency,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
   mergeChapterStateDiff,
@@ -19,6 +20,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fs.rm(dir, { recursive: true, force: true });

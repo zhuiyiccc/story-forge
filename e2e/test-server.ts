@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import {
   FileSystemNovelRepository,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   type ChapterBeats,
   type ChapterReviewLog,
@@ -550,6 +551,7 @@ async function main() {
 
   const shutdown = async () => {
     server.close();
+    closeAllNovelRepositories(tmpDir);
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     process.exit(0);
   };

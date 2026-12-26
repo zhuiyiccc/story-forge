@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   StoryOrchestrator,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   evaluateLineEditorGuard,
   generateStoryProposals,
@@ -293,6 +294,7 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const d of tempDirs.splice(0)) {
     await fs.rm(d, { recursive: true, force: true });
   }

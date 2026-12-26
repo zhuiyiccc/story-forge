@@ -7,6 +7,7 @@ import {
   analyzeStyleSamplesDeterministic,
   autoSuggestVoiceCast,
   buildStaticSystemPrefix,
+  closeAllNovelRepositories,
   computeExcerptStyleMetrics,
   createDefaultNovelConfig,
   createDialogueContextState,
@@ -21,6 +22,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) await fs.rm(dir, { recursive: true, force: true });

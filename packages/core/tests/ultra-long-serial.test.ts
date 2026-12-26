@@ -6,6 +6,7 @@ import {
   FileSystemNovelRepository,
   StoryOrchestrator,
   buildVolumeContextMessage,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
   formatWorldLedgerForPrompt,
@@ -27,6 +28,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fs.rm(dir, { recursive: true, force: true });

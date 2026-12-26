@@ -9,6 +9,7 @@ import {
   UnsupportedToolsError,
   buildStaticSystemPrefix,
   checkChapterConsistency,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
   detectDraftQuantifiedDeliverableMismatch,
@@ -40,6 +41,7 @@ import { shouldRunPolishLintCleanup } from "../src/core/orchestrator/polish-stag
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }

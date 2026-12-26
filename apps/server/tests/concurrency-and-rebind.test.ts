@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   applyChapterHunks,
+  closeAllNovelRepositories,
   countChineseWords,
   createDefaultNovelConfig,
   executeChatToolCall,
@@ -24,6 +25,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }

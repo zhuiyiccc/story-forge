@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   FileSystemNovelRepository,
   OpenAICompatibleGateway,
+  closeAllNovelRepositories,
   type NovelConfig,
 } from "@story-forge/core";
 import {
@@ -288,6 +289,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
         cached.close();
       }
       repoCache.clear();
+      closeAllNovelRepositories(activeNovelsRootDir);
       return;
     }
     const targetDir = path.join(activeNovelsRootDir, validateSlug(slug));
@@ -296,6 +298,7 @@ export function createServerApp(options: ServerAppOptions): Hono {
       existing.close();
       repoCache.delete(targetDir);
     }
+    closeAllNovelRepositories(targetDir);
   };
 
   const getRepo = (slug: string) => {

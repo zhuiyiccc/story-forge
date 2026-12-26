@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
+  closeAllNovelRepositories,
   createDefaultNovelConfig,
 } from "@story-forge/core";
 import {
@@ -17,6 +18,7 @@ import {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  closeAllNovelRepositories();
   for (const dir of tempDirs.splice(0)) {
     await fs.rm(dir, { recursive: true, force: true });
   }

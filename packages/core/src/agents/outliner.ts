@@ -1052,7 +1052,7 @@ export async function generateChapterBeats(
     label: `outliner:ch-${input.chapterNumber}`,
   });
 
-  // Resolve contradictions while they are still cheap to fix: one check, one repair, one re-check.
+  // Resolve contradictions while they are still cheap to fix: one check, one repair, and a re-check when there was more than one conflict.
   const checkConflicts = () =>
     findOutlineConflicts({
       gateway: input.gateway,
@@ -1080,7 +1080,8 @@ export async function generateChapterBeats(
         maxRepairAttempts: 2,
         label: `outliner:ch-${input.chapterNumber}:conflict-repair`,
       });
-      unresolvedConflicts = await checkConflicts();
+      // A lone conflict is a simple fix; re-checking it costs more than it finds.
+      unresolvedConflicts = unresolvedConflicts.length > 1 ? await checkConflicts() : [];
     }
   } catch (err) {
     // A malformed check or repair must not block writing; budget, abort and network errors still propagate.

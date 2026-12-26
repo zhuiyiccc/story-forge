@@ -226,6 +226,8 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
           // Chapter 3 simulates an over-aggressive editor slashing > 50% of the text -> safety guard must revert!
           content = "陈砚和林霜核对了图纸，去了排水渠，发现配电间热水壶还亮着灯。";
         }
+      } else if (label.startsWith("polish-check:ch-")) {
+        content = JSON.stringify({ conflicts: [] });
       } else if (label.startsWith("archivist:ch-")) {
         const ch = Number.parseInt(label.replace("archivist:ch-", ""), 10);
         content = JSON.stringify({
@@ -301,6 +303,35 @@ afterEach(async () => {
 });
 
 describe("StoryOrchestrator end-to-end pipeline", () => {
+  it("falls back to the reviewed draft when polishing introduces a contradiction", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-test-"));
+    tempDirs.push(tmpDir);
+    const repo = new FileSystemNovelRepository(tmpDir);
+    const { gateway } = createMockPipelineGateway();
+    const complete = gateway.complete.bind(gateway);
+    gateway.complete = async (req) => {
+      const res = await complete(req);
+      return req.label?.startsWith("polish-check:")
+        ? { ...res, content: JSON.stringify({ conflicts: [{ editIds: [1], problem: "钥匙数量对不上" }] }) }
+        : res;
+    };
+    const config = createDefaultNovelConfig({
+      slug: "fog-harbor",
+      title: "雾港暗账",
+      genre: "都市悬疑",
+      premise: "调查员陈砚追查港口失踪货箱与背后走私黑链。",
+      targetTotalChapters: 5,
+      chaptersPerVolume: 5,
+    });
+    config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
+    config.style.antiDryness.minWordsPerBeat = 200;
+    const orchestrator = new StoryOrchestrator(repo, gateway);
+    await orchestrator.initProject(config);
+    await orchestrator.runChapters({ chapters: 1, autonomyMode: "full_auto" });
+    expect((await repo.readReviewLog(1))?.lineEditorDecision).toBe("reverted_guard");
+    expect(JSON.stringify(await repo.readWarnings())).toContain("钥匙数量对不上");
+  });
+
   it("runs init, surgical polish, skip-clean, post-polish revert guard, search, export, and rollback", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-test-"));
     tempDirs.push(tmpDir);

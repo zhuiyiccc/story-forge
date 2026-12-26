@@ -121,10 +121,21 @@ describe("outline consistency check", () => {
     ]);
   });
 
-  it("repairs reported contradictions once, then re-checks", async () => {
+  it("does not pay for a re-check after repairing a lone contradiction", async () => {
     const { calls, result } = run({
       outline: [beats([good]), beats([good], "改正后")],
-      check: [{ conflicts: [conflict] }, { conflicts: [] }],
+      check: [{ conflicts: [conflict] }],
+    });
+    const { beats: saved } = await result;
+    expect(saved.beats[0]?.delta).toContain("改正后");
+    expect(saved.unresolvedConflicts).toBeUndefined();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("repairs several contradictions once, then re-checks", async () => {
+    const { calls, result } = run({
+      outline: [beats([good]), beats([good], "改正后")],
+      check: [{ conflicts: [conflict, conflict] }, { conflicts: [] }],
     });
     const res = await result;
     expect(res.beats.beats[0]?.delta).toContain("改正后");
@@ -136,7 +147,7 @@ describe("outline consistency check", () => {
   it("reports contradictions that survive the repair", async () => {
     const { result } = run({
       outline: [beats([good]), beats([good])],
-      check: [{ conflicts: [conflict] }, { conflicts: [conflict] }],
+      check: [{ conflicts: [conflict, conflict] }, { conflicts: [conflict] }],
     });
     const { beats: saved } = await result;
     expect(ChapterBeatsSchema.parse(saved).unresolvedConflicts).toEqual([conflict]);

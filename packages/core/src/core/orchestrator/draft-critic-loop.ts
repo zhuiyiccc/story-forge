@@ -189,7 +189,7 @@ export async function runDraftLintCriticStage(params: {
   });
 
   let bestCandidate:
-    | { body: string; lint: StyleLintReport; critic: CriticReview; score: number }
+    | { body: string; lint: StyleLintReport; critic: CriticReview; score: number; reviewed: boolean }
     | undefined;
 
   const requestedResumeAttempt = Math.max(0, Math.min(maxRewrites, resumeRewriteAttempt ?? 0));
@@ -207,6 +207,7 @@ export async function runDraftLintCriticStage(params: {
       score:
         computeCompositeScore(lintReport, cachedCritic ? criticReview : undefined) -
         (lintReport.verdict === "HARD_FAIL" ? 25 : 0),
+      reviewed: Boolean(cachedCritic),
     };
     startAttempt = requestedResumeAttempt;
   }
@@ -388,12 +389,16 @@ export async function runDraftLintCriticStage(params: {
       // and attach a draft-aligned fallback CriticReview so LineEditor never receives a review from a different draft.
       const candidateScore =
         computeCompositeScore(lintReport) - 25 - hardDetails.length * 15;
-      if (!bestCandidate || candidateScore > bestCandidate.score) {
+      // An unreviewed HARD_FAIL draft must never displace a reviewed draft that cleared the linter.
+      const bestIsReviewedAndClean =
+        bestCandidate?.reviewed && bestCandidate.lint.verdict !== "HARD_FAIL";
+      if (!bestCandidate || (!bestIsReviewedAndClean && candidateScore > bestCandidate.score)) {
         bestCandidate = {
           body: draftBody,
           lint: lintReport,
           critic: buildFallbackCriticReview(lintReport, hardDetails),
           score: candidateScore,
+          reviewed: false,
         };
       }
       continue;
@@ -498,12 +503,15 @@ export async function runDraftLintCriticStage(params: {
       computeCompositeScore(lintReport, criticReview) -
       deterministicHardIssues.length * 15 -
       hardFailPenalty;
-    if (!bestCandidate || composite >= bestCandidate.score) {
+    const replacesUnreviewed =
+      bestCandidate && !bestCandidate.reviewed && lintReport.verdict !== "HARD_FAIL";
+    if (!bestCandidate || replacesUnreviewed || composite >= bestCandidate.score) {
       bestCandidate = {
         body: draftBody,
         lint: lintReport,
         critic: criticReview,
         score: composite,
+        reviewed: true,
       };
     }
 

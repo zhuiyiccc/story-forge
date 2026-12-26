@@ -10,6 +10,8 @@ import type { ChapterReviewLog, CriticReview } from "../schemas/index.js";
 const BASE_SCORE = 96;
 /** Repeats of the same issue type count less than the first hit. */
 const REPEAT_FACTOR = 0.6;
+/** Large enough that one critical error outweighs a pile of minor ones. */
+const CRITICAL_PENALTY = 20;
 
 const NATURALNESS_PENALTY: Record<string, number> = {
   robotic_dialogue: 5,
@@ -42,9 +44,9 @@ export const CRITIC_REWRITE_GATES = { clarity: 75, engagement: 70, hookPull: 65 
 
 /**
  * Minimum overall score for sending a single local critical error to LineEditor instead of a full rewrite.
- * Passing chapters score >= 75 on the derived scale; one critical error costs 10.
+ * Ordinary passing chapters score about 75 on the derived scale, minus one CRITICAL_PENALTY.
  */
-export const LOCAL_FIX_MIN_OVERALL = 65;
+export const LOCAL_FIX_MIN_OVERALL = 55;
 
 function dimensionScore(issues: Array<{ type: string }>, penalties: Record<string, number>): number {
   const seen = new Set<string>();
@@ -109,7 +111,7 @@ export function scoreCriticReview(review: CriticReview): CriticReview {
   }
   const overall =
     sum / weightSum -
-    criticalCount * 10 -
+    criticalCount * CRITICAL_PENALTY -
     Math.min(6, minorCount) -
     Math.min(12, review.oocIssues.length * 4) -
     Math.min(6, review.bloatIssues.length * 1.5) -

@@ -3,6 +3,7 @@ import {
   CRITIC_REWRITE_GATES,
   CriticReviewSchema,
   LOCAL_FIX_MIN_OVERALL,
+  computeCompositeScore,
   rescoreLegacyReview,
   scoreCriticReview,
   type ChapterReviewLog,
@@ -68,6 +69,29 @@ describe("deterministic critic scoring", () => {
     );
     expect(one.overallScore).toBeGreaterThanOrEqual(LOCAL_FIX_MIN_OVERALL);
     expect(three.overallScore).toBeLessThan(LOCAL_FIX_MIN_OVERALL);
+  });
+
+  it("ranks one critical error below many minor issues", () => {
+    const critical = scoreCriticReview(
+      review({
+        continuityErrors: continuity("critical", "minor", "minor", "minor"),
+        engagementIssues: engagement("unclear_plot", "unexplained_jump", "weak_conflict"),
+      }),
+    );
+    const manyMinor = scoreCriticReview(
+      review({
+        continuityErrors: continuity(...Array(7).fill("minor")),
+        oocIssues: [{ character: "x", description: "x" }],
+        engagementIssues: engagement("weak_chapter_hook", "missing_emotional_pulse", "flat_spotlight", "unclear_plot"),
+      }),
+    );
+    expect(critical.overallScore).toBeLessThan(manyMinor.overallScore);
+  });
+
+  it("does not let a perfect lint score hide a weak review in the composite", () => {
+    const weak = scoreCriticReview(review({ continuityErrors: continuity("critical", "critical") }));
+    const lint = { score: 100 } as Parameters<typeof computeCompositeScore>[0];
+    expect(computeCompositeScore(lint, weak)).toBe(Math.round(20 + weak.overallScore * 0.8));
   });
 
   it("does not invent scores for dimensions the Critic never assessed", () => {

@@ -90,6 +90,10 @@ export const STAGE_ORDER: Record<RunStage, number> = {
 
 export function computeCompositeScore(lint: StyleLintReport, critic?: CriticReview): number {
   if (!critic) return lint.score;
+  // Derived overall scores already aggregate every dimension; weighting the dimensions again would dilute them.
+  if (critic.scoreBasis === "issues") {
+    return Math.round(lint.score * 0.2 + critic.overallScore * 0.8);
+  }
   if (
     typeof critic.clarityScore === "number" &&
     typeof critic.engagementScore === "number" &&

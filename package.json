@@ -1,6 +1,6 @@
 {
   "name": "my-gen-story",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
   "scripts": {
     "build": "tsc -b tsconfig.json && npm run build --workspace=@story-forge/web && npm run bundle --workspace=@story-forge/desktop",
     "build:ts": "tsc -b tsconfig.json",
-    "typecheck": "tsc -b tsconfig.json --noEmit",
+    "typecheck": "tsc -b tsconfig.json && npm run typecheck --workspace=@story-forge/web",
     "test": "vitest run",
     "test:watch": "vitest",
     "pretest:e2e": "node scripts/ensure-web-dist.mjs",

@@ -10,7 +10,7 @@
 - **7-Agent 原子创作流水线与分级自动驾驶**：`Architect → Outliner → Writer → StyleLinter（0 Token）→ Critic → LineEditor → Archivist + ArcAuditor`，支持 **L2 每章拍板 / L3 关键章拍板 / L4 全自动巡航**、三档叙事模式（强剧情 / 强爽点 / 悬疑质感）、实时写作流式直播与前缀缓存省费。
 - **AI 原生三栏小说 IDE**：基于 CodeMirror 6，提供多标签文档、双栏分屏对照、专注模式（`⌘⇧F`）、`⌘K` 行内改写、`Tab` 灰色续写、0-Token 实时波浪线、正文内 Inline Diff 逐块审批，以及右侧「`AI 对话 | 实时态势 | 审校`」三合一副驾驶与跨章联动改稿检查点。
 - **长程防吃书与确定性记忆底座**：按卷物理防剧透、章间状态契约、`NumericLedger` 代码级数值守恒、角色/势力/物品/伏笔/读者期待/永驻硬事实分层档案、SQLite FTS5 混合检索与每章原子快照回滚。
-- **纸墨三主题与无障碍工作台（v0.16.0）**：纸白 / 护眼米黄 / 夜间暗黑全局穿透书架与四大工作台视图（**阅读写作 / 自动创作 / 蓝本大纲 / 记忆档案**），统一无障碍弹窗与全键盘交互，内置剧情板与伏笔轴、质量仪表盘（Eval 2.0）与交互式人物关系图谱。
+- **纸墨三主题与无障碍工作台（v0.16.1）**：纸白 / 护眼米黄 / 夜间暗黑全局穿透书架与四大工作台视图（**阅读写作 / 自动创作 / 蓝本大纲 / 记忆档案**），统一无障碍弹窗与全键盘交互，内置剧情板与伏笔轴、质量仪表盘（Eval 2.0）与交互式人物关系图谱。
 - **视听共创、真离线追更与出版级导出**：支持多角色分声线 AI 神经语音听书、AI 书封与章节插画、PWA 整书离线缓存与重连进度同步，以及一键导出 **EPUB 3（含插画）/ Word (`.docx`) / 网文投稿 TXT / Markdown**。
 - **默认本地隔离与开箱即用**：默认仅监听 `127.0.0.1`，需要手机/平板追更时按需开启局域网扫码 / 6 位 PIN 配对；内置 10+ 厂商预设与任意 OpenAI 兼容接口热配置，支持桌面端（SHA-512 校验）与 PWA 自动更新。
 
@@ -93,7 +93,7 @@ apps/
   web/           # React + Vite + Tailwind v4 + CodeMirror 6 跨端 Web / PWA 小说 IDE
   desktop/       # Electron 桌面客户端壳层与 SHA-512 自动更新
 design-system/   # 墨工坊 UI/UX 设计系统规范（纸墨三主题、无障碍与页面规范）
-docs/            # 架构设计、文风控制、Schema/Prompt 与 v0.4–v0.16.0 完整演进记录
+docs/            # 架构设计、文风控制、Schema/Prompt 与 v0.4–v0.16.1 完整演进记录
 e2e/             # Playwright 端到端 UI 自动化测试（隔离临时书库）
 scripts/         # 版本号门禁、0-Token 质量评估与构建守卫脚本
 ```
@@ -117,7 +117,7 @@ npm run test:e2e        # Playwright 端到端 UI 测试（零外部 API 依赖�
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md) — 系统总体架构与跨端演进
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md) — 反重复、去啰嗦与保人味双向文风设计
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md) — Zod Schema 与前缀缓存 Prompt 规范
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md) — `v0.4–v0.16.0` 完整版本演进与能力清单
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md) — `v0.4–v0.16.1` 完整版本演进与能力清单
 - [design-system/story-forge/MASTER.md](./design-system/story-forge/MASTER.md) — 纸墨 UI/UX 设计系统主规范与页面规格
 
 ---

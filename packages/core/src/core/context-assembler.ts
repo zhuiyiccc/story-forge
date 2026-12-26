@@ -1,3 +1,4 @@
+import { formatOutlineConflicts, formatPropTracksForPrompt } from "../agents/outline-checker.js";
 import {
   BEAT_WEIGHT_LABELS,
   HOOK_TYPE_LABELS,
@@ -646,6 +647,13 @@ export function formatDynamicChapterContext(input: {
           : "";
       sections.push(
         `【本章交付契约】收尾位置：${cc.endLocation}（${cc.nextChapterHandoffStatus}）｜交接：${cc.handoffNote}${deliverables}`,
+      );
+    }
+    const propTracksCue = formatPropTracksForPrompt(input.beats.propTracks);
+    if (propTracksCue) sections.push(propTracksCue);
+    if (input.beats.unresolvedConflicts && input.beats.unresolvedConflicts.length > 0) {
+      sections.push(
+        `【细纲存疑处（若确有矛盾，正文按箭头后的办法化解，不要照抄矛盾）】\n${formatOutlineConflicts(input.beats.unresolvedConflicts)}`,
       );
     }
     if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {

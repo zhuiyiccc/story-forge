@@ -16,6 +16,7 @@ import type {
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
 import { polishChapter } from "../../agents/line-editor.js";
+import { diffPolish, revertConflictingPolishEdits } from "../../agents/polish-checker.js";
 import { checkDraftContractConsistency } from "../chapter-contract.js";
 import { detectDraftSpoilerLeaks, type LockedSpoilerTerm } from "../spoiler-guard.js";
 import { lintChapter } from "../../quality/style-linter.js";
@@ -415,26 +416,58 @@ export async function runPolishStage(params: {
     }
   }
 
+  const guardCandidate = () => {
+    const candidateHardGates = evaluateHardGates(candidateBody);
+    return evaluateLineEditorGuard({
+      beforeLint: lintReport,
+      candidateLint,
+      wordCountBefore: wordCountBeforePolish,
+      wordCountAfter: candidateWords,
+      maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
+      maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
+      maxScoreDrop,
+      targetMinWords: config.style.targetWords.min,
+      beforeHardGateViolations: beforeHardGates.count,
+      candidateHardGateViolations: candidateHardGates.count,
+      candidateHardGateReason: candidateHardGates.reason,
+    });
+  };
+  let guard = guardCandidate();
+
+  if (guard.allow) {
+    try {
+      const checked = await revertConflictingPolishEdits({
+        gateway,
+        chapterNumber,
+        beforeBody: draftBody,
+        afterBody: candidateBody,
+      });
+      if (checked.reverted.length > 0) {
+        candidateBody = checked.body;
+        candidateWords = countChineseWords(candidateBody);
+        candidateLint = runLint(candidateBody);
+        guard =
+          diffPolish(draftBody, candidateBody).edits.length === 0
+            ? { allow: false, reason: "精修改动均引入新矛盾" }
+            : guardCandidate();
+        const message = `第 ${chapterNumber} 章精修引入了新矛盾，已把相关段落退回精修前：${checked.reverted.map((r) => r.problem).join("；")}`;
+        warnings.push(message);
+        emit({ type: "warning", chapterNumber, message });
+      }
+    } catch (err) {
+      // An off-format check must not discard the polish; budget, abort and network errors still propagate.
+      if (!(err instanceof Error) || !err.message.startsWith("Structured generation failed")) throw err;
+      const message = `第 ${chapterNumber} 章精修后的矛盾检查未能完成，建议人工核对精修差异`;
+      warnings.push(message);
+      emit({ type: "warning", chapterNumber, message });
+    }
+  }
+
   emit({
     type: "lint_completed",
     chapterNumber,
     phase: "post_polish",
     report: candidateLint,
-  });
-
-  const candidateHardGates = evaluateHardGates(candidateBody);
-  const guard = evaluateLineEditorGuard({
-    beforeLint: lintReport,
-    candidateLint,
-    wordCountBefore: wordCountBeforePolish,
-    wordCountAfter: candidateWords,
-    maxSafeTrimRatio: config.style.antiRepetition.maxSafeTrimRatio,
-    maxSafeExpandRatio: effectiveMaxSafeExpandRatio,
-    maxScoreDrop,
-    targetMinWords: config.style.targetWords.min,
-    beforeHardGateViolations: beforeHardGates.count,
-    candidateHardGateViolations: candidateHardGates.count,
-    candidateHardGateReason: candidateHardGates.reason,
   });
 
   if (!guard.allow) {

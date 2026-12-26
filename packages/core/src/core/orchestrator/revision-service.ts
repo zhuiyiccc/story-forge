@@ -342,6 +342,7 @@ export async function executeReviseCommittedChapter(
       emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
       const baseCritic: CriticReview = existingReview?.criticReview ?? {
         pass: true,
+        scoreBasis: "fallback",
         overallScore: 85,
         naturalnessScore: 85,
         continuityErrors: [],

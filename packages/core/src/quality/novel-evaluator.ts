@@ -1,3 +1,5 @@
+import { computeCompositeScore } from "../core/orchestrator/helpers.js";
+import { rescoreLegacyReview } from "./critic-scoring.js";
 import { buildDynamicRollingBanlist } from "./banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "./default-cliches.js";
 import {
@@ -318,19 +320,26 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     totalTelegraphic += freshLint.metrics.telegraphicRuns;
     totalLecture += freshLint.metrics.lectureDialogueCount;
 
-    if (review) {
+    const critic = review ? rescoreLegacyReview(review) : null;
+    const finalScore =
+      review && critic
+        ? critic === review.criticReview
+          ? review.finalScore
+          : computeCompositeScore(review.postPolishLint ?? review.prePolishLint, critic)
+        : null;
+    if (review && critic && finalScore !== null) {
       reviewLogCount += 1;
-      finalScores.push(review.finalScore);
-      criticOveralls.push(review.criticReview.overallScore);
-      naturalnessScores.push(review.criticReview.naturalnessScore);
-      if (typeof review.criticReview.clarityScore === "number") {
-        clarityScores.push(review.criticReview.clarityScore);
+      finalScores.push(finalScore);
+      criticOveralls.push(critic.overallScore);
+      naturalnessScores.push(critic.naturalnessScore);
+      if (typeof critic.clarityScore === "number") {
+        clarityScores.push(critic.clarityScore);
       }
-      if (typeof review.criticReview.engagementScore === "number") {
-        engagementScores.push(review.criticReview.engagementScore);
+      if (typeof critic.engagementScore === "number") {
+        engagementScores.push(critic.engagementScore);
       }
-      if (typeof review.criticReview.hookPullScore === "number") {
-        hookPullScores.push(review.criticReview.hookPullScore);
+      if (typeof critic.hookPullScore === "number") {
+        hookPullScores.push(critic.hookPullScore);
       }
       if (review.lineEditorApplied) {
         lineEditorAppliedCount += 1;
@@ -346,12 +355,12 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       title,
       wordCount: words,
       freshLintScore: freshLint.score,
-      recordedFinalScore: review?.finalScore ?? null,
-      criticOverallScore: review?.criticReview.overallScore ?? null,
-      naturalnessScore: review?.criticReview.naturalnessScore ?? null,
-      clarityScore: review?.criticReview.clarityScore ?? null,
-      engagementScore: review?.criticReview.engagementScore ?? null,
-      hookPullScore: review?.criticReview.hookPullScore ?? null,
+      recordedFinalScore: finalScore,
+      criticOverallScore: critic?.overallScore ?? null,
+      naturalnessScore: critic?.naturalnessScore ?? null,
+      clarityScore: critic?.clarityScore ?? null,
+      engagementScore: critic?.engagementScore ?? null,
+      hookPullScore: critic?.hookPullScore ?? null,
       tier1Count: freshLint.metrics.tier1Count,
       tier2Count: freshLint.metrics.tier2Count,
       microTicCount: freshLint.metrics.microTicCount ?? 0,

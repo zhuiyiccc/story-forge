@@ -38,6 +38,10 @@ export const CRITIC_SYSTEM_PROMPT = `你是中文小说审稿主编（Critic）�
 6. **张力与承上（engagementScore + engagementIssues）**：断接上章结尾（broken_opening_seam）、中段拖沓（late_payoff_drag）、主角被动（passive_protagonist / weak_conflict）、payoff 章缺实质胜果（missing_payoff）。
 7. **追读拉力（hookPullScore + engagementIssues）**：开篇平淡（weak_opening_hook）、焦点写薄（flat_spotlight）、缺情绪脉冲（missing_emotional_pulse）、章末乏力（weak_chapter_hook）。
 
+打分（先逐条列出问题，再依据已列问题打分）：
+- 90–100：几乎无可挑剔；80–89：仅有轻微局部瑕疵；70–79：多处明显问题；60–69：影响阅读，需返工；60 以下：严重失败。
+- 各维度独立打分并拉开差距；低于 90 分的维度必须有对应问题条目，没有真实问题时不要凑数。
+
 判定：
 - 存在 critical 逻辑硬伤、缺拍（missingBeats 非空）、严重 OOC、clarityScore < 75、engagementScore < 70、broken_opening_seam、payoff 章严重 missing_payoff，或 hookPullScore < 65 且命中 ≥ 2 项追读问题 → 判 pass = false 并写明 revisionInstructions。
 - 其余局部问题判 pass = true，标清段落号与建议交由 LineEditor 定点精修/升华。严格输出合法纯 JSON。`;

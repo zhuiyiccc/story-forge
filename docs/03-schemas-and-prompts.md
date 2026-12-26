@@ -361,6 +361,7 @@ export const StyleLintReportSchema = z.object({
   issues: z.array(LintIssueSchema),
 });
 
+// 正式分数由代码按问题清单推算（packages/core/src/quality/critic-scoring.ts），模型自评分只存入 modelScores 供对照
 export const CriticReviewSchema = z.object({
   pass: z.boolean(),
   overallScore: z.number().min(0).max(100),
@@ -536,6 +537,8 @@ Message 2 [user] — 动态章节上下文（每章变化，受 state/context-pi
 
 - **Architect（宏观规划）**：保持全题材中性去偏置（不预设单一交易/悬疑腔），明确世界底层规则与能力边界（防止中后期战力/逻辑崩盘）；使用中性开书状态字段 `initialWorldState`（向后兼容旧键）并给出清晰的 `endingAnchor`（终局目标），避免无限注水。
 - **Outliner（滚动细纲）**：强制输出 3–5 个含实质 `delta` 的节拍；显式输入近 3 章 `openingType / endingType / conflictPattern` 并下达硬禁用令；要求列出 `doNotRecap` 防止 Writer 复读前情。
+- **细纲矛盾检查（`outline-checker.ts`）**：Outliner 在 `propTracks` 中列出可计数道具每拍后的数量与位置，由代码核对总数；随后用 Critic 模型检查道具、位置、时间与认知边界矛盾，发现问题则让 Outliner 修正一次，矛盾多于一处时再复查。仍未解决的写入 `unresolvedConflicts`，发出警告并提示 Writer 如何化解。
+- **精修矛盾检查（`polish-checker.ts`）**：自动流程中 LineEditor 改稿后，用 Critic 模型对比两版，只找精修新造成的事实矛盾，并把相关段落退回精修前的版本；输出有硬上限，查不完时保留精修稿并发出警告。
 - **Writer（正文撰写）**：不塞整本设定集，但必须注入出场角色的 `speechStyle` 与 `voiceSamples`；用三组短小对比范例（太啰嗦 / 太干瘪电报体 / 恰当有画面）校准语感；明示**旁白严控废话与心理翻译，对白允许活人停顿、反问、嘴硬与潜台词**，既不凑字数也不写成提纲。
 - **Critic（逻辑、注水与人味评审）**：扮演挑刺编辑，核对四件事：① 连续性与认知边界（防“开天眼”/瞬移/死人复活）；② 节拍覆盖度；③ `bloatIssues`（真废话：前情复述、车轱辘话、说教尾句）；④ `naturalnessIssues`（防过度省字数：对白是否像 AI 汇报工作、角色是否千人一面、场景是否干瘪成流水账）。
 - **LineEditor（定点手术式精修编辑）**：**仅在存在病灶时触发，且未标出问题的鲜活段落严禁改写**；废除强制压缩字数比例 KPI。对 `bloatIssues / Linter 套话复读` 做精准减法，对 `naturalnessIssues` 做活人化润色（贴合角色 `speechStyle`、补回具体动作/画面停顿），严禁误删自然口语、情绪潜台词、感官细节或 `beats` 核心事实。

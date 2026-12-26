@@ -1,3 +1,4 @@
+import { formatOutlineConflicts } from "../agents/outline-checker.js";
 import {
   ArcAuditReportSchema,
   ChapterBeatsSchema,
@@ -592,6 +593,13 @@ export class StoryOrchestrator {
         await this.repo.writeReasoningLog(`outliner-ch-${chapterNumber}`, reasoning);
       }
       beats = ChapterBeatsSchema.parse(generatedBeats);
+      if (beats.unresolvedConflicts) {
+        this.emit({
+          type: "warning",
+          chapterNumber,
+          message: `第 ${chapterNumber} 章细纲修正后仍有疑似矛盾，建议在起草前核对：\n${formatOutlineConflicts(beats.unresolvedConflicts)}`,
+        });
+      }
       await this.repo.writeChapterBeats(beats);
       await this.repo.writeTempFile(chapterNumber, "beats.json", JSON.stringify(beats, null, 2));
       if (beats.chapterContract?.nextChapterHandoffStatus === "replan_next_sketch") {

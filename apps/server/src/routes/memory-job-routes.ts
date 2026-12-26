@@ -671,6 +671,13 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       const repo = ctx.getRepo(slug);
       if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
       const normalized = { ...parsed.data, chapterNumber: num };
+      const existing = await repo.readChapterBeats(num);
+      if (existing && JSON.stringify(existing.beats) !== JSON.stringify(normalized.beats)) {
+        // Notes derived from the old beats would mislead the Writer once a human edits the beats.
+        for (const key of ["propTracks", "unresolvedConflicts"] as const) {
+          if (JSON.stringify(existing[key]) === JSON.stringify(normalized[key])) delete normalized[key];
+        }
+      }
       await repo.writeChapterBeats(normalized);
       await repo.writeTempFile(num, "beats.json", JSON.stringify(normalized, null, 2));
       return c.json({ ok: true, beats: normalized });

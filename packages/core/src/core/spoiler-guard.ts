@@ -41,8 +41,11 @@ const GENERIC_COLLOQUIAL_TERM_REGEX =
 
 function isDistinctiveLoreTerm(raw: string): boolean {
   const s = raw.trim();
-  if (s.length < 2 || s.length > 10) return false;
-  if (!/^[\u4e00-\u9fff]{2,10}$/.test(s)) return false;
+  // Two-character quotes are mostly scare quotes around everyday words (“处理”), and locking one
+  // hard-blocks every chapter that uses the word.
+  if (!/^[\u4e00-\u9fff]{3,10}$/.test(s)) return false;
+  // Everyday negated verb phrases such as “门不开”
+  if (/^[\u4e00-\u9fff][不没][\u4e00-\u9fff]$/.test(s)) return false;
   // Filter everyday conversational / verb-heavy fragments that are not proper lore terms
   if (/[的了呢吗吧啊嘛呀我你他她它这那怎啥谁哪]/.test(s)) return false;
   if (

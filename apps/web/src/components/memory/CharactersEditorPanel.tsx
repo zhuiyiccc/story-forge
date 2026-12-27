@@ -367,6 +367,15 @@ export function CharactersEditorPanel({
               />
             </label>
             <label className="block">
+              <span className="font-medium text-stone-600">此刻心里（怕什么、误会了什么、瞒着什么）</span>
+              <textarea
+                rows={2}
+                value={draft.inner ?? ""}
+                onChange={(e) => setDraft({ ...draft, inner: e.target.value || undefined })}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-2.5 py-1.5"
+              />
+            </label>
+            <label className="block">
               <span className="font-medium text-stone-600">说话声线</span>
               <textarea
                 rows={2}
@@ -688,6 +697,24 @@ export function CharactersEditorPanel({
                   <strong className="text-stone-900">当前目标：</strong>
                   {c.currentGoal}
                 </div>
+                {c.inner && (
+                  <div>
+                    <strong className="text-stone-900">此刻心里：</strong>
+                    {c.inner}
+                  </div>
+                )}
+                {c.growth && c.growth.length > 0 && (
+                  <div>
+                    <strong className="text-stone-900">经历的变化：</strong>
+                    <ul className="mt-1 space-y-1">
+                      {c.growth.slice(-4).map((g, i) => (
+                        <li key={`${g.chapter}-${i}`}>
+                          第 {g.chapter} 章，{g.cause}。{g.change}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {c.coreFacts && c.coreFacts.length > 0 && (
                   <div className="rounded-lg bg-amber-50/70 p-2 text-amber-950">
                     <strong className="text-amber-900">永久核心事实：</strong>

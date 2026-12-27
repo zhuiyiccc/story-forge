@@ -163,7 +163,10 @@ export async function generateStructured<T>(
           lastCall: callResult,
         };
       }
-      hasSemanticGateError = parsed.error.issues.some((issue) => issue.code === "custom");
+      // An over-long list has to be condensed, which the format-only repair is told not to do.
+      hasSemanticGateError = parsed.error.issues.some(
+        (issue) => issue.code === "custom" || (issue.code === "too_big" && issue.origin === "array"),
+      );
       lastErrorText = `Zod Schema 校验失败：\n${formatZodError(parsed.error)}`;
     } catch (err) {
       lastErrorText = `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`;

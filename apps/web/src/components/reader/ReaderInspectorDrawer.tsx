@@ -64,6 +64,18 @@ export function ReaderInspectorContent({
         <>
           {detail.review ? (
             <div className="space-y-4 text-xs">
+              {detail.review.draftPick ? (
+                <div className={`rounded-xl border p-3 leading-6 ${palette.border} ${palette.bg}`}>
+                  <div className="font-semibold">
+                    {detail.review.draftPick.by === "user" ? "你选了" : "自动选了"} {detail.review.draftPick.candidates}{" "}
+                    稿里的第 {detail.review.draftPick.index} 稿
+                  </div>
+                  <div className={palette.muted}>
+                    文风检查 {activeLint?.score ?? "-"} 分，只看用词和句式，不评好不好看。
+                  </div>
+                </div>
+              ) : (
+                <>
               <div className="grid grid-cols-3 gap-2 tabular-nums">
                 <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
                   <div className={palette.muted}>Linter</div>
@@ -127,6 +139,8 @@ export function ReaderInspectorContent({
                   {detail.review.wordCountBeforePolish} → {detail.review.wordCountAfterPolish}
                 </div>
               </div>
+                </>
+              )}
 
               {activeLint && (
                 <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
@@ -227,7 +241,45 @@ export function ReaderInspectorContent({
             <p className={`text-xs ${palette.muted}`}>本章暂无审校日志。</p>
           )}
 
-          {detail.beats && (
+          {detail.beats && detail.review?.draftPick && (
+            <div className={`mt-4 space-y-3 rounded-xl border p-3 text-xs leading-6 ${palette.border} ${palette.bg}`}>
+              <div>
+                <div className="font-semibold">从哪开始</div>
+                {detail.beats.openingBridge}
+              </div>
+              <div>
+                <div className="font-semibold">到哪结束</div>
+                {detail.beats.chapterHook}
+              </div>
+              {(
+                [
+                  ["说好要变的", detail.beats.agreedChanges],
+                  ["不能违背的事实", detail.beats.contextGrounding],
+                ] as const
+              ).map(
+                ([label, items]) =>
+                  items &&
+                  items.length > 0 && (
+                    <div key={label}>
+                      <div className="font-semibold">{label}</div>
+                      <ul className="list-disc space-y-1 pl-4">
+                        {items.map((text) => (
+                          <li key={text}>{text}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ),
+              )}
+              {detail.beats.offstage && (
+                <div>
+                  <div className="font-semibold">暗处发生的事</div>
+                  {detail.beats.offstage}
+                </div>
+              )}
+            </div>
+          )}
+
+          {detail.beats && !detail.review?.draftPick && (
             <div className={`mt-4 rounded-xl border p-3 text-xs ${palette.border} ${palette.bg}`}>
               <div className="mb-2 font-semibold">本章 L3 细纲节拍（{detail.beats.beats.length}）</div>
               {(detail.beats.openingBridge ||

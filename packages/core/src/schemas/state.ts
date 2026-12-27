@@ -87,6 +87,12 @@ export const CharacterStateSchema = z.object({
   speechStyle: z.string().min(1),
   voiceSamples: z.array(z.string().min(1)).min(1).max(3),
   currentGoal: z.string().min(1),
+  /** What they currently fear, misread or hide, in free words */
+  inner: z.string().optional(),
+  /** Events that changed who they are; personalityCore and speechStyle follow these */
+  growth: z
+    .array(z.object({ chapter: z.number().int().positive(), cause: z.string().min(1), change: z.string().min(1) }))
+    .optional(),
   inventory: z.array(z.string()).default([]),
   archivedItems: z.array(z.string()).optional(),
   coreFacts: z.array(z.string()).optional(),
@@ -157,6 +163,25 @@ export const WorldRegionSchema = z.object({
   notes: z.string().default(""),
 });
 
+const PropHoldingSchema = z.object({
+  /** Person or location holding this share */
+  place: z.string().min(1),
+  count: z.number().int().nonnegative(),
+});
+
+export const PropStateSchema = z.object({
+  item: z.string().min(1),
+  unit: z.string().default("件"),
+  holdings: z.array(PropHoldingSchema).default([]),
+  updatedAtChapter: z.number().int().nonnegative(),
+});
+
+/** End-of-chapter whereabouts of a countable prop, as told by the prose */
+export const PropReportSchema = PropStateSchema.omit({ updatedAtChapter: true }).extend({
+  gained: z.number().int().nonnegative().default(0),
+  lost: z.number().int().nonnegative().default(0),
+});
+
 export const NumericResourceEntrySchema = z.object({
   key: z.string().min(1),
   label: z.string().min(1),
@@ -198,6 +223,7 @@ export const WorldLedgerSchema = z.object({
   regions: z.array(WorldRegionSchema).default([]),
   resources: z.array(NumericResourceEntrySchema).optional(),
   readerPromises: z.array(ReaderPromiseItemSchema).optional(),
+  props: z.array(PropStateSchema).optional(),
   updatedAtVolume: z.number().int().nonnegative().default(0),
 });
 
@@ -294,6 +320,16 @@ export const StateExtractionDiffSchema = z.object({
         inventoryAdd: z.array(z.string()).default([]),
         inventoryRemove: z.array(z.string()).default([]),
         coreFactsAdd: z.array(z.string()).optional(),
+        coreFactsRemove: z.array(z.string()).optional(),
+        inner: z.string().optional(),
+        growth: z
+          .object({
+            cause: z.string().min(1),
+            change: z.string().min(1),
+            personalityNow: z.string().optional(),
+            speechNow: z.string().optional(),
+          })
+          .nullish(),
         knownFactsAdd: z.array(z.string()).default([]),
         relationshipUpdates: z.record(z.string(), z.string()).default({}),
       }),
@@ -350,6 +386,7 @@ export const StateExtractionDiffSchema = z.object({
     )
     .optional(),
   ledgerUpdates: z.array(LedgerDeltaSchema).optional(),
+  propReports: z.array(PropReportSchema).optional(),
   worldUpdates: VolumeWorldProgressionSchema.optional(),
   readerPromisesAdd: z
     .array(
@@ -512,3 +549,5 @@ export type VolumeSummary = z.infer<typeof VolumeSummarySchema>;
 export type SagaSummary = z.infer<typeof SagaSummarySchema>;
 export type StateExtractionDiff = z.infer<typeof StateExtractionDiffSchema>;
 export type InitialProjectBundle = z.infer<typeof InitialProjectBundleSchema>;
+export type PropState = z.infer<typeof PropStateSchema>;
+export type PropReport = z.infer<typeof PropReportSchema>;

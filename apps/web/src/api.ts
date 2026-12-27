@@ -18,6 +18,9 @@ import type {
   ChatStreamEvent,
   ConsistencyCheckReportData,
   ContextPinConfigData,
+  DraftWorkflow,
+  PendingPickData,
+  PickAnswerData,
   ContextPreviewPayload,
   ContinueWritingMode,
   ContinueWritingResponse,
@@ -495,6 +498,7 @@ export const api = {
     volumeClosingWindow: number;
     openEnding: boolean;
     pov: "third_limited" | "first_person";
+    draftWorkflow?: DraftWorkflow;
     narrativeMode?: NarrativeMode;
     selectedProposal?: StoryProposalItem;
     fastProvider?: string;
@@ -848,6 +852,15 @@ export const api = {
     requestJson<{ job: JobSnapshot }>(`/api/novels/${slug}/run`, {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  getPendingPick: (slug: string) =>
+    requestJson<{ pick: PendingPickData | null }>(`/api/novels/${slug}/pick`),
+
+  answerPick: (slug: string, chapterNumber: number, answer: PickAnswerData) =>
+    requestJson<{ ok: boolean }>(`/api/novels/${slug}/pick`, {
+      method: "POST",
+      body: JSON.stringify({ chapterNumber, answer }),
     }),
 
   planNextChapter: (slug: string, payload?: { directorNote?: string }) =>

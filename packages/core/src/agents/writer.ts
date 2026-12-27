@@ -65,7 +65,7 @@ export interface ReviseChapterInput extends DraftChapterInput {
   customRevisionFeedback?: string;
 }
 
-function cleanChapterOutput(raw: string): string {
+export function cleanChapterOutput(raw: string): string {
   let text = stripInlineThinkBlocks(raw).content;
   // Strip accidental code fences
   const fenced = text.match(/^```(?:markdown|md|txt)?\s*([\s\S]*?)\s*```$/i);

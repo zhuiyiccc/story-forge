@@ -186,6 +186,7 @@ export function applyContextPinToWorldLedger(
     factions: filteredFactions,
     regions: pin.includeWorldLedger ? [...worldLedger.regions] : [],
     resources: pin.includeNumericLedger ? [...(worldLedger.resources ?? [])] : [],
+    ...(pin.includeNumericLedger && worldLedger.props ? { props: worldLedger.props } : {}),
     ...(worldLedger.readerPromises
       ? { readerPromises: worldLedger.readerPromises.map((p) => ({ ...p })) }
       : {}),

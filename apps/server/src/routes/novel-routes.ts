@@ -9,6 +9,7 @@ import {
   FileSystemNovelRepository,
   InlineRewriteActionSchema,
   KeyChapterWriterUpgradeSchema,
+  DraftWorkflowSchema,
   ModelRouteSchema,
   NarrativeModeSchema,
   NovelConfigSchema,
@@ -69,6 +70,7 @@ const CreateNovelBodySchema = z.object({
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
   narrativeMode: NarrativeModeSchema.default("engaging_plot"),
+  draftWorkflow: DraftWorkflowSchema.default("classic"),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
   fastThinking: z.boolean().optional(),
@@ -119,6 +121,7 @@ const UpdateStyleBodySchema = z.object({
       autonomyMode: AutonomyModeSchema.optional(),
       outlinerBakeoff: OutlinerBakeoffModeSchema.optional(),
       keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.optional(),
+      draftWorkflow: DraftWorkflowSchema.optional(),
     })
     .optional(),
 });
@@ -395,6 +398,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     });
     baseConfig.volumeClosingWindow = body.volumeClosingWindow;
     baseConfig.openEnding = body.openEnding;
+    baseConfig.style.craft.draftWorkflow = body.draftWorkflow;
     const config = await settingsStore.applyModelSelectionsToNovelConfig(baseConfig, {
       fastProvider: body.fastProvider,
       fastModel: body.fastModel,
@@ -1492,6 +1496,9 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
                   : {}),
                 ...(parsed.data.craft.keyChapterWriterUpgrade
                   ? { keyChapterWriterUpgrade: parsed.data.craft.keyChapterWriterUpgrade }
+                  : {}),
+                ...(parsed.data.craft.draftWorkflow
+                  ? { draftWorkflow: parsed.data.craft.draftWorkflow }
                   : {}),
               },
             }

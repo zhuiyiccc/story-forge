@@ -21,7 +21,16 @@ const SKETCH_MARK_INCREASE_REGEX =
   /(?:烙印|印记|纹路|代价|诅咒|侵蚀)[^。；\n]{0,16}(?:涨|增|多|到|成|变|暴增|升至|加深)/;
 
 const NO_DEATH_YET_MARK_GREW_REGEX =
-  /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡|未付代价)[^。；\n]{0,28}(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|加深|三道|四道|五道)|(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多|凭空加深)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死|未付代价))/;
+  /(?:(?:没死|并未死亡|没有死|未死|并未触发回溯|未触发死亡|未付代价)[^。；\n]{0,28}(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,16}(?:多|涨|增|亮|爬|浮|成了|变成|加深)|(?:烙印|印记|暗红纹路|纹路|侵蚀)[^。；\n]{0,18}(?:多出|涨到|增至|亮起|凭空多|凭空加深)[^。；\n]{0,28}(?:没死|并未死亡|没有死|未死|未付代价))/g;
+
+/** Negated or steady marks (“未死，烙印保持五道”) are what the rule demands, not a violation of it. */
+const MARK_UNCHANGED_REGEX = /保持|维持|不变|依旧|仍是|还是|(?:没有?|未|不)(?:再|继续|有)?(?:多|涨|增|亮|爬|浮|加深|变)/;
+
+function claimsMarkGrewWithoutDeath(text: string): boolean {
+  return Array.from(text.matchAll(NO_DEATH_YET_MARK_GREW_REGEX)).some(
+    (m) => !MARK_UNCHANGED_REGEX.test(m[0]),
+  );
+}
 
 const QUANTIFIED_TITLE_OUTCOME_REGEX =
   /(?!第)([一二两三四五六七八九十\d]+)(道|条|缕|枚|块|片|颗|把|柄|件|套|重|层|阶)([\u4e00-\u9fff]{2,5})/g;
@@ -267,7 +276,7 @@ export function validateChapterContractGate(input: ChapterContractGateInput): st
       ...beats.beats.map((b) => `${b.action} ${b.obstacle ?? ""} ${b.turn ?? ""} ${b.delta}`),
       ...(beats.chapterContract?.requiredDeliverables ?? []),
     ].join("；");
-    if (NO_DEATH_YET_MARK_GREW_REGEX.test(beatsCorpus)) {
+    if (claimsMarkGrewWithoutDeath(beatsCorpus)) {
       errors.push(
         `章内因果契约冲突：本章卷纲简纲明确规定烙印增长源于死亡回溯代价（${currentSketch.workingTitle}），但细纲却写成了「未死却凭空新增烙印」，直接违背核心规则！请落实本应发生的死亡回溯代价，使烙印变化与规则严格一致。`,
       );
@@ -338,7 +347,7 @@ export function checkDraftContractConsistency(input: {
     currentSketch &&
     SKETCH_DEATH_COST_REGEX.test(currentSketch.summary) &&
     SKETCH_MARK_INCREASE_REGEX.test(currentSketch.summary) &&
-    NO_DEATH_YET_MARK_GREW_REGEX.test(body)
+    claimsMarkGrewWithoutDeath(body)
   ) {
     issues.push(
       `[章内因果契约冲突] 卷纲规定本章烙印增长源于死亡回溯，但正文出现「未死却新增烙印」的自相矛盾表述，请核查并修正。`,

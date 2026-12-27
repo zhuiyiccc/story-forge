@@ -1343,6 +1343,115 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(page.getByText("已保存第 3 章细纲修改。")).toBeVisible();
     await page.unroute(`**/api/novels/${importSlug}`);
 
+    // 2b. The three choices of the pick workflow: a direction, a draft, and facts that disagree
+    await page
+      .getByLabel("写法", { exact: true })
+      .selectOption({ label: "边写边选：挑走向，再挑稿" });
+    await expect(page.getByText(/已更新写作控制/)).toBeVisible();
+    const way = (title: string, offPlan: boolean) => ({
+      title,
+      offPlan,
+      summary: `${title}：陈砚发现箱单被人换过，林霜却说自己从没碰过。`,
+      offstage: "工头正在销毁监控",
+      changes: ["陈砚得知箱单被换"],
+      notes: [],
+    });
+    const picks: unknown[] = [
+      {
+        kind: "directions",
+        chapterNumber: 3,
+        directions: [way("箱单被换", false), way("林霜失约", true), way("工头招供", false), way("码头起火", false)],
+        farPoints: { reason: "工头比原先重要", currentEnding: "抓住船东", ending: "工头才是主谋", volumes: [] },
+      },
+      {
+        kind: "drafts",
+        chapterNumber: 3,
+        title: "待挑第三章",
+        candidates: [
+          { index: 1, body: "甲稿的开头。", words: 5, notes: [] },
+          { index: 2, body: "乙稿的开头。\n\n乙稿的结尾。", words: 10, notes: ["结尾可能不完整"] },
+        ],
+      },
+      {
+        kind: "facts",
+        chapterNumber: 3,
+        title: "待挑第三章",
+        conflicts: [
+          { id: "a", quote: "他掏出手枪。", record: "陈砚带着：备用手电", problem: "陈砚没有手枪" },
+          { id: "b", quote: "", record: "钥匙：陈砚 1把", problem: "钥匙多了一把" },
+          { id: "c", quote: "他半夜来过。", record: "陈砚已经出发", problem: "行踪对不上" },
+        ],
+      },
+    ];
+    const sent: unknown[] = [];
+    await page.route(`**/api/novels/${importSlug}/pick`, async (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { pick: picks[0] } });
+      sent.push((route.request().postDataJSON() as { answer: unknown }).answer);
+      picks.shift();
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route(`**/api/novels/${importSlug}/run`, async (route) => {
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true } });
+    });
+    const openConsole = async () => {
+      await page.reload();
+      await page.getByRole("heading", { name: "《拍板与回滚专测》" }).click();
+      await page.getByRole("button", { name: "自动创作" }).click();
+    };
+
+    await openConsole();
+    const ways = page.getByRole("region", { name: "挑选走向" });
+    // The page follows the workflow: its own steps, and nothing left over from the outline-first one.
+    const steps = page.getByRole("list", { name: "本章进度" });
+    await expect(steps.locator("[aria-current=step]")).toContainText("挑走向");
+    await expect(page.getByRole("button", { name: "先规划细纲" })).toHaveCount(0);
+    await expect(page.getByLabel("细纲双案竞优策略")).toHaveCount(0);
+    await expect(page.getByLabel("谁来挑")).toHaveValue("director_every_chapter");
+    expect((await ways.boundingBox())!.y).toBeLessThan((await steps.boundingBox())!.y);
+    await expect(ways.getByRole("button", { name: "按这个写" })).toBeDisabled();
+    await ways.getByRole("button", { name: /^箱单被换/ }).click();
+    await ways.getByRole("button", { name: /^林霜失约/ }).click();
+    await ways.getByLabel("补充或自己写").fill("让林霜先开口");
+    await ways.getByLabel("同意这样改").check();
+    await ways.screenshot({ path: test.info().outputPath("pick-directions.png") });
+    await ways.getByRole("button", { name: "合起来写" }).click();
+    await expect(page.getByText("正在按你选的走向写。")).toBeVisible();
+
+    await openConsole();
+    const picker = page.getByRole("region", { name: "挑选正文" });
+    await expect(picker.getByText("甲稿的开头。")).toBeVisible();
+    await picker.getByRole("button", { name: /^第 2 稿/ }).click();
+    await expect(picker.getByText("乙稿的结尾。")).toBeVisible();
+    await expect(picker.getByText("结尾可能不完整")).toBeVisible();
+    await picker.screenshot({ path: test.info().outputPath("pick-drafts.png") });
+    await picker.getByRole("button", { name: "用第 2 稿" }).click();
+    await expect(page.getByText("正在核对事实，没问题就归档。")).toBeVisible();
+
+    await openConsole();
+    const facts = page.getByRole("region", { name: "核对事实" });
+    await expect(steps.locator("[aria-current=step]")).toContainText("对账");
+    await facts.getByLabel("保留正文，改账本").nth(1).check();
+    await facts.getByLabel("没冲突，忽略").nth(2).check();
+    await facts.screenshot({ path: test.info().outputPath("pick-facts.png") });
+    await facts.getByRole("button", { name: "按这样处理" }).click();
+    await expect(facts).toBeHidden();
+    expect(sent).toMatchObject([
+      { kind: "directions", indexes: [1, 2], note: "让林霜先开口", acceptFarPoints: true },
+      { chapters: 1, resume: true },
+      { kind: "drafts", index: 2 },
+      { chapters: 2, resume: true },
+      { kind: "facts", decisions: ["fix", "keep", "ignore"] },
+      { chapters: 2, resume: true },
+    ]);
+    await page.unroute(`**/api/novels/${importSlug}/pick`);
+    await page.unroute(`**/api/novels/${importSlug}/run`);
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
+    await page.getByRole("button", { name: "总纲与分卷" }).click();
+    await expect(page.getByRole("heading", { name: "全书大方向" })).toBeVisible();
+    await page.getByRole("button", { name: "文风规范" }).click();
+    await expect(page.getByText(/写稿时不看这份文风规范/)).toBeVisible();
+
     // 3. Navigate to 设定与档案 -> 快照回滚 -> rollback from 2 chapters back to baseline Chapter 0
     await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByTestId("memory-tab-rollback").click();

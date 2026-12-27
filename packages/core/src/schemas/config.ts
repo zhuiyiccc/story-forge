@@ -64,6 +64,8 @@ export const AutonomyModeSchema = z.enum([
   "full_auto",              // L4 全自动巡航模式：连续自动推进（依靠信息隔离与状态契约兜底）
 ]);
 
+export const DraftWorkflowSchema = z.enum(["classic", "pick"]);
+
 export const CraftStrategyConfigSchema = z.object({
   /** Writing autonomy level: L2 per-chapter director, L3 key-chapter director (recommended), or L4 full auto */
   autonomyMode: AutonomyModeSchema.default("director_key_chapters"),
@@ -71,6 +73,9 @@ export const CraftStrategyConfigSchema = z.object({
   outlinerBakeoff: OutlinerBakeoffModeSchema.default("key_chapters"),
   /** Model upgrade strategy when drafting/revising key chapters (Golden 3, milestones, volume climax) */
   keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.default("explicit_route"),
+  /** classic: one draft, reviewed and repaired. pick: several drafts from a start/end frame, the reader picks one */
+  draftWorkflow: DraftWorkflowSchema.default("classic"),
+  draftCandidates: z.number().int().min(2).max(5).default(3),
 });
 
 export const StyleConfigSchema = z.object({
@@ -251,3 +256,4 @@ export function createDefaultNovelConfig(
     },
   });
 }
+export type DraftWorkflow = z.infer<typeof DraftWorkflowSchema>;

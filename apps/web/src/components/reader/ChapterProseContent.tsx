@@ -116,7 +116,9 @@ export function ChapterProseContent({
           {detail.review && (
             <>
               <span>·</span>
-              <span>综合 {detail.review.finalScore}/100</span>
+              <span>
+                {detail.review.draftPick ? "文风" : "综合"} {detail.review.finalScore}/100
+              </span>
             </>
           )}
         </div>

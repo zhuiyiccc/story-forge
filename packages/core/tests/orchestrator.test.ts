@@ -3,12 +3,20 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DRAFT_ANGLES,
+  answerPick,
+  chooseAngles,
+  findDirectionFactIssues,
+  findRepetition,
+  type ChapterDirection,
   FileSystemNovelRepository,
   StoryOrchestrator,
   closeAllNovelRepositories,
   createDefaultNovelConfig,
   evaluateLineEditorGuard,
   generateStoryProposals,
+  readPendingPick,
+  reconcileProps,
   resolveVolumeClosingContext,
   type EngineEvent,
   type LLMCallRequest,
@@ -226,8 +234,6 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
           // Chapter 3 simulates an over-aggressive editor slashing > 50% of the text -> safety guard must revert!
           content = "陈砚和林霜核对了图纸，去了排水渠，发现配电间热水壶还亮着灯。";
         }
-      } else if (label.startsWith("polish-check:ch-")) {
-        content = JSON.stringify({ conflicts: [] });
       } else if (label.startsWith("archivist:ch-")) {
         const ch = Number.parseInt(label.replace("archivist:ch-", ""), 10);
         content = JSON.stringify({
@@ -303,33 +309,366 @@ afterEach(async () => {
 });
 
 describe("StoryOrchestrator end-to-end pipeline", () => {
-  it("falls back to the reviewed draft when polishing introduces a contradiction", async () => {
+  const KINDS = ["追逐", "对峙", "潜入", "谈判", "欺骗", "抉择", "发现", "失去"] as const;
+  const direction = (n: number, over: Partial<ChapterDirection> = {}): ChapterDirection => ({
+    title: `走向${n}`,
+    summary: `陈砚和林霜第${n}种碰撞`,
+    offstage: n === 2 ? "老何正在销毁账本" : "",
+    offPlan: n === 4,
+    cast: ["陈砚", "林霜"],
+    place: `地点${n}`,
+    conflict: KINDS[n - 1]!,
+    ending: "reveal",
+    changes: [{ kind: "learn", who: "陈砚", what: "老何失踪" }],
+    notes: [],
+    ...over,
+  });
+
+  async function setupPickBook() {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-test-"));
     tempDirs.push(tmpDir);
     const repo = new FileSystemNovelRepository(tmpDir);
     const { gateway } = createMockPipelineGateway();
-    const complete = gateway.complete.bind(gateway);
+    const inner = gateway.complete.bind(gateway);
+    const requests: LLMCallRequest[] = [];
+    const failing = new Set<string>();
+    /** Answers for the next calls of a label prefix, used once each */
+    const queued: Array<{ prefix: string; value: unknown }> = [];
     gateway.complete = async (req) => {
-      const res = await complete(req);
-      return req.label?.startsWith("polish-check:")
-        ? { ...res, content: JSON.stringify({ conflicts: [{ editIds: [1], problem: "钥匙数量对不上" }] }) }
-        : res;
+      requests.push(req);
+      const label = req.label ?? "";
+      if (failing.has(label)) throw new Error("network down");
+      const ch = Number(label.match(/ch-(\d+)/)?.[1] ?? 0);
+      const usage = { totalPromptTokens: 0, totalCacheHitTokens: 0, totalCompletionTokens: 0, estimatedCostUsd: 0 };
+      const reply = (value: unknown) =>
+        ({ content: typeof value === "string" ? value : JSON.stringify(value), usage }) as unknown as LLMCallResult;
+      const q = queued.findIndex((x) => label.startsWith(x.prefix));
+      const override = q >= 0 ? queued.splice(q, 1)[0]!.value : undefined;
+      if (label.startsWith("archivist:ch-")) {
+        const res = await inner(req);
+        const diff = JSON.parse(res.content) as object;
+        return { ...res, content: JSON.stringify({ ...diff, ...(override as object | undefined) }) };
+      }
+      if (override !== undefined) return reply(override);
+      if (label.startsWith("directions:")) {
+        // Two sets of conflicts and endings, so neighbouring chapters do not repeat
+        const shift = ch % 2 === 0 ? 4 : 0;
+        return reply({
+          directions: [1, 2, 3, 4].map((n) =>
+            direction(n, { conflict: KINDS[n - 1 + shift]!, ending: shift ? "reversal" : "reveal" }),
+          ),
+        });
+      }
+      if (label.startsWith("frame:")) {
+        return reply({
+          title: `第${ch}夜`,
+          povCharacter: "陈砚",
+          featuredCharacters: ["陈砚", "林霜"],
+          startLocation: "报亭",
+          start: "陈砚推门进来，林霜在等他",
+          endLocation: `排水渠${ch}`,
+          end: "陈砚看见刚被剪断的扎带",
+          mustHappen: ["两人决定走水路"],
+          facts: ["冷库钥匙只有一把"],
+          secrets: ["老何还活着"],
+        });
+      }
+      if (label.startsWith("fact-check:")) return reply({ conflicts: [] });
+      if (label.startsWith("fact-confirm:")) return reply({ verdicts: [] });
+      if (label.startsWith("fact-repair:")) return reply({ edits: [{ paragraph: 1, text: "改好的第一段。" }] });
+      const candidate = label.match(/^writer:candidate-(\d)/)?.[1];
+      if (candidate) return reply(`稿号${candidate}。\n\n${makeSolidBody(ch)}`);
+      return inner(req);
     };
     const config = createDefaultNovelConfig({
       slug: "fog-harbor",
       title: "雾港暗账",
       genre: "都市悬疑",
       premise: "调查员陈砚追查港口失踪货箱与背后走私黑链。",
-      targetTotalChapters: 5,
-      chaptersPerVolume: 5,
+      targetTotalChapters: 20,
+      chaptersPerVolume: 10,
     });
     config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
-    config.style.antiDryness.minWordsPerBeat = 200;
+    config.style.craft.draftWorkflow = "pick";
     const orchestrator = new StoryOrchestrator(repo, gateway);
     await orchestrator.initProject(config);
-    await orchestrator.runChapters({ chapters: 1, autonomyMode: "full_auto" });
-    expect((await repo.readReviewLog(1))?.lineEditorDecision).toBe("reverted_guard");
-    expect(JSON.stringify(await repo.readWarnings())).toContain("钥匙数量对不上");
+    const initPrompt = requests[0]!.messages.at(-1)!.content;
+    requests.length = 0;
+    const labels = () => requests.map((r) => r.label);
+    const promptOf = (label: string) =>
+      requests.find((r) => r.label === label)!.messages.map((m) => m.content).join("\n");
+    const resume = (chapters = 1) => orchestrator.runChapters({ chapters, resume: true });
+    const direct = (ch: number, indexes = [1], note = "") =>
+      answerPick(repo, ch, { kind: "directions", indexes, note, acceptFarPoints: false });
+    const drafts = async (ch: number, index = 1) => {
+      await direct(ch);
+      await resume();
+      await answerPick(repo, ch, { kind: "drafts", index });
+    };
+    return { repo, orchestrator, requests, labels, failing, queued, promptOf, resume, direct, drafts, initPrompt };
+  }
+
+  it("lets the author choose the direction, then the draft, and plans no chapter ahead", async () => {
+    const t = await setupPickBook();
+    expect(t.initPrompt).toContain("每章怎么走等写到时再选");
+    expect((await t.repo.readVolumeOutline(1))?.chapterSketches).toEqual([]);
+
+    expect(await t.orchestrator.runChapters({ chapters: 1 })).toMatchObject({ awaitingPick: "directions", plannedChapter: 1 });
+    expect(t.labels()).toEqual(["directions:ch-1"]);
+    const first = await readPendingPick(t.repo);
+    expect(first?.kind === "directions" && first.directions[0]?.changes).toEqual(["陈砚得知老何失踪"]);
+    // Waiting costs nothing.
+    expect((await t.resume()).awaitingPick).toBe("directions");
+    expect(t.labels()).toHaveLength(1);
+
+    await expect(t.direct(1, [])).rejects.toThrow("自己写一句");
+    await expect(t.direct(1, [9])).rejects.toThrow("没有这个走向");
+    await t.direct(1, [1, 2], "让林霜先开口");
+    // The author's words correct the plan, for the writer and for the fact check alike.
+    t.queued.push({
+      prefix: "frame:",
+      value: { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "报亭", end: "两人僵住", mustHappen: ["林霜先开口"], changes: ["林霜说出老何失踪"] },
+    });
+    expect((await t.resume()).awaitingPick).toBe("drafts");
+    expect((await t.repo.readChapterBeats(1))?.agreedChanges).toEqual(["林霜说出老何失踪"]);
+    const frame = t.promptOf("frame:ch-1");
+    expect(frame).toContain("以这句为准】让林霜先开口");
+    for (const text of ["第1种碰撞", "第2种碰撞", "让林霜先开口", "老何正在销毁账本"]) expect(frame).toContain(text);
+    expect(t.labels().slice(1)).toEqual([
+      "frame:ch-1",
+      "writer:candidate-1:ch-1",
+      "writer:candidate-2:ch-1",
+      "writer:candidate-3:ch-1",
+    ]);
+    const ways = [1, 2, 3].map((n) =>
+      DRAFT_ANGLES.findIndex((a) => t.promptOf(`writer:candidate-${n}:ch-1`).includes(a)),
+    );
+    expect(ways).toEqual([0, 1, 2]);
+    // Drafts differ by their way in; raising the temperature produced gibberish on a real book.
+    expect(t.requests.every((r) => r.temperatureOverride === undefined)).toBe(true);
+
+    await answerPick(t.repo, 1, { kind: "drafts", index: 2 });
+    expect(await t.resume(2)).toMatchObject({ awaitingPick: "directions", plannedChapter: 2, chaptersCompletedThisRun: 1 });
+    expect(await t.repo.readChapterText(1)).toContain("稿号2。");
+    expect((await t.repo.readReviewLog(1))?.draftPick).toEqual({ by: "user", index: 2, candidates: 3, angle: 1 });
+    // What happened offstage reaches the next chapter's directions, and the used conflict is off the menu.
+    const next = t.promptOf("directions:ch-2");
+    expect(next).toContain("老何正在销毁账本");
+    expect(next).not.toMatch(/"conflict": "[^"]*追逐/);
+  });
+
+  it("asks for other directions, and for new drafts or a new course after reading them", async () => {
+    const t = await setupPickBook();
+    const scripted = { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "排水渠", end: "林霜说：“谁先动手谁滚蛋。”", mustHappen: ["走水路"] };
+    // A frame that scripts the last line is sent back.
+    t.queued.push({ prefix: "frame:", value: scripted });
+    await t.orchestrator.runChapters({ chapters: 1 });
+    await answerPick(t.repo, 1, { kind: "redo", what: "directions" });
+    t.requests.length = 0;
+    await t.resume();
+    expect(t.promptOf("directions:ch-1")).toContain("作者已经否掉的走向");
+    await t.direct(1);
+
+    // A failed sibling never costs a finished draft.
+    t.failing.add("writer:candidate-2:ch-1");
+    await expect(t.resume()).rejects.toThrow("network down");
+    expect(t.labels().filter((l) => l?.startsWith("frame:"))).toHaveLength(2);
+    expect(await readPendingPick(t.repo)).toBeNull();
+    t.failing.clear();
+    t.requests.length = 0;
+    await t.resume();
+    expect(t.labels()).toEqual(["writer:candidate-2:ch-1"]);
+
+    await answerPick(t.repo, 1, { kind: "redo", what: "drafts" });
+    t.requests.length = 0;
+    await t.resume();
+    expect(t.labels()).toHaveLength(3);
+    await answerPick(t.repo, 1, { kind: "redo", what: "directions" });
+    t.requests.length = 0;
+    expect((await t.resume()).awaitingPick).toBe("directions");
+    expect(t.labels()).toEqual(["directions:ch-1"]);
+  });
+
+  it("holds a chapter that contradicts the ledger until the author decides", async () => {
+    const t = await setupPickBook();
+    await t.repo.writeCanonicalFacts([
+      { id: "cf_001", category: "rule", fact: "三号泊位早已封港", sourceChapter: 0, status: "active" },
+      { id: "cf_002", category: "identity", fact: "林霜从不喝豆浆", sourceChapter: 0, status: "active" },
+    ]);
+    await t.repo.saveSnapshot(0);
+    await t.orchestrator.runChapters({ chapters: 1 });
+    await t.drafts(1);
+    const recordId = async (fact: string) => {
+      // The sheet is numbered the same way for the same text
+      const probe = t.promptOf("fact-check:ch-1").match(new RegExp(`(F\\d+) ${fact}`));
+      return probe![1]!;
+    };
+    // First read-through with no conflicts would commit, so learn the numbering from a failed call.
+    t.failing.add("fact-check:ch-1");
+    await expect(t.resume()).rejects.toThrow("network down");
+    t.failing.clear();
+    const berth = await recordId("三号泊位早已封港");
+    const milk = await recordId("林霜从不喝豆浆");
+    t.queued.push({
+      prefix: "fact-check:",
+      value: {
+        conflicts: [
+          { quote: "周明留下的三号箱单", record: berth, problem: "封港了不会有箱单" },
+          { quote: "林霜把半冷的豆浆推到桌角", record: milk, problem: "林霜不喝豆浆" },
+          { quote: "正文里根本没有这句话", record: berth, problem: "编的" },
+          { quote: "林霜把半冷的豆浆推到桌角", record: "F999", problem: "编的" },
+        ],
+      },
+    });
+    expect((await t.resume()).awaitingPick).toBe("facts");
+    expect(await t.repo.readChapterText(1)).toBeNull();
+    const pending = await readPendingPick(t.repo);
+    // Claims without a real quote or a real record are dropped by code.
+    expect(pending?.kind === "facts" && pending.conflicts.map((c) => c.problem)).toEqual(["封港了不会有箱单", "林霜不喝豆浆"]);
+
+    await expect(answerPick(t.repo, 1, { kind: "facts", decisions: ["fix"] })).rejects.toThrow("每一处");
+    await answerPick(t.repo, 1, { kind: "facts", decisions: ["fix", "keep"] });
+    // The kept one is reported again after the repair and must not come back to the author.
+    t.queued.push({
+      prefix: "fact-check:",
+      value: { conflicts: [{ quote: "林霜把半冷的豆浆推到桌角", record: milk, problem: "林霜不喝豆浆" }] },
+    });
+    expect((await t.resume()).chaptersCompletedThisRun).toBe(1);
+    const text = await t.repo.readChapterText(1);
+    expect(text).toContain("改好的第一段。");
+    expect(text).toContain("林霜把半冷的豆浆推到桌角");
+    const facts = await t.repo.readCanonicalFacts();
+    expect(facts.find((f) => f.id === "cf_002")?.status).toBe("superseded");
+    expect(facts.find((f) => f.id === "cf_001")?.status).toBe("active");
+  });
+
+  it("leaves both the prose and the ledger alone when the author says nothing was wrong", async () => {
+    const t = await setupPickBook();
+    await t.repo.writeCanonicalFacts([
+      { id: "cf_001", category: "rule", fact: "林霜从不喝豆浆", pinned: true, entities: ["林霜"], sourceChapter: 0, status: "active" },
+    ]);
+    await t.repo.saveSnapshot(0);
+    await t.orchestrator.runChapters({ chapters: 1 });
+    await answerPick(t.repo, 1, { kind: "directions", indexes: [1], note: "", acceptFarPoints: false });
+    await t.resume();
+    await answerPick(t.repo, 1, { kind: "drafts", index: 1 });
+    t.failing.add("fact-check:ch-1");
+    await expect(t.resume()).rejects.toThrow("network down");
+    t.failing.clear();
+    const record = t.promptOf("fact-check:ch-1").match(/(F\d+) 林霜从不喝豆浆/)![1]!;
+    t.queued.push({ prefix: "fact-check:", value: { conflicts: [{ quote: "林霜把半冷的豆浆推到桌角", record, problem: "误报" }] } });
+    expect((await t.resume()).awaitingPick).toBe("facts");
+    await answerPick(t.repo, 1, { kind: "facts", decisions: ["ignore"] });
+    expect((await t.resume()).chaptersCompletedThisRun).toBe(1);
+    expect((await t.repo.readCanonicalFacts()).find((f) => f.id === "cf_001")?.status).toBe("active");
+  });
+
+  it("counts props in code, and lets events reshape people", async () => {
+    const t = await setupPickBook();
+    const key = (count: number) => [{ item: "冷库钥匙", unit: "把", holdings: [{ place: "陈砚", count }] }];
+    t.queued.push({
+      prefix: "archivist:ch-1",
+      value: {
+        propReports: key(1),
+        characterUpdates: [
+          {
+            id: "char_chenyan",
+            inner: "怕林霜知道他早就见过老何",
+            growth: { cause: "骗了林霜", change: "更不愿说实话", personalityNow: "习惯把话咽回去" },
+          },
+        ],
+      },
+    });
+    await t.orchestrator.runChapters({ chapters: 1 });
+    await t.drafts(1);
+    await t.resume(2);
+    const chen = (await t.repo.readCharacters()).find((c) => c.id === "char_chenyan");
+    expect(chen).toMatchObject({
+      personalityCore: "习惯把话咽回去",
+      growth: [{ chapter: 1, cause: "骗了林霜", change: "更不愿说实话" }],
+    });
+    expect(t.promptOf("directions:ch-2")).toContain("怕林霜知道他早就见过老何");
+
+    t.queued.push({ prefix: "archivist:ch-2", value: { propReports: key(2) } });
+    await t.drafts(2);
+    expect((await t.resume()).awaitingPick).toBe("facts");
+    const pending = await readPendingPick(t.repo);
+    expect(pending?.kind === "facts" && pending.conflicts[0]?.problem).toContain("一共 2把");
+    expect(t.promptOf("writer:candidate-1:ch-2")).toContain("习惯把话咽回去");
+  });
+
+  it("reviews the far points every few chapters and changes them only with consent", async () => {
+    const t = await setupPickBook();
+    await t.orchestrator.runChapters({ chapters: 5, autonomyMode: "full_auto" });
+    expect((await t.repo.readRunState()).completedChapters).toBe(5);
+    expect(t.labels().some((l) => l?.startsWith("auditor"))).toBe(false);
+    expect((await t.repo.readReviewLog(1))?.draftPick?.by).toBe("code");
+    const before = (await t.repo.readBookOutline()).endingAnchor;
+    t.queued.push({
+      prefix: "directions:ch-6",
+      value: {
+        directions: [5, 6, 7, 8].map((n) => direction(n, { ending: "freeze_action" })),
+        farPoints: { reason: "老何比原先重要", ending: "老何才是账本的主人", volumes: [] },
+      },
+    });
+    await t.resume();
+    const pending = await readPendingPick(t.repo);
+    expect(pending?.kind === "directions" && pending.farPoints?.currentEnding).toBe(before);
+    expect((await t.repo.readBookOutline()).endingAnchor).toBe(before);
+    await answerPick(t.repo, 6, { kind: "directions", indexes: [1], note: "", acceptFarPoints: true });
+    expect((await t.repo.readBookOutline()).endingAnchor).toBe("老何才是账本的主人");
+  });
+
+  it("rejects impossible or repeated directions in code and asks once for replacements", async () => {
+    const t = await setupPickBook();
+    const chars = await t.repo.readCharacters();
+    const dead = chars.map((c) => (c.name === "林霜" ? { ...c, status: "dead" as const } : c));
+    expect(findDirectionFactIssues(direction(1), dead)).toEqual(["林霜已经死了，不能出场"]);
+    const lose = (what: string) => direction(1, { changes: [{ kind: "lose", who: "陈砚", what }] });
+    expect(findDirectionFactIssues(lose("手电"), chars)).toEqual([]);
+    expect(findDirectionFactIssues(lose("手枪"), chars)).toEqual(["陈砚手里没有「手枪」"]);
+    const past = [{ chapterNumber: 3, conflict: "追逐", ending: "reveal", place: "码头" }];
+    expect(findRepetition(direction(1), past)).toHaveLength(2);
+    expect(chooseAngles(3, [0, 1])).toEqual([2, 3, 4]);
+
+    t.queued.push(
+      { prefix: "directions:", value: { directions: [direction(1), direction(2, { changes: [{ kind: "lose", who: "陈砚", what: "手枪" }] })] } },
+      { prefix: "directions:", value: { directions: [direction(3)] } },
+    );
+    await t.orchestrator.runChapters({ chapters: 1 });
+    expect(t.labels()).toEqual(["directions:ch-1", "directions:ch-1:refill"]);
+    expect(t.promptOf("directions:ch-1:refill")).toContain("陈砚手里没有「手枪」");
+    const pending = await readPendingPick(t.repo);
+    expect(pending?.kind === "directions" && pending.directions.map((d) => d.title)).toEqual(["走向1", "走向3"]);
+
+    // A short batch is topped up even when nothing in it was wrong.
+    const short = await setupPickBook();
+    short.queued.push(
+      { prefix: "directions:", value: { directions: [1, 2, 3].map((n) => direction(n)) } },
+      { prefix: "directions:", value: { directions: [direction(4)] } },
+    );
+    await short.orchestrator.runChapters({ chapters: 1 });
+    const full = await readPendingPick(short.repo);
+    expect(full?.kind === "directions" && full.directions).toHaveLength(4);
+  });
+
+  it("keeps prop arithmetic in code", () => {
+    const prev = [
+      { item: "碎片", unit: "块", holdings: [{ place: "林远", count: 5 }], updatedAtChapter: 1 },
+    ];
+    const report = (holdings: Array<{ place: string; count: number }>, gained = 0, lost = 0) => [
+      { item: "碎片", unit: "枚", holdings, gained, lost },
+    ];
+    const moved = reconcileProps(
+      prev,
+      report([{ place: "林远", count: 3 }, { place: "床下", count: 2 }]),
+      2,
+    );
+    expect(moved.warnings).toEqual([]);
+    expect(moved.props[0]).toMatchObject({ unit: "块", updatedAtChapter: 2 });
+    expect(reconcileProps(prev, report([{ place: "林远", count: 4 }], 0, 1), 2).warnings).toEqual([]);
+    expect(reconcileProps(prev, report([{ place: "林远", count: 4 }]), 2).warnings[0]).toContain("应剩 5块");
+    expect(reconcileProps(prev, report([], 0, 5), 2)).toEqual({ props: [], warnings: [] });
   });
 
   it("runs init, surgical polish, skip-clean, post-polish revert guard, search, export, and rollback", async () => {

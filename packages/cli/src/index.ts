@@ -6,6 +6,8 @@ import { Command } from "commander";
 import dotenv from "dotenv";
 import pc from "picocolors";
 import {
+  answerPick,
+  type PickAnswer,
   DEFAULT_TIER1_CLICHES,
   DEFAULT_TIER2_CLICHES,
   FileSystemNovelRepository,
@@ -22,6 +24,7 @@ import {
   formatNovelEvalMarkdown,
   generateStoryProposals,
   lintChapter,
+  readPendingPick,
   resolveConsistencyStateForChapter,
   type AutonomyMode,
   type CanonicalFact,
@@ -394,7 +397,9 @@ program
         ? ((usage.totalCacheHitTokens / usage.totalPromptTokens) * 100).toFixed(1)
         : "0.0";
 
-    if (summary.pausedAfterOutline && summary.plannedChapter) {
+    if (summary.awaitingPick) {
+      console.log(pc.dim(`查看并选择：npm run cli -- pick "${projectDir}"`));
+    } else if (summary.pausedAfterOutline && summary.plannedChapter) {
       const padded = String(summary.plannedChapter).padStart(3, "0");
       const reasonSuffix = summary.pauseReason ? `（${summary.pauseReason}）` : "";
       console.log(
@@ -419,6 +424,93 @@ program
         `累计 Token：in=${usage.totalPromptTokens} (cache命中 ${hitRate}%) / out=${usage.totalCompletionTokens} | 估算累计费用 $${usage.estimatedCostUsd.toFixed(4)}`,
       ),
     );
+  });
+
+program
+  .command("pick")
+  .description("查看等你决定的走向、稿子或事实冲突，并作出选择")
+  .argument("<projectDir>", "小说项目目录")
+  .argument("[index...]", "走向可选多个（合成一章），稿子选一个；不填则只查看")
+  .option("--note <text>", "对走向的补充，也可以不选走向只写这一句")
+  .option("--accept-far", "同意改动结局和大转折的建议")
+  .option("--fix", "事实冲突：全部改正文")
+  .option("--keep [numbers]", "事实冲突：保留正文、改账本；可写 1,3 只保留这几处，其余改正文")
+  .option("--ignore [numbers]", "事实冲突：其实没冲突，正文和账本都不动；可写 1,3")
+  .option("--redraft", "这批稿子都不要，按同一走向重写")
+  .option("--redirect", "换一批走向")
+  .action(async (projectArg, indexArgs: string[], opts) => {
+    const projectDir = path.resolve(projectArg);
+    const repo = new FileSystemNovelRepository(projectDir);
+    try {
+      const pending = await readPendingPick(repo);
+      if (!pending) {
+        console.log("现在没有等你做的选择。");
+        return;
+      }
+      const indexes = indexArgs.map((a) => parseIntArg(a, "index", 1, 5));
+      let answer: PickAnswer | undefined;
+      if (opts.redirect || opts.redraft) {
+        answer = { kind: "redo", what: opts.redirect ? "directions" : "drafts" };
+      } else if (pending.kind === "directions" && (indexes.length > 0 || opts.note)) {
+        answer = {
+          kind: "directions",
+          indexes,
+          note: opts.note ? String(opts.note) : "",
+          acceptFarPoints: Boolean(opts.acceptFar),
+        };
+      } else if (pending.kind === "drafts" && indexes[0] !== undefined) {
+        answer = { kind: "drafts", index: indexes[0] };
+      } else if (pending.kind === "facts" && (opts.fix || opts.keep || opts.ignore)) {
+        const has = (opt: unknown, n: number) => opt === true || (typeof opt === "string" && opt.split(",").map(Number).includes(n));
+        answer = {
+          kind: "facts",
+          decisions: pending.conflicts.map((_, i) =>
+            has(opts.ignore, i + 1) ? "ignore" : has(opts.keep, i + 1) ? "keep" : "fix",
+          ),
+        };
+      }
+      if (answer) {
+        await answerPick(repo, pending.chapterNumber, answer);
+        console.log("已记下。");
+        const n = pending.kind === "directions" || answer.kind === "redo" ? 1 : 2;
+        console.log(pc.dim(`继续：npm run cli -- run "${projectDir}" --resume -n ${n}`));
+        return;
+      }
+
+      const head = (text: string) => console.log(pc.bold(pc.cyan(`\n===== ${text} =====\n`)));
+      if (pending.kind === "directions") {
+        pending.directions.forEach((d, i) => {
+          head(`走向 ${i + 1}：${d.title}${d.offPlan ? "（跳出原方向）" : ""}`);
+          console.log(d.summary);
+          if (d.offstage) console.log(`暗处：${d.offstage}`);
+          if (d.changes.length) console.log(`会改变：${d.changes.join("；")}`);
+          for (const n of d.notes) console.log(pc.yellow(`注意：${n}`));
+        });
+        if (pending.farPoints) {
+          head("远处要不要改");
+          console.log(`${pending.farPoints.reason}\n结局：${pending.farPoints.currentEnding}\n改为：${pending.farPoints.ending}`);
+          for (const v of pending.farPoints.volumes) {
+            console.log(`第 ${v.volumeNumber} 卷：${v.goal}；高潮：${v.climax}；转折：${v.keyTurningPoint}`);
+          }
+          console.log(pc.dim("同意就加 --accept-far"));
+        }
+      } else if (pending.kind === "drafts") {
+        for (const c of pending.candidates) {
+          head(`第 ${c.index} 稿（${c.words} 字）`);
+          for (const note of c.notes) console.log(pc.yellow(`注意：${note}`));
+          console.log(c.body);
+        }
+      } else {
+        pending.conflicts.forEach((c, i) => {
+          head(`冲突 ${i + 1}：${c.problem}`);
+          if (c.quote) console.log(`正文：${c.quote}`);
+          console.log(`账本：${c.record}`);
+        });
+        console.log(pc.dim("\n改正文用 --fix，保留正文、改账本用 --keep，没冲突用 --ignore"));
+      }
+    } finally {
+      repo.close();
+    }
   });
 
 program

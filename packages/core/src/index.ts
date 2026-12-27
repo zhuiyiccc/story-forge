@@ -10,7 +10,8 @@ export * from "./quality/novel-evaluator.js";
 export * from "./quality/consistency-checker.js";
 export * from "./quality/critic-scoring.js";
 export * from "./agents/outline-checker.js";
-export * from "./agents/polish-checker.js";
+export * from "./agents/frame-planner.js";
+export { DRAFT_ANGLES, buildCandidateMessages, chooseAngles, type CandidatePromptInput } from "./agents/candidate-writer.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/context-composer.js";
@@ -27,6 +28,16 @@ export * from "./core/memory-selector.js";
 export * from "./core/director-notes.js";
 export * from "./core/state-merger.js";
 export * from "./core/orchestrator.js";
+export * from "./core/prop-ledger.js";
+export {
+  answerPick,
+  readPendingPick,
+  type PendingPick,
+  type PickAnswer,
+} from "./core/orchestrator/pending-pick.js";
+export type { DraftCandidate } from "./core/orchestrator/draft-pick-stage.js";
+export * from "./agents/direction-planner.js";
+export * from "./agents/fact-checker.js";
 export {
   computeExpectedVolumeRange,
   extendBookOutlineSaga,

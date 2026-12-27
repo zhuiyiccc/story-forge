@@ -8,6 +8,7 @@ import {
   type EngineEvent,
   type EngineEventListener,
   type NovelConfig,
+  type PickKind,
   type RunStage,
   type RunState,
   type StoryProposal,
@@ -17,11 +18,13 @@ import type { LLMGateway } from "../llm/gateway.js";
 import type { NovelRepository } from "../storage/novel-repository.js";
 import { generateInitialProjectBundle } from "../agents/architect.js";
 import { generateChapterBeats } from "../agents/outliner.js";
+import { planChapterFrame } from "../agents/frame-planner.js";
 import { auditStoryArc } from "../agents/auditor.js";
 import { buildDynamicRollingBanlist } from "../quality/banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "../quality/default-cliches.js";
-import { extractEntityWhitelist } from "../quality/text-utils.js";
-import { resolveVolumeClosingContext } from "./closing-mode.js";
+import { lintChapter } from "../quality/style-linter.js";
+import { countChineseWords, extractEntityWhitelist } from "../quality/text-utils.js";
+import { formatClosingModeDirective, resolveVolumeClosingContext } from "./closing-mode.js";
 import { classifyChapterTier, shouldPauseAfterOutline } from "./chapter-tier.js";
 import { resolveActiveDirectorNotes } from "./director-notes.js";
 import { extractLockedFutureSpoilerTerms } from "./spoiler-guard.js";
@@ -69,6 +72,9 @@ import {
   type IngestExistingChaptersOptions,
   type IngestExistingChaptersResult,
 } from "./orchestrator/ingest-service.js";
+import { clearSavedDrafts, runDraftPickStage } from "./orchestrator/draft-pick-stage.js";
+import { runDirectionStage, type ChosenDirection } from "./orchestrator/direction-stage.js";
+import { runFactStage } from "./orchestrator/fact-stage.js";
 import { runDraftLintCriticStage } from "./orchestrator/draft-critic-loop.js";
 import { runPolishStage, shouldRunPolishLintCleanup } from "./orchestrator/polish-stage.js";
 import { runExtractAndCommitStage } from "./orchestrator/commit-stage.js";
@@ -265,6 +271,7 @@ export class StoryOrchestrator {
     let completedThisRun = 0;
     let stoppedEarly = false;
     let pausedAfterOutline = false;
+    let awaitingPick: PickKind | undefined;
     let plannedChapter: number | undefined;
     let pauseReason: string | undefined;
     const effectiveAutonomyMode: AutonomyMode =
@@ -307,6 +314,11 @@ export class StoryOrchestrator {
           pauseReason = outcome.pauseReason;
           break;
         }
+        if (outcome.awaitingPick) {
+          awaitingPick = outcome.awaitingPick;
+          plannedChapter = chapterNumber;
+          break;
+        }
         completedThisRun += 1;
       }
     } finally {
@@ -320,6 +332,7 @@ export class StoryOrchestrator {
       totalCompletedChapters: finalState.completedChapters,
       stoppedEarly,
       pausedAfterOutline: pausedAfterOutline || undefined,
+      awaitingPick,
       plannedChapter,
       pauseReason,
     };
@@ -355,7 +368,7 @@ export class StoryOrchestrator {
       adHocDirectorNote?: string;
       resumeRewriteAttempt?: number;
     },
-  ): Promise<{ pausedAfterOutline?: boolean; pauseReason?: string }> {
+  ): Promise<{ pausedAfterOutline?: boolean; awaitingPick?: PickKind; pauseReason?: string }> {
     this.emit({
       type: "chapter_started",
       chapterNumber,
@@ -377,11 +390,22 @@ export class StoryOrchestrator {
     }
 
     const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
+    const pickWorkflow = config.style.craft.draftWorkflow === "pick";
     let volumeOutline = await this.ensureVolumeOutline(config, volumeNumber);
     const worldBible = await this.repo.readWorldBible();
     const styleGuide = await this.repo.readStyleGuide();
     const styleReference = await this.repo.readStyleReference();
     const bookOutline = await this.repo.readBookOutline();
+    // Plans made for the classic workflow stay on disk but no longer steer the story.
+    if (pickWorkflow) {
+      const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
+      volumeOutline = {
+        ...volumeOutline,
+        mainConflict: far?.goal ?? volumeOutline.mainConflict,
+        milestones: [],
+        chapterSketches: [],
+      };
+    }
     const volumeSummaries = await this.repo.readVolumeSummaries();
     const sagaSummaries = await this.repo.readSagaSummaries();
     const worldLedger = await this.repo.readWorldLedger();
@@ -423,8 +447,10 @@ export class StoryOrchestrator {
       volumeNumber,
     });
 
-    const shouldAudit =
+    const atReviewPoint =
       chapterNumber > 1 && (chapterNumber - 1) % config.auditIntervalChapters === 0;
+    // The audit rewrites chapter plans; the pick workflow has none and reviews its far points instead.
+    const shouldAudit = atReviewPoint && !pickWorkflow;
     const minStageOrder = resumeStage ? STAGE_ORDER[resumeStage] : 0;
 
     // 1. Periodic Arc Audit
@@ -533,6 +559,7 @@ export class StoryOrchestrator {
     const pinnedRecentSummaries = selectSummariesWithPins(allSummaries, contextPin, 6);
 
     // 2. OUTLINE stage
+    const autoPick = (execOpts?.autonomyMode ?? config.style.craft.autonomyMode) === "full_auto";
     let beats: ChapterBeats;
     let outlinedFreshThisTurn = false;
     const existingBeats = await this.repo.readChapterBeats(chapterNumber);
@@ -565,7 +592,53 @@ export class StoryOrchestrator {
         chapterNumber > 6
           ? await this.repo.searchHistory(outlineKeywords, chapterNumber - 6, 4)
           : [];
-      const { beats: generatedBeats, reasoning } = await generateChapterBeats({
+      let chosen: ChosenDirection | null = null;
+      if (pickWorkflow) {
+        const recentBeats = await Promise.all(
+          Array.from({ length: Math.min(10, chapterNumber - 1) }, (_, i) =>
+            this.repo.readChapterBeats(chapterNumber - Math.min(10, chapterNumber - 1) + i),
+          ),
+        );
+        chosen = await runDirectionStage({
+          repo: this.repo,
+          emit: (e) => this.emit(e),
+          autoPick,
+          input: {
+            gateway: this.gateway,
+            bookOutline,
+            volumeOutline,
+            chapterNumber,
+            characters: pinFilteredCharacters,
+            foreshadowing: applyContextPinToForeshadowing(foreshadowing, foreshadowing, contextPin),
+            recentSummaries: pinnedRecentSummaries,
+            recentBeats: recentBeats.filter((b) => b !== null),
+            previousChapterTail,
+            worldLedger: effectiveWorldLedger,
+            closingContext,
+            directorDirectivesText,
+            reviewFarPoints: atReviewPoint,
+          },
+        });
+        if (!chosen) return { awaitingPick: "directions" };
+      }
+      // Drafts and picks saved under an older frame must not be mistaken for this one's.
+      if (pickWorkflow) await clearSavedDrafts(this.repo, chapterNumber);
+      const { beats: generatedBeats, reasoning } = chosen
+        ? await planChapterFrame({
+            gateway: this.gateway,
+            config,
+            bookOutline,
+            volumeOutline,
+            chapterNumber,
+            characters: pinFilteredCharacters,
+            ...chosen,
+            recentSummaries: pinnedRecentSummaries,
+            previousChapterTail,
+            worldLedger: effectiveWorldLedger,
+            closingContext,
+            directorDirectivesText,
+          })
+        : await generateChapterBeats({
         gateway: this.gateway,
         config,
         worldBible: effectiveWorldBible,
@@ -625,7 +698,10 @@ export class StoryOrchestrator {
     });
     const pauseDecision = outlinedFreshThisTurn
       ? shouldPauseAfterOutline({
-          autonomyMode: execOpts?.autonomyMode ?? config.style.craft?.autonomyMode,
+          // The pick itself is the reader's checkpoint, so the frame is not approved separately.
+          autonomyMode: pickWorkflow
+            ? "full_auto"
+            : (execOpts?.autonomyMode ?? config.style.craft?.autonomyMode),
           tier: chapterTier.tier,
           tierReasons: chapterTier.reasons,
           outlineOnly: execOpts?.outlineOnly,
@@ -703,6 +779,108 @@ export class StoryOrchestrator {
       att = 0,
     ) => this.persistStage(ch, st, comp, att);
 
+    const lockedSpoilersForChapter = extractLockedFutureSpoilerTerms({
+      bookOutline,
+      volumeOutline,
+      chapterNumber,
+      canonicalFacts: effectiveCanonicalFacts,
+      recentSummaries: pinnedRecentSummaries,
+      directorDirectivesText,
+    });
+
+    // Several drafts, one pick, no model reviewing or rewriting the prose
+    if (pickWorkflow) {
+      if (minStageOrder < STAGE_ORDER.EXTRACT) {
+        await this.persistStage(chapterNumber, "DRAFT", completedChapters);
+      }
+      const picked = await runDraftPickStage({
+        repo: this.repo,
+        gateway: this.gateway,
+        emit: emitFn,
+        config,
+        prompt: {
+          beats,
+          worldBible: effectiveWorldBible,
+          bookOutline,
+          characters: effectiveDraftCharacters,
+          recentSummaries: pinnedRecentSummaries,
+          previousChapterTail,
+          worldLedger: effectiveWorldLedger,
+          closingDirective: formatClosingModeDirective(closingContext, "writer"),
+          directorDirectivesText,
+        },
+        tier: chapterTier.tier,
+        lockedSpoilers: lockedSpoilersForChapter,
+        autoPick,
+        lint: (body) =>
+          lintChapter({
+            body,
+            styleConfig: config.style,
+            beatCount: beats.beats.length,
+            whitelistEntities: whitelist,
+            rollingBanlist,
+            recentChapters: recentChapterObjs,
+            recentChapterEndings,
+            ledgerBeforeResources,
+            ledgerAfterResources,
+          }),
+      });
+      if (picked.status === "waiting") return { awaitingPick: "drafts" };
+      const checked = await runFactStage({
+        repo: this.repo,
+        gateway: this.gateway,
+        emit: emitFn,
+        chapterNumber,
+        draftIndex: picked.draftPick.index,
+        body: picked.body,
+        beats,
+        characters,
+        foreshadowing,
+        canonicalFacts,
+        timeline,
+        worldLedger,
+        closingContext,
+        autoFix: autoPick,
+      });
+      if (!checked) return { awaitingPick: "facts" };
+      await runExtractAndCommitStage({
+        repo: this.repo,
+        gateway: this.gateway,
+        emit: emitFn,
+        persistStage: persistStageFn,
+        config,
+        chapterNumber,
+        volumeNumber,
+        completedChapters,
+        minStageOrder,
+        beats,
+        finalBody: checked.body,
+        stateDiff: checked.diff,
+        characters,
+        foreshadowing,
+        canonicalFacts,
+        timeline,
+        worldLedger,
+        closingContext,
+        shouldAudit,
+        latestAudit,
+        directorNotes,
+        appliedChapterNoteIds,
+        attemptsUsed: 1,
+        lintReport: picked.lint,
+        criticReview: picked.review,
+        lineEditorApplied: false,
+        lineEditorDecision: "skipped_off",
+        wordCountBeforePolish: countChineseWords(checked.body),
+        chapterWarnings: [
+          ...picked.notes.map((n) => `第 ${chapterNumber} 章选中的稿子：${n}`),
+          ...checked.warnings,
+        ],
+        draftPick: picked.draftPick,
+      });
+      return {};
+    }
+
     // 3–5. DRAFT → LINT → CRITIC bounded loop
     const draftResult = await runDraftLintCriticStage({
       repo: this.repo,
@@ -738,15 +916,6 @@ export class StoryOrchestrator {
       ledgerBeforeResources,
       ledgerAfterResources,
       closingContext,
-      directorDirectivesText,
-    });
-
-    const lockedSpoilersForChapter = extractLockedFutureSpoilerTerms({
-      bookOutline,
-      volumeOutline,
-      chapterNumber,
-      canonicalFacts: effectiveCanonicalFacts,
-      recentSummaries: pinnedRecentSummaries,
       directorDirectivesText,
     });
 

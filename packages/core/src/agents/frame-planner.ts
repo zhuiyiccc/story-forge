@@ -1,0 +1,200 @@
+import { z } from "zod";
+import {
+  EmotionalBeatSchema,
+  type BookOutline,
+  type ChapterBeats,
+  type ChapterSummary,
+  type CharacterState,
+  type NovelConfig,
+  type VolumeOutline,
+  type WorldLedger,
+} from "../schemas/index.js";
+import type { LLMGateway } from "../llm/gateway.js";
+import { generateStructured } from "../llm/structured.js";
+import { formatClosingModeDirective, type VolumeClosingContext } from "../core/closing-mode.js";
+import { formatProps } from "../core/prop-ledger.js";
+import { formatChange, type ChapterDirection } from "./direction-planner.js";
+
+/** A situation, not prose: handed finished sentences, every draft copies them word for word. */
+const Situation = z
+  .string()
+  .min(1)
+  .max(90, "只用一两句话说明局面，不超过 90 字")
+  .refine((s) => !/[“”「」]/.test(s), "只写局面，不要写台词或引文");
+
+/** Only what the chapter must connect and must not break. How it gets there is the Writer's job. */
+export const ChapterFrameSchema = z.object({
+  title: z.string().min(1),
+  povCharacter: z.string().min(1),
+  featuredCharacters: z.array(z.string().min(1)).min(1),
+  emotionalBeat: EmotionalBeatSchema.default("buildup"),
+  startLocation: z.string().min(1),
+  start: Situation,
+  endLocation: z.string().min(1),
+  end: Situation,
+  mustHappen: z.array(z.string().min(1)).min(1).transform((a) => a.slice(0, 3)),
+  /** The agreed changes once the author's own words have corrected them */
+  changes: z.array(z.string().min(1)).nullish(),
+  facts: z.array(z.string().min(1)).default([]).transform((a) => a.slice(0, 6)),
+  secrets: z.array(z.string().min(1)).default([]).transform((a) => a.slice(0, 4)),
+});
+export type ChapterFrame = z.infer<typeof ChapterFrameSchema>;
+
+const FRAME_HINT = `{
+  "title": "章节名",
+  "povCharacter": "视角人物",
+  "featuredCharacters": ["出场人物姓名"],
+  "emotionalBeat": "buildup | payoff | reversal | breather | climax_closure",
+  "startLocation": "开场地点",
+  "start": "开场时的局面，一两句，承接上一章结尾",
+  "endLocation": "结束地点",
+  "end": "结束时局面变成了什么样，一两句；不写台词，不写最后的画面",
+  "mustHappen": ["本章结束前必须成真的结果，最多 3 条，只写结果不写过程"],
+  "facts": ["前面已经写过、本章不能违背的事实，最多 6 条"],
+  "secrets": ["本章不能揭开的秘密"]
+}`;
+
+export interface PlanFrameInput {
+  gateway: LLMGateway;
+  config: NovelConfig;
+  bookOutline: BookOutline;
+  volumeOutline: VolumeOutline;
+  chapterNumber: number;
+  characters: CharacterState[];
+  /** What the author chose; several are to be combined, and the note may stand alone */
+  directions: ChapterDirection[];
+  note: string;
+  recentSummaries: ChapterSummary[];
+  previousChapterTail?: string;
+  worldLedger?: WorldLedger | null;
+  closingContext?: VolumeClosingContext;
+  directorDirectivesText?: string;
+}
+
+export async function planChapterFrame(
+  input: PlanFrameInput,
+): Promise<{ beats: ChapterBeats; reasoning?: string }> {
+  const { chapterNumber, volumeOutline } = input;
+  const { directions, note } = input;
+  const offstage = directions.map((d) => d.offstage).filter(Boolean).join("；");
+  const planned = directions.flatMap((d) => d.changes.map(formatChange));
+  const chosenText = [note, ...directions.flatMap((d) => [d.summary, d.offstage, ...d.cast])].join(" ");
+  const named = input.characters.filter((c) => [c.name, ...c.aliases].some((n) => n && chosenText.includes(n)));
+  const people = named.length > 0 ? named : input.characters.filter((c) => c.role === "protagonist" || c.role === "major");
+  const props = formatProps(input.worldLedger?.props);
+  const closing = input.closingContext && formatClosingModeDirective(input.closingContext, "writer");
+
+  const result = await generateStructured({
+    gateway: input.gateway,
+    role: "outliner",
+    messages: [
+      {
+        role: "system",
+        content:
+          "你为小说的下一章定起点和终点。只写开场局面、结束局面和不能违背的事实，中间怎么发生、细节是什么样都留给作者，不要替他编新的物件、文字或台词。只输出 JSON。",
+      },
+      {
+        role: "user",
+        content: [
+          `【全书】${input.bookOutline.premise}`,
+          `【本卷】《${volumeOutline.title}》：${volumeOutline.mainConflict}`,
+          `【作者选定的走向${directions.length > 1 ? "，合成一章" : ""}】\n${directions.map((d) => d.summary).join("\n") || "作者只写了下面这句"}`,
+          ...(planned.length ? [`【本章会改变】\n${planned.map((c) => `- ${c}`).join("\n")}`] : []),
+          // On its own and last: buried among the directions, a correction was only half obeyed.
+          ...(note ? [`【作者补充，和上面任何一处不一样都以这句为准】${note}`] : []),
+          ...(offstage ? [`【主角看不到，本章不能点破】${offstage}`] : []),
+          `【远处，本章不要提前揭开】${input.bookOutline.endingAnchor}`,
+          `【前情】\n${input.recentSummaries.slice(-4).map((s) => `第${s.chapterNumber}章：${s.summary}`).join("\n") || "这是第一章"}`,
+          ...(input.previousChapterTail ? [`【上一章结尾】\n${input.previousChapterTail}`] : []),
+          `【人物现状】\n${people.map((c) => `- ${c.name}（${c.status}）｜在${c.location}｜带着：${c.inventory.join("、") || "无"}｜想要：${c.currentGoal}`).join("\n")}`,
+          ...(props ? [`【道具现状】\n${props}`] : []),
+          ...(closing ? [closing] : []),
+          ...(input.directorDirectivesText?.trim()
+            ? [`【作者要求，优先满足】\n${input.directorDirectivesText.trim()}`]
+            : []),
+          ...(note
+            ? ["另外输出 \"changes\": 按作者补充改正后的【本章会改变】，字符串数组，不成立的删掉。start、end、mustHappen、facts 也都不能和作者补充矛盾。"]
+            : []),
+          `请为第 ${chapterNumber} 章输出：\n${FRAME_HINT}`,
+        ].join("\n\n"),
+      },
+    ],
+    schema: ChapterFrameSchema,
+    schemaHint: FRAME_HINT,
+    label: `frame:ch-${chapterNumber}`,
+  });
+
+  const agreedChanges = (note && result.data.changes) || planned;
+
+  return {
+    beats: {
+      ...frameToBeats(result.data, {
+        chapterNumber,
+        volumeNumber: volumeOutline.volumeNumber,
+        conflictPattern: directions[0]?.conflict ?? "自定",
+        endingType: directions[0]?.ending ?? "reveal",
+        targetWords: input.config.style.targetWords,
+      }),
+      ...(offstage ? { offstage } : {}),
+      ...(agreedChanges.length ? { agreedChanges } : {}),
+    },
+    reasoning: result.reasoningContent,
+  };
+}
+
+/** Stored as two-beat ChapterBeats so the editor, Archivist and exports need no second format. */
+export function frameToBeats(
+  frame: ChapterFrame,
+  meta: {
+    chapterNumber: number;
+    volumeNumber: number;
+    conflictPattern: string;
+    endingType: ChapterBeats["endingType"];
+    targetWords: { min: number; max: number };
+  },
+): ChapterBeats {
+  return {
+    chapterNumber: meta.chapterNumber,
+    volumeNumber: meta.volumeNumber,
+    title: frame.title,
+    povCharacter: frame.povCharacter,
+    // Required by the shared format; each draft takes its own way in.
+    openingType: "action",
+    endingType: meta.endingType,
+    emotionalBeat: frame.emotionalBeat,
+    conflictPattern: meta.conflictPattern,
+    openingBridge: frame.start,
+    chapterHook: frame.end,
+    chapterContract: {
+      endLocation: frame.endLocation,
+      allowsSceneJump: true,
+      nextChapterHandoffStatus: "aligned",
+      handoffNote: frame.end,
+      requiredDeliverables: frame.mustHappen,
+    },
+    forbiddenClosingMotifs: [],
+    featuredCharacters: frame.featuredCharacters,
+    contextGrounding: frame.facts,
+    beats: [
+      {
+        order: 1,
+        sceneLocation: frame.startLocation,
+        characters: [frame.povCharacter],
+        action: frame.start,
+        delta: "开场局面",
+      },
+      {
+        order: 2,
+        sceneLocation: frame.endLocation,
+        characters: frame.featuredCharacters,
+        action: frame.end,
+        delta: frame.mustHappen.join("；"),
+      },
+    ],
+    doNotRecap: [],
+    secretsDoNotRevealYet: frame.secrets,
+    foreshadowingToPlant: [],
+    foreshadowingToAdvanceOrResolve: [],
+    targetWordRange: [meta.targetWords.min, meta.targetWords.max],
+  };
+}

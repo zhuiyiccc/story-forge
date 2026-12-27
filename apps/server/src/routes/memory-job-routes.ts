@@ -17,6 +17,8 @@ import {
   buildWriterBriefingMarkdown,
   checkChapterConsistency,
   lintChapter,
+  answerPick,
+  readPendingPick,
   resolveActiveDirectorNotes,
   resolveConsistencyStateForChapter,
 } from "@story-forge/core";
@@ -31,6 +33,27 @@ const RunNovelBodySchema = z.object({
   directorNote: z.string().max(1500).optional(),
   maxBudgetUsd: z.number().positive().max(1000).optional(),
 });
+
+const AnswerPickBodySchema = z.object({
+  chapterNumber: z.number().int().positive(),
+  answer: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("directions"),
+      indexes: z.array(z.number().int().positive()).max(4).default([]),
+      note: z.string().max(1500).default(""),
+      acceptFarPoints: z.boolean().default(false),
+    }),
+    z.object({ kind: z.literal("drafts"), index: z.number().int().positive() }),
+    z.object({ kind: z.literal("facts"), decisions: z.array(z.enum(["fix", "keep", "ignore"])).min(1) }),
+    z.object({ kind: z.literal("redo"), what: z.enum(["directions", "drafts"]) }),
+  ]),
+});
+
+const PICK_MESSAGES = {
+  directions: "想好了几个走向，等你挑",
+  drafts: "写好了几稿，等你挑",
+  facts: "有几处和已写的事实对不上，等你决定",
+} as const;
 
 const CreateDirectorNoteBodySchema = z.object({
   scope: DirectorNoteScopeSchema.default("chapter"),
@@ -754,6 +777,9 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
               : `第 ${summary.plannedChapter} 章细纲已生成，等待导演审阅确认后起草正文`,
           };
         }
+        if (summary.awaitingPick) {
+          return { message: `第 ${summary.plannedChapter} 章${PICK_MESSAGES[summary.awaitingPick]}` };
+        }
         return {
           stoppedEarly: summary.stoppedEarly,
           message: `完成 ${summary.chaptersCompletedThisRun} 章，总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters}`,
@@ -763,6 +789,34 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     );
 
     return c.json({ job: snapshot }, 202);
+  });
+
+  // 11a. The choice the author has to make before the next step, if any
+  app.get("/api/novels/:slug/pick", async (c) => {
+    const repo = ctx.getRepo(c.req.param("slug"));
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    return c.json({ pick: await readPendingPick(repo) });
+  });
+
+  // Records the answer. The next resumed run continues from there.
+  app.post("/api/novels/:slug/pick", async (c) => {
+    const slug = c.req.param("slug");
+    const parsed = AnswerPickBodySchema.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) {
+      return c.json({ error: "选择参数校验失败", details: parsed.error.issues }, 400);
+    }
+    if (ctx.isNovelBusy(slug)) return c.json({ error: "该小说已有正在运行的任务" }, 409);
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) return c.json({ error: "该小说已有正在运行的任务" }, 409);
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      try {
+        await answerPick(repo, parsed.data.chapterNumber, parsed.data.answer);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 409);
+      }
+      return c.json({ ok: true });
+    });
   });
 
   // 11b. Two-stage co-creation: plan next chapter outline only
@@ -795,7 +849,9 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
           signal,
         });
         return {
-          message: `第 ${summary.plannedChapter ?? summary.lastCompletedChapter + 1} 章细纲已规划完成`,
+          message: summary.awaitingPick
+            ? `第 ${summary.plannedChapter} 章${PICK_MESSAGES[summary.awaitingPick]}`
+            : `第 ${summary.plannedChapter ?? summary.lastCompletedChapter + 1} 章细纲已规划完成`,
         };
       },
       1,

@@ -104,6 +104,17 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
         tone: "success",
         chapterLink: Number(ev.chapterNumber),
       };
+    case "awaiting_pick":
+      return {
+        label: `⏸ 第 ${ev.chapterNumber} 章${
+          ev.kind === "directions"
+            ? `想好了 ${ev.count} 个走向，等你挑`
+            : ev.kind === "drafts"
+              ? `写好了 ${ev.count} 稿，等你挑`
+              : `有 ${ev.count} 处和已写的事实对不上，等你决定`
+        }`,
+        tone: "warn",
+      };
     case "outline_awaiting_approval":
       return {
         label: `⏸ 第 ${ev.chapterNumber} 章《${ev.title}》细纲已生成${ev.reason ? `（${String(ev.reason)}）` : ""}，等待导演审阅/微调后起草正文`,

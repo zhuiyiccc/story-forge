@@ -1,0 +1,178 @@
+import type {
+  CanonicalFact,
+  ChapterBeats,
+  CharacterState,
+  EngineEvent,
+  ForeshadowingItem,
+  StateExtractionDiff,
+  TimelineState,
+  WorldLedger,
+} from "../../schemas/index.js";
+import type { LLMGateway } from "../../llm/gateway.js";
+import type { NovelRepository } from "../../storage/novel-repository.js";
+import { extractChapterStateDiff } from "../../agents/archivist.js";
+import {
+  buildFactSheet,
+  findFactConflicts,
+  findLedgerConflicts,
+  repairFactConflicts,
+  type FactConflict,
+} from "../../agents/fact-checker.js";
+import type { VolumeClosingContext } from "../closing-mode.js";
+
+const FILE = "facts.json";
+
+/** fix: change the prose; keep: the prose wins over the ledger; ignore: nothing was wrong, both stay */
+export type FactDecision = "fix" | "keep" | "ignore";
+
+interface SavedFacts {
+  draftIndex: number;
+  body: string;
+  diff?: StateExtractionDiff;
+  conflicts: FactConflict[];
+  /** One per conflict, in order */
+  decisions?: FactDecision[];
+  kept: FactConflict[];
+  repairs: number;
+  warnings: string[];
+}
+
+export async function readFactState(repo: NovelRepository, chapterNumber: number): Promise<SavedFacts | null> {
+  const raw = await repo.readTempFile(chapterNumber, FILE);
+  return raw ? (JSON.parse(raw) as SavedFacts) : null;
+}
+
+export async function clearFactState(repo: NovelRepository, chapterNumber: number): Promise<void> {
+  if (await repo.readTempFile(chapterNumber, FILE)) await repo.writeTempFile(chapterNumber, FILE, "");
+}
+
+export async function decideFacts(
+  repo: NovelRepository,
+  chapterNumber: number,
+  decisions: FactDecision[],
+): Promise<void> {
+  const saved = await readFactState(repo, chapterNumber);
+  if (!saved || saved.conflicts.length !== decisions.length) throw new Error("请为每一处冲突选择处理方式");
+  await repo.writeTempFile(chapterNumber, FILE, JSON.stringify({ ...saved, decisions }));
+}
+
+/** Where the author kept the prose, the older record gives way. */
+function dropOverruledRecords(diff: StateExtractionDiff, kept: FactConflict[], chapterNumber: number): StateExtractionDiff {
+  const next = structuredClone(diff);
+  for (const { source } of kept) {
+    if (!source) continue;
+    if ("factId" in source) {
+      if (next.canonicalFactsSupersede?.some((s) => s.id === source.factId)) continue;
+      next.canonicalFactsSupersede = [
+        ...(next.canonicalFactsSupersede ?? []),
+        { id: source.factId, reason: `第 ${chapterNumber} 章的写法经作者确认，以正文为准` },
+      ];
+      continue;
+    }
+    let upd = next.characterUpdates.find((u) => u.id === source.characterId);
+    if (!upd) {
+      upd = { id: source.characterId, inventoryAdd: [], inventoryRemove: [], knownFactsAdd: [], relationshipUpdates: {} };
+      next.characterUpdates.push(upd);
+    }
+    upd.coreFactsRemove = [...(upd.coreFactsRemove ?? []), source.coreFact];
+  }
+  return next;
+}
+
+export async function runFactStage(params: {
+  repo: NovelRepository;
+  gateway: LLMGateway;
+  emit: (event: EngineEvent) => void;
+  chapterNumber: number;
+  draftIndex: number;
+  body: string;
+  beats: ChapterBeats;
+  characters: CharacterState[];
+  foreshadowing: ForeshadowingItem[];
+  canonicalFacts: CanonicalFact[];
+  timeline: TimelineState;
+  worldLedger?: WorldLedger | null;
+  closingContext: VolumeClosingContext;
+  /** Nobody is there to decide: repair once, then carry on with a warning */
+  autoFix: boolean;
+}): Promise<{ body: string; diff: StateExtractionDiff; warnings: string[] } | null> {
+  const { repo, gateway, emit, chapterNumber, beats, characters, worldLedger } = params;
+  const saved = await readFactState(repo, chapterNumber);
+  const state: SavedFacts =
+    saved?.draftIndex === params.draftIndex
+      ? saved
+      : { draftIndex: params.draftIndex, body: params.body, conflicts: [], kept: [], repairs: 0, warnings: [] };
+  const save = () => repo.writeTempFile(chapterNumber, FILE, JSON.stringify(state));
+
+  for (;;) {
+    if (!state.diff) {
+      emit({ type: "stage_started", chapterNumber, stage: "EXTRACT" });
+      const records = buildFactSheet({ ...params, body: state.body });
+      const [extracted, claimed] = await Promise.all([
+        extractChapterStateDiff({ ...params, finalBody: state.body, living: true }),
+        findFactConflicts({
+          gateway,
+          chapterNumber,
+          body: state.body,
+          records,
+          agreedChanges: beats.agreedChanges ?? [],
+          people: characters.map((c) => c.name),
+          leads: characters
+            .filter((c) => beats.featuredCharacters.some((n) => n === c.id || n === c.name || c.aliases.includes(n)))
+            .map((c) => c.name),
+        }).catch((err: unknown) => {
+          // An unreadable answer must not trap a finished chapter; budget, abort and network errors still propagate.
+          if (!(err instanceof Error) || !err.message.startsWith("Structured generation failed")) throw err;
+          const message = `第 ${chapterNumber} 章的事实核对没能完成，请自己留意人物、物品和时间`;
+          state.warnings.push(message);
+          emit({ type: "warning", chapterNumber, message });
+          return [] as FactConflict[];
+        }),
+      ]);
+      if (extracted.reasoning) await repo.writeReasoningLog(`archivist-ch-${chapterNumber}`, extracted.reasoning);
+      const kept = new Set(state.kept.map((k) => k.id));
+      state.diff = extracted.diff;
+      state.conflicts = [
+        ...findLedgerConflicts({ chapterNumber, diff: extracted.diff, characters, worldLedger }),
+        ...claimed,
+      ].filter((c) => !kept.has(c.id));
+      await save();
+    }
+
+    if (state.conflicts.length > 0 && !state.decisions && params.autoFix) {
+      if (state.repairs === 0) state.decisions = state.conflicts.map(() => "fix");
+      else {
+        state.warnings.push(...state.conflicts.map((c) => `第 ${chapterNumber} 章和已写的事实可能冲突：${c.problem}`));
+        state.conflicts = [];
+        await save();
+      }
+    }
+    if (state.conflicts.length === 0) {
+      return {
+        body: state.body,
+        diff: dropOverruledRecords(state.diff, state.kept, chapterNumber),
+        warnings: state.warnings,
+      };
+    }
+    if (!state.decisions) {
+      emit({ type: "awaiting_pick", chapterNumber, kind: "facts", count: state.conflicts.length });
+      return null;
+    }
+
+    const toFix = state.conflicts.filter((_, i) => state.decisions![i] === "fix");
+    const toKeep = state.conflicts.flatMap((c, i) => {
+      if (state.decisions![i] === "fix") return [];
+      return [state.decisions![i] === "keep" ? c : { ...c, source: undefined }];
+    });
+    if (toFix.length > 0) {
+      state.body = await repairFactConflicts({ gateway, chapterNumber, body: state.body, conflicts: toFix });
+      state.repairs += 1;
+      // The words changed, so what they say has to be read again.
+      delete state.diff;
+    }
+    state.kept.push(...toKeep);
+    state.conflicts = [];
+    delete state.decisions;
+    await save();
+  }
+}

@@ -15,6 +15,7 @@ import { normalizeInventoryName } from "../quality/text-utils.js";
 import { refreshCharactersActivityStates } from "./memory-selector.js";
 import { applyLedgerDeltas, parseChineseOrArabicNumber } from "./numeric-ledger.js";
 import { mergeReaderPromises } from "./reader-promises.js";
+import { dropPassedOnProps, reconcileProps } from "./prop-ledger.js";
 import { createEmptyWorldLedger, mergeWorldLedgerUpdate } from "./world-ledger.js";
 
 export interface MergeStateInput {
@@ -385,6 +386,16 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     if (upd.faction?.trim()) target.faction = upd.faction.trim();
     if (upd.location) target.location = upd.location;
     if (upd.currentGoal) target.currentGoal = upd.currentGoal;
+    if (upd.inner?.trim()) target.inner = upd.inner.trim();
+    if (upd.growth) {
+      const { cause, change, personalityNow, speechNow } = upd.growth;
+      target.growth = [...(target.growth ?? []), { chapter: input.chapterNumber, cause, change }].slice(-20);
+      if (personalityNow?.trim()) target.personalityCore = personalityNow.trim();
+      if (speechNow?.trim()) target.speechStyle = speechNow.trim();
+    }
+    if (upd.coreFactsRemove?.length) {
+      target.coreFacts = (target.coreFacts ?? []).filter((f) => !upd.coreFactsRemove!.includes(f));
+    }
     const archived = [...(target.archivedItems ?? [])];
     if (upd.inventoryRemove.length > 0) {
       const kept: string[] = [];
@@ -750,6 +761,16 @@ export function mergeChapterStateDiff(input: MergeStateInput): MergeStateOutput 
     );
     baseLedger.resources = ledgerApplied.resources;
     warnings.push(...ledgerApplied.warnings);
+  }
+  if (input.diff.propReports && input.diff.propReports.length > 0) {
+    const reconciled = reconcileProps(
+      baseLedger.props ?? [],
+      input.diff.propReports,
+      input.chapterNumber,
+    );
+    baseLedger.props = reconciled.props;
+    dropPassedOnProps(nextCharacters, reconciled.props);
+    warnings.push(...reconciled.warnings);
   }
 
   // Update canonical hard facts ledger (with TTL auto-expiration & duplicate metric superseding)

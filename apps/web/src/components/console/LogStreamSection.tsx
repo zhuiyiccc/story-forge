@@ -6,6 +6,7 @@ import { renderEventSummary } from "./eventSummary";
 export interface LogStreamSectionProps {
   events: StreamBufferedEvent[];
   warnings: string[];
+  picking?: boolean;
   feedEndRef: RefObject<HTMLDivElement | null>;
   onJumpToChapter: (num: number) => void;
 }
@@ -13,6 +14,7 @@ export interface LogStreamSectionProps {
 export function LogStreamSection({
   events,
   warnings,
+  picking,
   feedEndRef,
   onJumpToChapter,
 }: LogStreamSectionProps) {
@@ -23,16 +25,18 @@ export function LogStreamSection({
         className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-950 text-stone-200 shadow-xs"
       >
         <div className="flex items-center justify-between border-b border-stone-800 px-4 py-2.5 text-xs">
-          <span className="font-mono font-semibold text-stone-300">实时引擎事件流（SSE）</span>
+          <span className="font-mono font-semibold text-stone-300">{picking ? "运行记录" : "实时引擎事件流（SSE）"}</span>
           <span className="tabular-nums text-stone-400">{events.length} 条记录</span>
         </div>
 
-        <div className="h-[420px] overflow-y-auto p-4 font-mono text-xs leading-6">
+        <div className={`${picking && events.length === 0 ? "h-28" : "h-[420px]"} overflow-y-auto p-4 font-mono text-xs leading-6`}>
           {events.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-stone-500">
               <CheckCircle2 className="mb-2 h-7 w-7 text-stone-600" />
               <p>
-                点击上方「开始自动生成」，每个阶段的细纲、Linter、Critic、精修与缓存命中将实时推送到这里。
+                {picking
+                  ? "开始写以后，每一步的进展会显示在这里。"
+                  : "点击上方「开始自动生成」，每个阶段的细纲、Linter、Critic、精修与缓存命中将实时推送到这里。"}
               </p>
             </div>
           ) : (

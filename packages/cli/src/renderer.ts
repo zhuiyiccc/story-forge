@@ -167,6 +167,15 @@ export function createCliEventRenderer(
           ),
         );
         break;
+      case "awaiting_pick": {
+        const what = {
+          directions: `想好了 ${event.count} 个走向，等你挑`,
+          drafts: `写好了 ${event.count} 稿，等你挑`,
+          facts: `有 ${event.count} 处和已写的事实对不上，等你决定`,
+        }[event.kind];
+        log(pc.bold(pc.yellow(`⏸ 第 ${event.chapterNumber} 章${what}。`)));
+        break;
+      }
       case "outline_awaiting_approval":
         log(
           pc.bold(

@@ -18,11 +18,18 @@ const ContextComposerPanel = lazy(() =>
 );
 import { STAGES } from "./console/eventSummary";
 import { LiveStreamPreviewCard } from "./console/LiveStreamPreviewCard";
+import { DirectionPickCard } from "./console/DirectionPickCard";
+import { DraftPickCard } from "./console/DraftPickCard";
+import { FactConflictCard } from "./console/FactConflictCard";
+import { PickSteps } from "./console/PickSteps";
 import { OutlineGateEditorCard } from "./console/OutlineGateEditorCard";
 import { DirectorNotesPanel } from "./console/DirectorNotesPanel";
 import { LogStreamSection } from "./console/LogStreamSection";
 import type {
   AutonomyMode,
+  DraftWorkflow,
+  PendingPickData,
+  PickAnswerData,
   ChapterBeatsData,
   DirectorNoteItem,
   JobSnapshot,
@@ -108,6 +115,10 @@ export function RunConsoleView({
   const [keyChapterUpgrade, setKeyChapterUpgrade] = useState<KeyChapterWriterUpgrade>(
     overview.config.style.craft?.keyChapterWriterUpgrade ?? "explicit_route",
   );
+  const [draftWorkflow, setDraftWorkflow] = useState<DraftWorkflow>(
+    overview.config.style.craft?.draftWorkflow ?? "classic",
+  );
+  const [pendingPick, setPendingPick] = useState<PendingPickData | null>(null);
   const [savingMode, setSavingMode] = useState(false);
   const [reshapingStyleGuide, setReshapingStyleGuide] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -133,6 +144,9 @@ export function RunConsoleView({
   const isRunning = job?.status === "running";
   const remaining = Math.max(0, overview.config.targetTotalChapters - overview.runState.completedChapters);
   const nextChapterNum = overview.runState.completedChapters + 1;
+  const picking = draftWorkflow === "pick";
+  // The author decides at every step, so a run never goes further than the next choice.
+  const byHand = picking && autonomyMode !== "full_auto";
   const currentVolNum = Math.floor((nextChapterNum - 1) / overview.config.chaptersPerVolume) + 1;
 
   useEffect(() => {
@@ -140,12 +154,14 @@ export function RunConsoleView({
     setAutonomyMode(overview.config.style.craft?.autonomyMode ?? "director_key_chapters");
     setOutlinerBakeoff(overview.config.style.craft?.outlinerBakeoff ?? "key_chapters");
     setKeyChapterUpgrade(overview.config.style.craft?.keyChapterWriterUpgrade ?? "explicit_route");
+    setDraftWorkflow(overview.config.style.craft?.draftWorkflow ?? "classic");
   }, [
     slug,
     overview.config.style.narrativeMode,
     overview.config.style.craft?.autonomyMode,
     overview.config.style.craft?.outlinerBakeoff,
     overview.config.style.craft?.keyChapterWriterUpgrade,
+    overview.config.style.craft?.draftWorkflow,
   ]);
 
   useEffect(() => {
@@ -177,6 +193,32 @@ export function RunConsoleView({
       .then((res) => setPendingBeats(res.beats))
       .catch(() => setPendingBeats(null));
   }, [slug, overview.pendingOutlineChapter, overview.runState.currentStage]);
+
+  const savedWorkflow = overview.config.style.craft?.draftWorkflow;
+  useEffect(() => {
+    if (savedWorkflow !== "pick" || isRunning) {
+      setPendingPick(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getPendingPick(slug)
+      .then((res) => {
+        if (!cancelled) setPendingPick(res.pick);
+      })
+      .catch((err) => {
+        if (!cancelled) setNotice(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    slug,
+    savedWorkflow,
+    isRunning,
+    overview.runState.currentChapter,
+    overview.runState.currentStage,
+  ]);
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -230,7 +272,10 @@ export function RunConsoleView({
     autonomyMode?: AutonomyMode;
     outlinerBakeoff?: OutlinerBakeoffMode;
     keyChapterWriterUpgrade?: KeyChapterWriterUpgrade;
+    draftWorkflow?: DraftWorkflow;
   }) => {
+    const prevWorkflow = draftWorkflow;
+    if (patch.draftWorkflow) setDraftWorkflow(patch.draftWorkflow);
     const prevAutonomy = autonomyMode;
     const prevBakeoff = outlinerBakeoff;
     const prevUpgrade = keyChapterUpgrade;
@@ -247,6 +292,7 @@ export function RunConsoleView({
       setAutonomyMode(prevAutonomy);
       setOutlinerBakeoff(prevBakeoff);
       setKeyChapterUpgrade(prevUpgrade);
+      setDraftWorkflow(prevWorkflow);
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingMode(false);
@@ -309,8 +355,8 @@ export function RunConsoleView({
     setNotice(null);
     try {
       await api.startRun(slug, {
-        chapters: chaptersToRun,
-        resume,
+        chapters: byHand ? 1 : chaptersToRun,
+        resume: picking || resume,
         maxBudgetUsd,
       });
       onRefreshOverview();
@@ -386,6 +432,31 @@ export function RunConsoleView({
     }
   };
 
+  const handleAnswerPick = async (answer: PickAnswerData) => {
+    if (!pendingPick) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api.answerPick(slug, pendingPick.chapterNumber, answer);
+      setPendingPick(null);
+      // Once a chapter is settled, carry on to the next one's directions.
+      const settles = answer.kind === "drafts" || answer.kind === "facts";
+      await api.startRun(slug, { chapters: settles && remaining > 1 ? 2 : 1, resume: true, maxBudgetUsd });
+      setNotice(
+        answer.kind === "redo"
+          ? "正在换一批。"
+          : answer.kind === "directions"
+            ? "正在按你选的走向写。"
+            : "正在核对事实，没问题就归档。",
+      );
+      onRefreshOverview();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleStop = async () => {
     setBusy(true);
     try {
@@ -406,8 +477,21 @@ export function RunConsoleView({
           slug={slug}
           onOpenBible={onOpenBible}
           onOpenMemory={onOpenMemory}
-          onPlanFirstChapter={!pendingBeats && remaining > 0 ? () => void handlePlanOutlineOnly() : undefined}
+          onPlanFirstChapter={
+            !picking && !pendingBeats && remaining > 0 ? () => void handlePlanOutlineOnly() : undefined
+          }
         />
+      )}
+
+      {/* Whatever waits for the author comes first */}
+      {pendingPick?.kind === "directions" && !isRunning && (
+        <DirectionPickCard pick={pendingPick} busy={busy} onAnswer={(a) => void handleAnswerPick(a)} />
+      )}
+      {pendingPick?.kind === "drafts" && !isRunning && (
+        <DraftPickCard pick={pendingPick} busy={busy} onAnswer={(a) => void handleAnswerPick(a)} />
+      )}
+      {pendingPick?.kind === "facts" && !isRunning && (
+        <FactConflictCard pick={pendingPick} busy={busy} onAnswer={(a) => void handleAnswerPick(a)} />
       )}
 
       {/* Control Card */}
@@ -419,10 +503,13 @@ export function RunConsoleView({
             </div>
             <div>
               <h2 className="reader-serif text-base font-bold text-stone-900 sm:text-lg">
-                全自动创作控制台
+                {picking ? "边写边选" : "全自动创作控制台"}
               </h2>
               <p className="text-xs text-stone-500">
-                后台持久化运行，手机锁屏与切换页面均不断线 · 已规划 {overview.bookOutline.volumes.length} 卷（
+                {byHand
+                  ? "每章先挑走向，再挑稿，对完账才归档"
+                  : "后台持久化运行，手机锁屏与切换页面均不断线"}{" "}
+                · 已规划 {overview.bookOutline.volumes.length} 卷（
                 {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}）
               </p>
             </div>
@@ -601,6 +688,7 @@ export function RunConsoleView({
         )}
 
         <div className="mt-4 flex flex-wrap items-end gap-4">
+          {!byHand && (
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">本次连续生成章数</label>
             <div className="flex items-center gap-1.5">
@@ -630,6 +718,7 @@ export function RunConsoleView({
               />
             </div>
           </div>
+          )}
 
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">预算上限 (USD)</label>
@@ -644,6 +733,7 @@ export function RunConsoleView({
             />
           </div>
 
+          {!picking && (
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">创作与审校模式</label>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -673,7 +763,9 @@ export function RunConsoleView({
               </button>
             </div>
           </div>
+          )}
 
+          {!picking && (
           <label className="inline-flex items-center gap-1.5 pb-2 text-xs text-stone-700">
             <input
               type="checkbox"
@@ -683,6 +775,7 @@ export function RunConsoleView({
             />
             断点续跑（--resume）
           </label>
+          )}
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button
@@ -710,6 +803,7 @@ export function RunConsoleView({
               </button>
             ) : (
               <>
+                {!picking && (
                 <button
                   type="button"
                   disabled={busy || remaining === 0}
@@ -720,6 +814,8 @@ export function RunConsoleView({
                   <ClipboardList className="h-4 w-4" />
                   先规划细纲
                 </button>
+                )}
+                {!pendingPick && (
                 <button
                   type="button"
                   disabled={busy || remaining === 0}
@@ -727,8 +823,13 @@ export function RunConsoleView({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-medium text-white shadow-xs hover:bg-stone-800 disabled:opacity-40"
                 >
                   <Play className="h-4 w-4" />
-                  {remaining === 0 ? "全书已完结" : `开始自动生成 (${Math.min(chaptersToRun, remaining)} 章)`}
+                  {remaining === 0
+                    ? "全书已完结"
+                    : byHand
+                      ? `写第 ${nextChapterNum} 章`
+                      : `开始自动生成 (${Math.min(chaptersToRun, remaining)} 章)`}
                 </button>
+                )}
               </>
             )}
           </div>
@@ -741,6 +842,37 @@ export function RunConsoleView({
               <Sparkles className="h-3.5 w-3.5 text-amber-600" />
               写作控制与增强
             </span>
+            <label className="inline-flex items-center gap-1.5 text-stone-600">
+              <span>写法</span>
+              <select
+                aria-label="写法"
+                value={draftWorkflow}
+                disabled={isRunning || savingMode}
+                onChange={(e) =>
+                  void handleChangeCraftStrategy({ draftWorkflow: e.target.value as DraftWorkflow })
+                }
+                className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800 disabled:opacity-50"
+              >
+                <option value="classic">写一稿，审校后修改</option>
+                <option value="pick">边写边选：挑走向，再挑稿</option>
+              </select>
+            </label>
+            {picking ? (
+              <label className="inline-flex items-center gap-1.5 text-stone-600">
+                <span>谁来挑</span>
+                <select
+                  aria-label="谁来挑"
+                  value={byHand ? "director_every_chapter" : "full_auto"}
+                  disabled={isRunning || savingMode}
+                  onChange={(e) => void handleChangeCraftStrategy({ autonomyMode: e.target.value as AutonomyMode })}
+                  className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs font-medium text-stone-800 disabled:opacity-50"
+                >
+                  <option value="director_every_chapter">我来挑</option>
+                  <option value="full_auto">自动挑，一直写下去</option>
+                </select>
+              </label>
+            ) : (
+              <>
             <label className="inline-flex items-center gap-1.5 text-stone-600">
               <span>自动驾驶分级</span>
               <select
@@ -777,6 +909,8 @@ export function RunConsoleView({
                 <option value="off">关闭</option>
               </select>
             </label>
+              </>
+            )}
             <label className="inline-flex items-center gap-1.5 text-stone-600">
               <span>关键章执笔路由</span>
               <select
@@ -811,6 +945,9 @@ export function RunConsoleView({
         </div>
 
         {/* Stage Pipeline Strip */}
+        {picking ? (
+          <PickSteps waiting={pendingPick?.kind} runningStage={isRunning ? activeStage : undefined} />
+        ) : (
         <div className="mt-5 grid grid-cols-4 gap-1.5 sm:grid-cols-8">
           {STAGES.map((st, idx) => {
             const active = isRunning && activeStage === st;
@@ -835,6 +972,7 @@ export function RunConsoleView({
             );
           })}
         </div>
+        )}
       </section>
 
       {/* Transparent AI Context Composer Workbench */}
@@ -858,7 +996,7 @@ export function RunConsoleView({
       <ConnectedLiveStreamPreviewSection propPreview={livePreview} />
 
       {/* Pending Outline-Gate Editor (Two-Stage Co-Creation) */}
-      {pendingBeats && !isRunning && (
+      {pendingBeats && !picking && !isRunning && (
         <OutlineGateEditorCard
           pendingBeats={pendingBeats}
           savingBeats={savingBeats}
@@ -869,6 +1007,7 @@ export function RunConsoleView({
 
       {/* Layered Director Notes Panel */}
       <DirectorNotesPanel
+        picking={picking}
         notes={notes}
         noteScope={noteScope}
         noteContent={noteContent}
@@ -883,6 +1022,7 @@ export function RunConsoleView({
 
       {/* Real-time SSE Log Stream & Historical Warnings */}
       <LogStreamSection
+        picking={picking}
         events={events}
         warnings={overview.warnings}
         feedEndRef={feedEndRef}

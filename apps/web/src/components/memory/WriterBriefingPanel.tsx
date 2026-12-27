@@ -129,6 +129,7 @@ export function WriterBriefingPanel({
   const factions = ledger?.factions ?? [];
   const regions = ledger?.regions ?? [];
   const resources = ledger?.resources ?? [];
+  const props = ledger?.props ?? [];
   const activeReaderPromises = useMemo(
     () => (ledger?.readerPromises ?? []).filter((p) => p.status === "active"),
     [ledger?.readerPromises],
@@ -763,6 +764,27 @@ export function WriterBriefingPanel({
                   </div>
                 );
               })}
+            </div>
+          )}
+          {props.length > 0 && (
+            <div className="mt-5">
+              <h3 className="text-sm font-bold text-stone-900">道具台账</h3>
+              <p className="mt-0.5 text-[11px] text-stone-500">数得清的东西在谁手里，写稿和对账都以这里为准。</p>
+              <ul className="mt-2 divide-y divide-stone-100 text-xs">
+                {props.map((p) => (
+                  <li key={p.item} className="py-2">
+                    <span className="font-semibold text-stone-900">{p.item}</span>
+                    {p.holdings.map((h) => (
+                      <span key={h.place} className="mt-0.5 flex justify-between gap-3 text-stone-700">
+                        <span>{h.place}</span>
+                        <span className="tabular-nums">
+                          {h.count} {p.unit}
+                        </span>
+                      </span>
+                    ))}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </section>

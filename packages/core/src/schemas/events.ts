@@ -2,6 +2,8 @@ import type { AgentRole } from "./config.js";
 import type { CriticReview, StyleLintReport } from "./quality.js";
 import type { RunStage, UsageStats } from "./run-state.js";
 
+export type PickKind = "directions" | "drafts" | "facts";
+
 export type EngineEvent =
   | { type: "init_started"; title: string; genre: string }
   | { type: "init_completed"; title: string; volumes: number; characters: number }
@@ -66,6 +68,12 @@ export type EngineEvent =
       chapterNumber: number;
       title: string;
       reason?: string;
+    }
+  | {
+      type: "awaiting_pick";
+      chapterNumber: number;
+      kind: PickKind;
+      count: number;
     }
   | {
       type: "chapter_revised";

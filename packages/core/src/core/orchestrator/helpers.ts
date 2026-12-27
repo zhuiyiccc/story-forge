@@ -6,6 +6,7 @@ import {
   type CriticReview,
   type EngineEventListener,
   type ForeshadowingItem,
+  type PickKind,
   type RunStage,
   type StyleLintReport,
 } from "../../schemas/index.js";
@@ -31,6 +32,8 @@ export interface RunSummary {
   totalCompletedChapters: number;
   stoppedEarly?: boolean;
   pausedAfterOutline?: boolean;
+  /** What the author has to decide about `plannedChapter` before it can go on */
+  awaitingPick?: PickKind;
   plannedChapter?: number;
   pauseReason?: string;
 }

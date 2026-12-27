@@ -168,8 +168,20 @@ export const VolumeOutlineSchema = z.object({
         resolutionType: ResolutionTypeSchema.optional(),
       }),
     )
-    .min(1),
+    // Empty in the pick workflow, where each chapter's course is chosen when it is written
+    .default([]),
 });
+
+/** The classic workflow plans every chapter of a volume up front. */
+export const requireChapterSketches = (
+  outline: { chapterSketches: unknown[] },
+  ctx: z.RefinementCtx,
+  path: PropertyKey[] = [],
+) => {
+  if (outline.chapterSketches.length === 0) {
+    ctx.addIssue({ code: "custom", path: [...path, "chapterSketches"], message: "chapterSketches 不能为空" });
+  }
+};
 
 export const ChapterAngleOptionSchema = z.object({
   angleName: z.string().min(1),
@@ -259,6 +271,10 @@ export const ChapterBeatsSchema = z.object({
   midChapterTurn: z.string().optional(),
   payoffPoint: z.string().optional(),
   chapterHook: z.string().optional(),
+  /** What happens out of the protagonist's sight, for later chapters to pick up */
+  offstage: z.string().optional(),
+  /** Fact changes the author approved by choosing this direction */
+  agreedChanges: z.array(z.string()).optional(),
   chapterContract: ChapterStateContractSchema.optional(),
   forbiddenClosingMotifs: z.array(z.string()).default([]),
   featuredCharacters: z.array(z.string().min(1)).min(1),
@@ -267,7 +283,10 @@ export const ChapterBeatsSchema = z.object({
   propTracks: z.array(PropTrackSchema).optional(),
   /** Contradictions still reported after the repair pass; the Writer is told how to resolve them */
   unresolvedConflicts: z.array(OutlineConflictSchema).optional(),
-  beats: z.array(ChapterBeatSchema).min(2).max(6),
+  beats: z
+    .array(ChapterBeatSchema)
+    .min(2)
+    .max(6, "节拍超过 6 拍上限，请合并相邻的次要节拍，并保留最后一拍的章末钩子"),
   contextGrounding: z.array(z.string().min(1)).optional(),
   doNotRecap: z.array(z.string().min(1)).default([]),
   secretsDoNotRevealYet: z.array(z.string()).default([]),

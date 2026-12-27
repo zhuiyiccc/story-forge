@@ -153,6 +153,16 @@ describe("outline consistency check", () => {
     expect(ChapterBeatsSchema.parse(saved).unresolvedConflicts).toEqual([conflict]);
   });
 
+  it("asks the Outliner to merge beats when it exceeds the limit", async () => {
+    const base = beats([]);
+    const long = { ...base, beats: Array.from({ length: 7 }, (_, i) => ({ ...base.beats[0], order: i + 1 })) };
+    const { calls, result } = run({ outline: [long, base], check: [{ conflicts: [] }] });
+    expect((await result).beats.beats).toHaveLength(2);
+    expect(calls[0]?.messages.at(-1)?.content).toContain("绝不超过 6 拍");
+    expect(calls[1]?.label).toBe("outliner:ch-1:semantic-repair-1");
+    expect(calls[1]?.messages.at(-1)?.content).toContain("请合并相邻的次要节拍");
+  });
+
   it("continues when the check answers off-format, but propagates gateway failures", async () => {
     const offFormat = run({ outline: [beats([good])], check: [{ ok: true }, { ok: true }] });
     expect(ChapterBeatsSchema.safeParse((await offFormat.result).beats).success).toBe(true);

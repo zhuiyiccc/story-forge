@@ -64,6 +64,9 @@ export async function runExtractAndCommitStage(params: {
   lineEditorDecision: ChapterReviewLog["lineEditorDecision"];
   wordCountBeforePolish: number;
   chapterWarnings: string[];
+  draftPick?: ChapterReviewLog["draftPick"];
+  /** Already read out of the final text by the fact check */
+  stateDiff?: StateExtractionDiff;
 }): Promise<void> {
   const {
     repo,
@@ -100,7 +103,9 @@ export async function runExtractAndCommitStage(params: {
   // 7. EXTRACT incremental state diff
   let stateDiff: StateExtractionDiff;
   const cachedDiff = await repo.readTempFile(chapterNumber, "diff.json");
-  if (cachedDiff && minStageOrder > STAGE_ORDER.EXTRACT) {
+  if (params.stateDiff) {
+    stateDiff = params.stateDiff;
+  } else if (cachedDiff && minStageOrder > STAGE_ORDER.EXTRACT) {
     stateDiff = StateExtractionDiffSchema.parse(JSON.parse(cachedDiff));
   } else {
     await persistStage(chapterNumber, "EXTRACT", completedChapters);
@@ -153,6 +158,7 @@ export async function runExtractAndCommitStage(params: {
             ...worldLedger,
             resources: snapLedger?.resources ?? worldLedger.resources,
             readerPromises: snapLedger?.readerPromises ?? worldLedger.readerPromises,
+            props: snapLedger ? snapLedger.props : worldLedger.props,
           }
         : snapLedger;
 
@@ -218,6 +224,7 @@ export async function runExtractAndCommitStage(params: {
     wordCountBeforePolish,
     wordCountAfterPolish: finalWordCount,
     finalScore,
+    ...(params.draftPick ? { draftPick: params.draftPick } : {}),
     warnings: chapterWarnings,
     recordedAt: new Date().toISOString(),
   };

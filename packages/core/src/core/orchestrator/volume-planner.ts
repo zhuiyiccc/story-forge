@@ -187,6 +187,19 @@ export async function ensureVolumeOutline(
     });
   }
 
+  if (config.style.craft.draftWorkflow === "pick") {
+    const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
+    const openOutline: VolumeOutline = {
+      volumeNumber,
+      title: far?.title ?? `第 ${volumeNumber} 卷`,
+      mainConflict: far?.goal ?? bookOutline.endingAnchor,
+      milestones: [],
+      chapterSketches: [],
+    };
+    await repo.writeVolumeOutline(openOutline);
+    return openOutline;
+  }
+
   const startChapter = (volumeNumber - 1) * config.chaptersPerVolume + 1;
   const endChapter = Math.min(config.targetTotalChapters, volumeNumber * config.chaptersPerVolume);
 

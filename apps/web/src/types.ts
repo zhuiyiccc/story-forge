@@ -14,6 +14,7 @@ export type HookType =
   | "lingering_aftermath";
 export type OutlinerBakeoffMode = "off" | "key_chapters" | "always";
 export type KeyChapterWriterUpgrade = "off" | "explicit_route" | "auto_pro";
+export type DraftWorkflow = "classic" | "pick";
 export type AutonomyMode = "director_every_chapter" | "director_key_chapters" | "full_auto";
 export type ReaderPromiseCategory =
   | "mystery"
@@ -26,7 +27,44 @@ export interface CraftStrategyConfigData {
   autonomyMode?: AutonomyMode;
   outlinerBakeoff: OutlinerBakeoffMode;
   keyChapterWriterUpgrade: KeyChapterWriterUpgrade;
+  draftWorkflow?: DraftWorkflow;
 }
+
+export type PendingPickData = { chapterNumber: number } & (
+  | {
+      kind: "directions";
+      directions: Array<{
+        title: string;
+        summary: string;
+        offstage: string;
+        offPlan: boolean;
+        changes: string[];
+        notes: string[];
+      }>;
+      farPoints?: {
+        reason: string;
+        currentEnding: string;
+        ending: string;
+        volumes: Array<{ volumeNumber: number; goal: string; climax: string; keyTurningPoint: string }>;
+      };
+    }
+  | {
+      kind: "drafts";
+      title: string;
+      candidates: Array<{ index: number; body: string; words: number; notes: string[] }>;
+    }
+  | {
+      kind: "facts";
+      title: string;
+      conflicts: Array<{ id: string; quote: string; record: string; problem: string }>;
+    }
+);
+
+export type PickAnswerData =
+  | { kind: "directions"; indexes: number[]; note: string; acceptFarPoints: boolean }
+  | { kind: "drafts"; index: number }
+  | { kind: "facts"; decisions: Array<"fix" | "keep" | "ignore"> }
+  | { kind: "redo"; what: "directions" | "drafts" };
 
 export interface ReaderPromiseItemData {
   id: string;
@@ -140,6 +178,12 @@ export interface WorldLedgerData {
   regions: WorldRegionItem[];
   resources?: NumericResourceEntryItem[];
   readerPromises?: ReaderPromiseItemData[];
+  props?: Array<{
+    item: string;
+    unit: string;
+    holdings: Array<{ place: string; count: number }>;
+    updatedAtChapter: number;
+  }>;
   updatedAtVolume: number;
 }
 
@@ -252,6 +296,9 @@ export interface ChapterBeatsData {
   midChapterTurn?: string;
   payoffPoint?: string;
   chapterHook?: string;
+  offstage?: string;
+  agreedChanges?: string[];
+  contextGrounding?: string[];
   forbiddenClosingMotifs?: string[];
   featuredCharacters: string[];
   beats: ChapterBeatItem[];
@@ -644,6 +691,8 @@ export interface ChapterDetail {
     wordCountBeforePolish: number;
     wordCountAfterPolish: number;
     finalScore: number;
+    /** Set when the chapter was chosen from several drafts; no critic ran on it */
+    draftPick?: { by: "user" | "code"; index: number; candidates: number };
     warnings: string[];
     criticReview: {
       pass: boolean;
@@ -794,6 +843,10 @@ export interface CharacterItem {
   speechStyle: string;
   voiceSamples: string[];
   currentGoal: string;
+  /** What they fear, misread or hide right now */
+  inner?: string;
+  /** Which event changed them, and how */
+  growth?: Array<{ chapter: number; cause: string; change: string }>;
   inventory: string[];
   archivedItems?: string[];
   coreFacts?: string[];

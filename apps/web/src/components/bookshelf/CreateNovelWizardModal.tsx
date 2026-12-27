@@ -170,6 +170,7 @@ export function CreateNovelWizardModal({
   const [volumeClosingWindow, setVolumeClosingWindow] = useState(1);
   const [openEnding, setOpenEnding] = useState(false);
   const [pov, setPov] = useState<"third_limited" | "first_person">("third_limited");
+  const [draftWorkflow, setDraftWorkflow] = useState<"classic" | "pick">("classic");
   const [narrativeMode, setNarrativeMode] = useState<NarrativeMode>("engaging_plot");
   const [step1PreferredMode, setStep1PreferredMode] = useState<NarrativeMode | "auto">("auto");
   const [maxBudgetUsd, setMaxBudgetUsd] = useState(5);
@@ -332,6 +333,7 @@ export function CreateNovelWizardModal({
         volumeClosingWindow,
         openEnding,
         pov,
+        draftWorkflow,
         narrativeMode,
         selectedProposal: editedProposal
           ? (() => {
@@ -1110,6 +1112,19 @@ export function CreateNovelWizardModal({
                     第一人称
                   </label>
                 </div>
+
+                <label className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-stone-600">写法：</span>
+                  <select
+                    aria-label="写法"
+                    value={draftWorkflow}
+                    onChange={(e) => setDraftWorkflow(e.target.value as "classic" | "pick")}
+                    className="rounded-lg border border-stone-300 bg-white px-2 py-1"
+                  >
+                    <option value="classic">先排好大纲，自动写</option>
+                    <option value="pick">边写边选：挑走向，再挑稿</option>
+                  </select>
+                </label>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-xs font-medium text-stone-600">连载模式：</span>

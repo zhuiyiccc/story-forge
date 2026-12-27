@@ -230,6 +230,16 @@ describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
     expect(lockedTermSet.has("万死归一")).toBe(true);
     expect(lockedTermSet.has("灭世者")).toBe(true);
 
+    // Regression: scare quotes around everyday words locked "处理" for the whole book
+    const withScareQuotes = extractLockedFutureSpoilerTerms({
+      bookOutline: { ...SAMPLE_BOOK_OUTLINE, endingAnchor: "必须先“处理”掉“灭世者”的碎片，否则“门不开”。" },
+      volumeOutline: SAMPLE_VOLUME_OUTLINE,
+      chapterNumber: 2,
+    }).map((t) => t.term);
+    expect(withScareQuotes).toContain("灭世者");
+    expect(withScareQuotes).not.toContain("处理");
+    expect(withScareQuotes).not.toContain("门不开");
+
     const leakyBeats = makeBaseBeats({
       chapterHook: "陆沉翻过铁片背面，看见一行歪扭刻字：“陨星谷，九印归墟。”",
     });
@@ -355,6 +365,17 @@ describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
       chapterNumber: 2,
     });
     expect(causalErrors.some((e) => e.includes("章内因果契约冲突"))).toBe(true);
+
+    // Regression: surviving with an unchanged mark count was rejected as "grew without dying"
+    for (const chapterHook of ["他重伤但未死，烙印保持五道。", "这回他没死，烙印没有增加。", "他没死，手臂上三道烙印还在发烫。"]) {
+      expect(
+        validateChapterContractGate({
+          beats: makeBaseBeats({ chapterNumber: 2, chapterHook }),
+          volumeOutline: SAMPLE_VOLUME_OUTLINE,
+          chapterNumber: 2,
+        }),
+      ).toEqual([]);
+    }
 
     const draftCausalIssues = checkDraftContractConsistency({
       body: "这回他没死，可手臂上的暗红纹路却凭空多出一道，变成三道。",

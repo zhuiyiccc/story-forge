@@ -497,4 +497,45 @@ describe("Concurrency locks, entity-level chat proposals & safe LAN rebinding", 
       await controller.shutdown();
     }
   });
+
+  it("serves waiting drafts and records one pick", async () => {
+    const novelsRootDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-pick-"));
+    tempDirs.push(novelsRootDir);
+    const repo = await seedNovel(novelsRootDir, "pick-demo");
+    const config = await repo.readConfig();
+    config.style.craft.draftWorkflow = "pick";
+    config.style.craft.draftCandidates = 2;
+    await repo.writeConfig(config);
+    const app = createServerApp({ novelsRootDir, env: {} });
+    const drafts = async () =>
+      ((await (await app.request("/api/novels/pick-demo/pick")).json()) as {
+        pick: { candidates: unknown[] } | null;
+      }).pick;
+    const pick = async (index: number | string, kind = "drafts") =>
+      (
+        await app.request("/api/novels/pick-demo/pick", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chapterNumber: 1, answer: { kind, index } }),
+        })
+      ).status;
+
+    expect(await drafts()).toBeNull();
+    expect(await pick(1)).toBe(409);
+    await repo.writeRunState({ ...(await repo.readRunState()), currentStage: "DRAFT" });
+    for (const index of [1, 2]) {
+      await repo.writeTempFile(
+        1,
+        `candidate-${index}.json`,
+        JSON.stringify({ index, angle: 0, body: "正文", words: 2, notes: [] }),
+      );
+    }
+    expect((await drafts())?.candidates).toHaveLength(2);
+    expect(await pick("2")).toBe(400);
+    expect(await pick(2, "directions")).toBe(409);
+    expect(await pick(3)).toBe(409);
+    expect(await pick(2)).toBe(200);
+    expect(await drafts()).toBeNull();
+    expect(await pick(1)).toBe(409);
+  });
 });

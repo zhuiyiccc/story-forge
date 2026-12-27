@@ -641,6 +641,7 @@ export function buildPacingAndContinuityDirectives(input: PacingRegulationInput)
 
   // 4. Mid-chapter escalation & role mode delta
   directives.push(
+    "【节拍数量】beats 共 3–6 拍，绝不超过 6 拍；内容多就合并次要节拍。",
     "【中段推进】须填写 midChapterTurn（中段碰撞或突破）与 payoffPoint，保持单章叙事连贯、换场交代过渡。",
     formatNarrativeModeRoleDirective(mode, "outliner"),
   );

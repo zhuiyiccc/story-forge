@@ -207,6 +207,16 @@ export const ChapterReviewLogSchema = z.object({
   wordCountBeforePolish: z.number().int().nonnegative(),
   wordCountAfterPolish: z.number().int().nonnegative(),
   finalScore: z.number(),
+  /** Set when the chapter was chosen from several drafts */
+  draftPick: z
+    .object({
+      by: z.enum(["user", "code"]),
+      index: z.number().int().positive(),
+      candidates: z.number().int().positive(),
+      /** Which way into the chapter this draft took; the next chapters avoid it */
+      angle: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   warnings: z.array(z.string()).default([]),
   recordedAt: z.string(),
 });

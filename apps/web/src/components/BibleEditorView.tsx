@@ -25,6 +25,27 @@ import type {
   ProviderPreset,
 } from "../types";
 
+/** The pick workflow plans no chapters: a volume is only where it heads and where it turns. */
+function FarPoints({ volume }: { volume?: BiblePayload["bookOutline"]["volumes"][number] }) {
+  if (!volume) return null;
+  return (
+    <dl className="mt-3 space-y-2.5 text-sm leading-6 text-stone-800">
+      {(
+        [
+          ["目标", volume.goal],
+          ["高潮", volume.climax],
+          ["转折", volume.keyTurningPoint],
+        ] as const
+      ).map(([label, text]) => (
+        <div key={label}>
+          <dt className="text-xs font-medium text-stone-500">{label}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 interface BibleEditorViewProps {
   slug: string;
   onSaved: () => void;
@@ -100,6 +121,8 @@ export function BibleEditorView({
     (worldMd !== data.worldMarkdown ||
       styleMd !== data.styleGuideMarkdown ||
       configYaml !== data.configYaml);
+
+  const picking = data?.config.style?.craft?.draftWorkflow === "pick";
 
   useEffect(() => {
     onUnsavedChangesChange?.(isBibleDirty);
@@ -337,6 +360,12 @@ export function BibleEditorView({
             className="w-full rounded-xl border border-stone-200 bg-stone-50 p-4 font-mono text-sm leading-relaxed focus:border-stone-900 focus:bg-white focus:outline-none"
           />
         </div>
+      )}
+
+      {picking && (tab === "style" || tab === "styleRef") && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+          本书用的是「边写边选」，写稿时不看{tab === "style" ? "这份文风规范" : "样章"}，免得每章写得雷同。改回「写一稿，审校后修改」才会用到。
+        </p>
       )}
 
       {tab === "style" && (
@@ -796,7 +825,12 @@ export function BibleEditorView({
       {tab === "outlines" && (
         <div className="space-y-5">
           <section className="rounded-2xl border border-stone-200 bg-white p-5">
-            <h3 className="text-sm font-bold text-stone-900">L1 全书总纲与结局锚点</h3>
+            <h3 className="text-sm font-bold text-stone-900">{picking ? "全书大方向" : "L1 全书总纲与结局锚点"}</h3>
+            {picking && (
+              <p className="mt-1 text-xs text-stone-600">
+                只定远处，每章怎么走写到时再挑。每隔几章会问你一次这里要不要改。
+              </p>
+            )}
             <dl className="mt-3 space-y-2.5 text-sm">
               <div>
                 <dt className="text-xs font-medium text-stone-500">核心卖点</dt>
@@ -811,7 +845,7 @@ export function BibleEditorView({
                 <dd className="text-stone-800">{data.bookOutline.protagonistArc}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-stone-500">结局锚点</dt>
+                <dt className="text-xs font-medium text-stone-500">{picking ? "结局" : "结局锚点"}</dt>
                 <dd className="rounded-xl bg-amber-50 p-3 text-stone-800 ring-1 ring-amber-200/80">
                   {data.bookOutline.endingAnchor}
                 </dd>
@@ -823,10 +857,13 @@ export function BibleEditorView({
             <section key={vol.volumeNumber} className="rounded-2xl border border-stone-200 bg-white p-5">
               <div className="border-b border-stone-100 pb-3">
                 <h3 className="text-base font-bold text-stone-900">
-                  L2 第 {vol.volumeNumber} 卷：《{vol.title}》
+                  {picking ? "" : "L2 "}第 {vol.volumeNumber} 卷：《{vol.title}》
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-stone-600">{vol.mainConflict}</p>
               </div>
+              {picking ? (
+                <FarPoints volume={data.bookOutline.volumes.find((v) => v.volumeNumber === vol.volumeNumber)} />
+              ) : (
               <div className="mt-4 divide-y divide-stone-100">
                 {vol.chapterSketches.map((sk) => (
                   <div key={sk.chapterNumber} className="py-2.5 text-xs">
@@ -842,8 +879,21 @@ export function BibleEditorView({
                   </div>
                 ))}
               </div>
+              )}
             </section>
           ))}
+
+          {picking &&
+            data.bookOutline.volumes
+              .filter((v) => !data.volumes.some((x) => x.volumeNumber === v.volumeNumber))
+              .map((v) => (
+                <section key={v.volumeNumber} className="rounded-2xl border border-stone-200 bg-white p-5">
+                  <h3 className="text-base font-bold text-stone-900">
+                    第 {v.volumeNumber} 卷：《{v.title}》
+                  </h3>
+                  <FarPoints volume={v} />
+                </section>
+              ))}
         </div>
       )}
       <ModelSettingsModal

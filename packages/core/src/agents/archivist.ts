@@ -21,6 +21,7 @@ import {
   type VolumeClosingContext,
 } from "../core/closing-mode.js";
 import { formatResourceSnapshotLine } from "../core/numeric-ledger.js";
+import { formatProps } from "../core/prop-ledger.js";
 import { formatReaderPromisesForPrompt } from "../core/reader-promises.js";
 import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
 import {
@@ -30,7 +31,7 @@ import {
 } from "../core/memory-selector.js";
 import { ARCHIVIST_SYSTEM_PROMPT } from "../prompts/role-prompts.js";
 
-function buildStateDiffHint(currentVolumeNumber: number): string {
+function buildStateDiffHint(currentVolumeNumber: number, living = false): string {
   return `{
   "chapterSummary": {
     "summary": "150-300字紧凑客观剧情摘要",
@@ -48,7 +49,13 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "clashOutcome": "antagonist_won | stalemate | antagonist_defeated | antagonist_retired (仅当该反派/对手在本章发生正面交锋时填写：受挫退让填 antagonist_defeated；彻底出局/驱逐/收押/身死或永久退出主线舞台填 antagonist_retired)",
       "faction": "所属势力或阵营(仅变化或首次明确时填写，否则省略)",
       "location": "新地点(无变化可省略)",
-      "currentGoal": "新目标(无变化可省略)",
+      "currentGoal": "新目标(无变化可省略)",${
+        living
+          ? `
+      "inner": "这个人此刻怕什么、误会了什么、瞒着谁(没有就省略)",
+      "growth": { "cause": "本章发生的哪件事", "change": "让这个人变了什么", "personalityNow": "现在的性子", "speechNow": "说话方式也变了才填" },`
+          : ""
+      }
       "inventoryAdd": ["新获得的精炼实体道具短名(2-10字，仅限可携带实物；若已有带数量的道具/印记发生数量变化，如三道轮回烙印→四道轮回烙印，务必将最新数量条目写入此处以覆盖旧计数)"],
       "inventoryRemove": ["失去/交出/消耗/烧毁的物品名称(优先与已有物品列表同名)"],
       "knownFactsAdd": ["本章该角色亲眼/亲耳新得知的近期动态(精炼短句)"],
@@ -99,6 +106,9 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
       "reason": "仅当本章正文明确发生了该关键资源数量增减时填写；常规剧情无量化变动留空数组 []"
     }
   ],
+  "propReports": [
+    { "item": "可以数的关键道具，已登记的沿用原名", "unit": "枚", "holdings": [{ "place": "章末谁拿着或放在哪", "count": 1 }], "gained": 0, "lost": 0 }
+  ],
   "worldUpdates": {
     "currentStage": "仅当本章发生明显主舞台/地图切换时填写，否则省略",
     "protagonistTier": "仅当主角实力阶位/官方地位在本章明确晋升或变更时填写，否则省略",
@@ -121,6 +131,7 @@ function buildStateDiffHint(currentVolumeNumber: number): string {
     "majorEventNote": "若发生重大事件可记一句，否则省略"
   }
 }
+注：propReports 只报本章数量或去向有变化、或首次出现的关键道具，照正文如实写；holdings 列出章末全部存放处，gained 是本章从外面新得的总数，lost 是本章用掉、毁掉或流失的总数，换人保管两者都不算。
 注：只有关乎全书长程核心铁律/主角身世/世界底层规则的硬事实才将 pinned 设为 true（常规临时信息保持 false 或省略）。`;
 }
 
@@ -158,12 +169,14 @@ export interface ExtractStateInput {
   timeline: TimelineState;
   worldLedger?: WorldLedger | null;
   closingContext?: VolumeClosingContext;
+  /** Let what happened reshape the people it happened to */
+  living?: boolean;
 }
 
 export async function extractChapterStateDiff(
   input: ExtractStateInput,
 ): Promise<{ diff: StateExtractionDiff; reasoning?: string }> {
-  const stateDiffHint = buildStateDiffHint(input.beats.volumeNumber);
+  const stateDiffHint = buildStateDiffHint(input.beats.volumeNumber, input.living);
   const queryTexts = [
     input.beats.title,
     input.beats.coreConflict ?? "",
@@ -187,7 +200,7 @@ export async function extractChapterStateDiff(
         c.role === "antagonist"
           ? ` | 反派(${c.antagonistTier ?? "elite"},已败${c.defeatCount ?? 0}次,${c.antagonistLifecycle ?? "active"})`
           : "";
-      return `- ${c.id} | ${c.name}(性别:${g}${antag}) | 状态:${c.status}${fac} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]`;
+      return `- ${c.id} | ${c.name}(性别:${g}${antag}) | 状态:${c.status}${fac} | 位置:${c.location} | 物品:[${c.inventory.slice(-15).join("、")}]${input.living ? ` | 性子:${c.personalityCore} | 说话:${c.speechStyle}` : ""}`;
     })
     .join("\n");
 
@@ -244,6 +257,9 @@ export async function extractChapterStateDiff(
     "【当前已追踪的关键量化资源（仅有明确变动时复用精确 key 填入 ledgerUpdates，无变动留空 []）】",
     existingLedgerResources,
     "",
+    "【已登记的可数道具（上章末去向，有变化时用原名填入 propReports）】",
+    formatProps(input.worldLedger?.props) || "暂无",
+    "",
     "【当前活跃/关联角色清单（更新时请使用精确 id）】",
     existingChars || "无",
     ...(dormantCharsSummary
@@ -261,6 +277,9 @@ export async function extractChapterStateDiff(
     `================ 第 ${input.beats.chapterNumber} 章《${input.beats.title}》终稿正文 ================`,
     input.finalBody,
     "",
+    ...(input.living
+      ? ["growth 只在本章真的有件事改变了某个人时才填，多数章节没有；没有就省略。人物的过去只有正文写到了才记进 coreFactsAdd。"]
+      : []),
     "请严格抽取本章增量状态变更包（仅输出纯 JSON）：",
     stateDiffHint,
   ].join("\n");

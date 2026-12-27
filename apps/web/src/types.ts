@@ -58,12 +58,20 @@ export type PendingPickData = { chapterNumber: number } & (
       title: string;
       conflicts: Array<{ id: string; quote: string; record: string; problem: string }>;
     }
+  | {
+      kind: "final";
+      title: string;
+      body: string;
+      settled: Array<{ problem: string; decision: "fix" | "keep" | "ignore" }>;
+      warnings: string[];
+    }
 );
 
 export type PickAnswerData =
   | { kind: "directions"; indexes: number[]; note: string; acceptFarPoints: boolean }
   | { kind: "drafts"; index: number }
   | { kind: "facts"; decisions: Array<"fix" | "keep" | "ignore"> }
+  | { kind: "final"; body: string }
   | { kind: "redo"; what: "directions" | "drafts" };
 
 export interface ReaderPromiseItemData {

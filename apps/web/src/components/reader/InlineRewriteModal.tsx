@@ -25,7 +25,9 @@ interface InlineRewriteModalProps {
   startOffset?: number;
   endOffset?: number;
   onClose: () => void;
-  onApplied: (nextBody: string, lintReport: LintReport) => void;
+  onApplied?: (nextBody: string, lintReport: LintReport) => void;
+  /** The text is not archived yet: hand the change back instead of saving a chapter */
+  onDraftChange?: (nextBody: string) => void;
 }
 
 const PRESET_ACTIONS: Array<{
@@ -50,6 +52,7 @@ export function InlineRewriteModal({
   endOffset,
   onClose,
   onApplied,
+  onDraftChange,
 }: InlineRewriteModalProps) {
   const [activeAction, setActiveAction] = useState<InlineRewriteAction>("expand");
   const [instruction, setInstruction] = useState("");
@@ -86,6 +89,7 @@ export function InlineRewriteModal({
         endOffset,
         action,
         instruction: instruction.trim() || undefined,
+        ...(onDraftChange ? { body: fullBody } : {}),
       });
       setResult(res);
       setEditedRewrite(res.rewrittenText);
@@ -107,11 +111,16 @@ export function InlineRewriteModal({
           : fullBody.slice(0, result.startOffset) +
             editedRewrite.trim() +
             fullBody.slice(result.endOffset);
+      if (onDraftChange) {
+        onDraftChange(nextBody);
+        onClose();
+        return;
+      }
       const saved = await api.saveChapter(slug, chapterNumber, {
         title: chapterTitle,
         body: nextBody,
       });
-      onApplied(nextBody, saved.lintReport);
+      onApplied?.(nextBody, saved.lintReport);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -254,7 +263,9 @@ export function InlineRewriteModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3">
           <div className="text-[11px] text-stone-500">
-            应用替换后会自动保存精修 Diff、运行 0-token 文风质检并更新全文索引。
+            {onDraftChange
+              ? "替换后仍可继续改，定稿时才归档。"
+              : "应用替换后会自动保存精修 Diff、运行 0-token 文风质检并更新全文索引。"}
           </div>
           <div className="flex items-center gap-2">
             {result && (
@@ -286,7 +297,7 @@ export function InlineRewriteModal({
               ) : (
                 <Check className="h-3.5 w-3.5" />
               )}
-              {applying ? "应用中…" : "应用替换并质检"}
+              {applying ? "应用中…" : onDraftChange ? "应用替换" : "应用替换并质检"}
             </button>
           </div>
         </div>

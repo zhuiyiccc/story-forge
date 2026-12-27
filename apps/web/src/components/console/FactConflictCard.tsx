@@ -17,7 +17,7 @@ export function FactConflictCard({ pick, busy, onAnswer }: FactConflictCardProps
       <h3 className="text-sm font-bold text-stone-900">
         第 {pick.chapterNumber} 章《{pick.title}》有 {pick.conflicts.length} 处和已写的事实对不上
       </h3>
-      <p className="mt-0.5 text-xs text-stone-600">处理完才会归档。改正文只动有问题的段落。</p>
+      <p className="mt-0.5 text-xs text-stone-600">改正文只动有问题的段落。处理完还会让你看一遍全文再归档。</p>
       <ul className="mt-3 space-y-3">
         {pick.conflicts.map((c, i) => (
           <li key={c.id} className="rounded-xl border border-stone-200 bg-[#faf8f4] p-4 text-sm text-stone-800">

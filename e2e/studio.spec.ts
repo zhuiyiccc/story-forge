@@ -1382,6 +1382,14 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
           { id: "c", quote: "他半夜来过。", record: "陈砚已经出发", problem: "行踪对不上" },
         ],
       },
+      {
+        kind: "final",
+        chapterNumber: 3,
+        title: "待挑第三章",
+        body: "门外有人敲门。\n\n他没有应声。",
+        settled: [{ problem: "陈砚没有手枪", decision: "fix" }],
+        warnings: [],
+      },
     ];
     const sent: unknown[] = [];
     await page.route(`**/api/novels/${importSlug}/pick`, async (route) => {
@@ -1426,7 +1434,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(picker.getByText("结尾可能不完整")).toBeVisible();
     await picker.screenshot({ path: test.info().outputPath("pick-drafts.png") });
     await picker.getByRole("button", { name: "用第 2 稿" }).click();
-    await expect(page.getByText("正在核对事实，没问题就归档。")).toBeVisible();
+    await expect(page.getByText("正在对账，对完请你定稿。")).toBeVisible();
 
     await openConsole();
     const facts = page.getByRole("region", { name: "核对事实" });
@@ -1436,12 +1444,54 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await facts.screenshot({ path: test.info().outputPath("pick-facts.png") });
     await facts.getByRole("button", { name: "按这样处理" }).click();
     await expect(facts).toBeHidden();
+
+    // The author reads the checked text, edits it, has one passage rewritten, and only then archives it.
+    await openConsole();
+    const final = page.getByRole("region", { name: "定稿" });
+    await expect(steps.locator("[aria-current=step]")).toContainText("定稿");
+    await expect(final.getByText("对账结果：处理了 1 处矛盾")).toBeVisible();
+    const area = final.getByLabel("定稿正文");
+    await area.fill("门外有人敲门。\n\n他握紧了手电。");
+    await expect(final.getByText("改过正文，归档前会再对一次账")).toBeVisible();
+    // Unfinished edits survive leaving the page.
+    await openConsole();
+    await expect(area).toHaveValue(/握紧了手电/);
+    let rewriteBody = "";
+    await page.route("**/chapters/3/inline-rewrite", async (route) => {
+      const sentBody = route.request().postDataJSON() as { body: string; startOffset: number; endOffset: number; selectedText: string };
+      rewriteBody = sentBody.body;
+      const { startOffset, endOffset, selectedText } = sentBody;
+      const rewrittenText = "敲门声响了三下。";
+      await route.fulfill({
+        json: {
+          ok: true, chapterNumber: 3, action: "expand", originalText: selectedText, rewrittenText, startOffset, endOffset,
+          wordCountBefore: 6, wordCountAfter: 7,
+          previewFullBody: sentBody.body.slice(0, startOffset) + rewrittenText + sentBody.body.slice(endOffset),
+        },
+      });
+    });
+    await area.evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(0, 7);
+    });
+    await final.screenshot({ path: test.info().outputPath("pick-final.png") });
+    await final.getByRole("button", { name: "AI 精修选中的段落" }).click();
+    const dialog = page.getByRole("dialog", { name: "AI 局部精修" });
+    await dialog.getByRole("button", { name: /扩写细节/ }).click();
+    await dialog.getByRole("button", { name: /应用|替换/ }).click();
+    await expect(dialog).toBeHidden();
+    expect(rewriteBody).toContain("他握紧了手电");
+    await expect(area).toHaveValue("敲门声响了三下。\n\n他握紧了手电。");
+    await final.getByRole("button", { name: "定稿归档" }).click();
+    await expect(final).toBeHidden();
     expect(sent).toMatchObject([
       { kind: "directions", indexes: [1, 2], note: "让林霜先开口", acceptFarPoints: true },
       { chapters: 1, resume: true },
       { kind: "drafts", index: 2 },
-      { chapters: 2, resume: true },
+      { chapters: 1, resume: true },
       { kind: "facts", decisions: ["fix", "keep", "ignore"] },
+      { chapters: 1, resume: true },
+      { kind: "final", body: "敲门声响了三下。\n\n他握紧了手电。" },
       { chapters: 2, resume: true },
     ]);
     await page.unroute(`**/api/novels/${importSlug}/pick`);

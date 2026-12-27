@@ -45,6 +45,7 @@ const AnswerPickBodySchema = z.object({
     }),
     z.object({ kind: z.literal("drafts"), index: z.number().int().positive() }),
     z.object({ kind: z.literal("facts"), decisions: z.array(z.enum(["fix", "keep", "ignore"])).min(1) }),
+    z.object({ kind: z.literal("final"), body: z.string().min(1).max(120_000) }),
     z.object({ kind: z.literal("redo"), what: z.enum(["directions", "drafts"]) }),
   ]),
 });
@@ -53,6 +54,7 @@ const PICK_MESSAGES = {
   directions: "想好了几个走向，等你挑",
   drafts: "写好了几稿，等你挑",
   facts: "有几处和已写的事实对不上，等你决定",
+  final: "对完账了，等你定稿",
 } as const;
 
 const CreateDirectorNoteBodySchema = z.object({

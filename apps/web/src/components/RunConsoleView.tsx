@@ -21,6 +21,7 @@ import { LiveStreamPreviewCard } from "./console/LiveStreamPreviewCard";
 import { DirectionPickCard } from "./console/DirectionPickCard";
 import { DraftPickCard } from "./console/DraftPickCard";
 import { FactConflictCard } from "./console/FactConflictCard";
+import { FinalDraftCard } from "./console/FinalDraftCard";
 import { PickSteps } from "./console/PickSteps";
 import { OutlineGateEditorCard } from "./console/OutlineGateEditorCard";
 import { DirectorNotesPanel } from "./console/DirectorNotesPanel";
@@ -440,14 +441,16 @@ export function RunConsoleView({
       await api.answerPick(slug, pendingPick.chapterNumber, answer);
       setPendingPick(null);
       // Once a chapter is settled, carry on to the next one's directions.
-      const settles = answer.kind === "drafts" || answer.kind === "facts";
+      const settles = answer.kind === "final";
       await api.startRun(slug, { chapters: settles && remaining > 1 ? 2 : 1, resume: true, maxBudgetUsd });
       setNotice(
         answer.kind === "redo"
           ? "正在换一批。"
           : answer.kind === "directions"
             ? "正在按你选的走向写。"
-            : "正在核对事实，没问题就归档。",
+            : answer.kind === "final"
+              ? "正在归档。改过正文的话会先再对一次账。"
+              : "正在对账，对完请你定稿。",
       );
       onRefreshOverview();
     } catch (err) {
@@ -490,6 +493,15 @@ export function RunConsoleView({
       {pendingPick?.kind === "drafts" && !isRunning && (
         <DraftPickCard pick={pendingPick} busy={busy} onAnswer={(a) => void handleAnswerPick(a)} />
       )}
+      {pendingPick?.kind === "final" && !isRunning && (
+        <FinalDraftCard
+          key={`${slug}-${pendingPick.chapterNumber}`}
+          slug={slug}
+          pick={pendingPick}
+          busy={busy}
+          onAnswer={(a) => void handleAnswerPick(a)}
+        />
+      )}
       {pendingPick?.kind === "facts" && !isRunning && (
         <FactConflictCard pick={pendingPick} busy={busy} onAnswer={(a) => void handleAnswerPick(a)} />
       )}
@@ -507,7 +519,7 @@ export function RunConsoleView({
               </h2>
               <p className="text-xs text-stone-500">
                 {byHand
-                  ? "每章先挑走向，再挑稿，对完账才归档"
+                  ? "每章先挑走向，再挑稿，对完账由你定稿"
                   : "后台持久化运行，手机锁屏与切换页面均不断线"}{" "}
                 · 已规划 {overview.bookOutline.volumes.length} 卷（
                 {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}）

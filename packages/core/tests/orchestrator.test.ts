@@ -405,7 +405,14 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       await resume();
       await answerPick(repo, ch, { kind: "drafts", index });
     };
-    return { repo, orchestrator, requests, labels, failing, queued, promptOf, resume, direct, drafts, initPrompt };
+    /** The author's last look: archive as it stands, or with an edited text */
+    const finish = async (chapters = 1, edit = (body: string) => body) => {
+      const pending = await readPendingPick(repo);
+      if (pending?.kind !== "final") throw new Error(`expected a final draft, got ${pending?.kind}`);
+      await answerPick(repo, pending.chapterNumber, { kind: "final", body: edit(pending.body) });
+      return resume(chapters);
+    };
+    return { repo, orchestrator, requests, labels, failing, queued, promptOf, resume, direct, drafts, finish, initPrompt };
   }
 
   it("lets the author choose the direction, then the draft, and plans no chapter ahead", async () => {
@@ -448,7 +455,15 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(t.requests.every((r) => r.temperatureOverride === undefined)).toBe(true);
 
     await answerPick(t.repo, 1, { kind: "drafts", index: 2 });
-    expect(await t.resume(2)).toMatchObject({ awaitingPick: "directions", plannedChapter: 2, chaptersCompletedThisRun: 1 });
+    // Nothing is archived behind the author's back, even when the check finds nothing.
+    expect(await t.resume(2)).toMatchObject({ awaitingPick: "final", chaptersCompletedThisRun: 0 });
+    expect(await t.repo.readChapterText(1)).toBeNull();
+    t.requests.length = 0;
+    expect((await t.resume()).awaitingPick).toBe("final");
+    expect(t.labels()).toEqual([]);
+    expect(await t.finish(2)).toMatchObject({ awaitingPick: "directions", plannedChapter: 2, chaptersCompletedThisRun: 1 });
+    // An untouched text is archived without paying for a second reading.
+    expect(t.labels()).toEqual(["directions:ch-2"]);
     expect(await t.repo.readChapterText(1)).toContain("稿号2。");
     expect((await t.repo.readReviewLog(1))?.draftPick).toEqual({ by: "user", index: 2, candidates: 3, angle: 1 });
     // What happened offstage reaches the next chapter's directions, and the used conflict is off the menu.
@@ -533,7 +548,21 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       prefix: "fact-check:",
       value: { conflicts: [{ quote: "林霜把半冷的豆浆推到桌角", record: milk, problem: "林霜不喝豆浆" }] },
     });
+    expect((await t.resume()).awaitingPick).toBe("final");
+    const final = await readPendingPick(t.repo);
+    expect(final?.kind === "final" && final.settled.map((s) => s.decision)).toEqual(["fix", "keep"]);
+    await expect(answerPick(t.repo, 1, { kind: "final", body: "  " })).rejects.toThrow("不能为空");
+    // Edited words are checked again before they are archived.
+    t.requests.length = 0;
+    t.queued.push({
+      prefix: "fact-check:",
+      value: { conflicts: [{ quote: "作者亲手加的一句", record: berth, problem: "新写的也对不上" }] },
+    });
+    expect((await t.finish(1, (body) => `${body}\n\n作者亲手加的一句。`)).awaitingPick).toBe("facts");
+    expect(t.promptOf("archivist:ch-1")).toContain("作者亲手加的一句");
+    await answerPick(t.repo, 1, { kind: "facts", decisions: ["ignore"] });
     expect((await t.resume()).chaptersCompletedThisRun).toBe(1);
+    expect(await t.repo.readChapterText(1)).toContain("作者亲手加的一句。");
     const text = await t.repo.readChapterText(1);
     expect(text).toContain("改好的第一段。");
     expect(text).toContain("林霜把半冷的豆浆推到桌角");
@@ -559,7 +588,8 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     t.queued.push({ prefix: "fact-check:", value: { conflicts: [{ quote: "林霜把半冷的豆浆推到桌角", record, problem: "误报" }] } });
     expect((await t.resume()).awaitingPick).toBe("facts");
     await answerPick(t.repo, 1, { kind: "facts", decisions: ["ignore"] });
-    expect((await t.resume()).chaptersCompletedThisRun).toBe(1);
+    expect((await t.resume()).awaitingPick).toBe("final");
+    expect((await t.finish()).chaptersCompletedThisRun).toBe(1);
     expect((await t.repo.readCanonicalFacts()).find((f) => f.id === "cf_001")?.status).toBe("active");
   });
 
@@ -581,7 +611,8 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     });
     await t.orchestrator.runChapters({ chapters: 1 });
     await t.drafts(1);
-    await t.resume(2);
+    await t.resume();
+    await t.finish(2);
     const chen = (await t.repo.readCharacters()).find((c) => c.id === "char_chenyan");
     expect(chen).toMatchObject({
       personalityCore: "习惯把话咽回去",
@@ -595,6 +626,10 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     const pending = await readPendingPick(t.repo);
     expect(pending?.kind === "facts" && pending.conflicts[0]?.problem).toContain("一共 2把");
     expect(t.promptOf("writer:candidate-1:ch-2")).toContain("习惯把话咽回去");
+    // Rebuilding the records after a manual edit asks for the same inner changes again.
+    t.requests.length = 0;
+    await t.orchestrator.resyncChapterState(1);
+    expect(t.promptOf("archivist:ch-1")).toContain("此刻怕什么");
   });
 
   it("reviews the far points every few chapters and changes them only with consent", async () => {

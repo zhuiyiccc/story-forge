@@ -2,7 +2,7 @@ import type { AgentRole } from "./config.js";
 import type { CriticReview, StyleLintReport } from "./quality.js";
 import type { RunStage, UsageStats } from "./run-state.js";
 
-export type PickKind = "directions" | "drafts" | "facts";
+export type PickKind = "directions" | "drafts" | "facts" | "final";
 
 export type EngineEvent =
   | { type: "init_started"; title: string; genre: string }

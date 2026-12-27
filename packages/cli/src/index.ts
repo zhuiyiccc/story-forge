@@ -436,6 +436,8 @@ program
   .option("--fix", "事实冲突：全部改正文")
   .option("--keep [numbers]", "事实冲突：保留正文、改账本；可写 1,3 只保留这几处，其余改正文")
   .option("--ignore [numbers]", "事实冲突：其实没冲突，正文和账本都不动；可写 1,3")
+  .option("--ok", "定稿：就这样归档")
+  .option("--body <file>", "定稿：用这个文件里改好的正文归档")
   .option("--redraft", "这批稿子都不要，按同一走向重写")
   .option("--redirect", "换一批走向")
   .action(async (projectArg, indexArgs: string[], opts) => {
@@ -469,10 +471,13 @@ program
           ),
         };
       }
+      if (!answer && pending.kind === "final" && (opts.ok || opts.body)) {
+        answer = { kind: "final", body: opts.body ? await fs.readFile(path.resolve(String(opts.body)), "utf8") : pending.body };
+      }
       if (answer) {
         await answerPick(repo, pending.chapterNumber, answer);
         console.log("已记下。");
-        const n = pending.kind === "directions" || answer.kind === "redo" ? 1 : 2;
+        const n = answer.kind === "final" ? 2 : 1;
         console.log(pc.dim(`继续：npm run cli -- run "${projectDir}" --resume -n ${n}`));
         return;
       }
@@ -500,6 +505,12 @@ program
           for (const note of c.notes) console.log(pc.yellow(`注意：${note}`));
           console.log(c.body);
         }
+      } else if (pending.kind === "final") {
+        head(`第 ${pending.chapterNumber} 章《${pending.title}》定稿前再看一遍`);
+        console.log(pending.settled.length > 0 ? `对账：处理了 ${pending.settled.length} 处矛盾` : "对账：没查出矛盾");
+        for (const w of pending.warnings) console.log(pc.yellow(`注意：${w}`));
+        console.log(pending.body);
+        console.log(pc.dim("\n就这样归档用 --ok，用改好的正文归档用 --body <文件>"));
       } else {
         pending.conflicts.forEach((c, i) => {
           head(`冲突 ${i + 1}：${c.problem}`);

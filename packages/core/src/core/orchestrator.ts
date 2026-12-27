@@ -74,7 +74,7 @@ import {
 } from "./orchestrator/ingest-service.js";
 import { clearSavedDrafts, runDraftPickStage } from "./orchestrator/draft-pick-stage.js";
 import { runDirectionStage, type ChosenDirection } from "./orchestrator/direction-stage.js";
-import { runFactStage } from "./orchestrator/fact-stage.js";
+import { readFactState, runFactStage } from "./orchestrator/fact-stage.js";
 import { runDraftLintCriticStage } from "./orchestrator/draft-critic-loop.js";
 import { runPolishStage, shouldRunPolishLintCleanup } from "./orchestrator/polish-stage.js";
 import { runExtractAndCommitStage } from "./orchestrator/commit-stage.js";
@@ -842,7 +842,10 @@ export class StoryOrchestrator {
         closingContext,
         autoFix: autoPick,
       });
-      if (!checked) return { awaitingPick: "facts" };
+      if (!checked) {
+        const waiting = await readFactState(this.repo, chapterNumber);
+        return { awaitingPick: waiting?.conflicts.length ? "facts" : "final" };
+      }
       await runExtractAndCommitStage({
         repo: this.repo,
         gateway: this.gateway,

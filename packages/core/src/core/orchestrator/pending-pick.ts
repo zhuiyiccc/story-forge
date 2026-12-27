@@ -9,7 +9,7 @@ import {
   readWaitingDrafts,
   type DraftCandidate,
 } from "./draft-pick-stage.js";
-import { decideFacts, readFactState, type FactDecision } from "./fact-stage.js";
+import { confirmFinalDraft, decideFacts, readFactState, readFinalDraft, type FactDecision } from "./fact-stage.js";
 
 /** The one thing the author has to decide before the next step, if any. */
 export type PendingPick = { chapterNumber: number } & (
@@ -20,12 +20,21 @@ export type PendingPick = { chapterNumber: number } & (
     }
   | { kind: "drafts"; title: string; candidates: DraftCandidate[] }
   | { kind: "facts"; title: string; conflicts: FactConflict[] }
+  | {
+      kind: "final";
+      title: string;
+      body: string;
+      settled: Array<{ problem: string; decision: FactDecision }>;
+      warnings: string[];
+    }
 );
 
 export type PickAnswer =
   | ({ kind: "directions" } & DirectionPick)
   | { kind: "drafts"; index: number }
   | { kind: "facts"; decisions: FactDecision[] }
+  /** The text to archive, with whatever the author changed in it */
+  | { kind: "final"; body: string }
   /** Nothing here is good enough: new directions, or new drafts of the same direction */
   | { kind: "redo"; what: "directions" | "drafts" };
 
@@ -54,7 +63,8 @@ export async function readPendingPick(repo: NovelRepository): Promise<PendingPic
   if (facts && facts.conflicts.length > 0 && !facts.decisions) {
     return { kind: "facts", chapterNumber, title, conflicts: facts.conflicts };
   }
-  return null;
+  const final = await readFinalDraft(repo, chapterNumber);
+  return final ? { kind: "final", chapterNumber, title, ...final } : null;
 }
 
 /** Records the answer; the next resumed run carries on from it. */
@@ -66,6 +76,7 @@ export async function answerPick(repo: NovelRepository, chapterNumber: number, a
   if (answer.kind === "directions") return pickDirection(repo, chapterNumber, answer);
   if (answer.kind === "drafts") return pickDraft(repo, chapterNumber, answer.index);
   if (answer.kind === "facts") return decideFacts(repo, chapterNumber, answer.decisions);
+  if (answer.kind === "final") return confirmFinalDraft(repo, chapterNumber, answer.body);
   if (answer.what === "drafts") {
     if (pending.kind === "directions") throw new Error("还没有写出稿子");
     return clearSavedDrafts(repo, chapterNumber);

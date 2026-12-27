@@ -35,6 +35,10 @@ interface SavedFacts {
   kept: FactConflict[];
   repairs: number;
   warnings: string[];
+  /** Contradictions the author already ruled on */
+  settled?: Array<{ problem: string; decision: FactDecision }>;
+  /** The author has read the finished text and let it go */
+  confirmed?: boolean;
 }
 
 export async function readFactState(repo: NovelRepository, chapterNumber: number): Promise<SavedFacts | null> {
@@ -54,6 +58,28 @@ export async function decideFacts(
   const saved = await readFactState(repo, chapterNumber);
   if (!saved || saved.conflicts.length !== decisions.length) throw new Error("请为每一处冲突选择处理方式");
   await repo.writeTempFile(chapterNumber, FILE, JSON.stringify({ ...saved, decisions }));
+}
+
+/** The checked text waiting for the author's last look. */
+export async function readFinalDraft(
+  repo: NovelRepository,
+  chapterNumber: number,
+): Promise<{ body: string; settled: NonNullable<SavedFacts["settled"]>; warnings: string[] } | null> {
+  const s = await readFactState(repo, chapterNumber);
+  if (!s?.diff || s.conflicts.length > 0 || s.confirmed) return null;
+  return { body: s.body, settled: s.settled ?? [], warnings: s.warnings };
+}
+
+export async function confirmFinalDraft(repo: NovelRepository, chapterNumber: number, body: string): Promise<void> {
+  const saved = await readFactState(repo, chapterNumber);
+  if (!saved || !body.trim()) throw new Error("正文不能为空");
+  const next: SavedFacts = { ...saved, confirmed: true, warnings: [] };
+  if (body.trim() !== saved.body.trim()) {
+    next.body = body.trim();
+    // The ledger must be read out of the words that get archived.
+    delete next.diff;
+  } else next.warnings = saved.warnings;
+  await repo.writeTempFile(chapterNumber, FILE, JSON.stringify(next));
 }
 
 /** Where the author kept the prose, the older record gives way. */
@@ -136,6 +162,12 @@ export async function runFactStage(params: {
         ...findLedgerConflicts({ chapterNumber, diff: extracted.diff, characters, worldLedger }),
         ...claimed,
       ].filter((c) => !kept.has(c.id));
+      emit({
+        type: "stage_completed",
+        chapterNumber,
+        stage: "EXTRACT",
+        detail: state.conflicts.length > 0 ? `对账查出 ${state.conflicts.length} 处矛盾` : "对账没查出矛盾",
+      });
       await save();
     }
 
@@ -148,6 +180,10 @@ export async function runFactStage(params: {
       }
     }
     if (state.conflicts.length === 0) {
+      if (!params.autoFix && !state.confirmed) {
+        emit({ type: "awaiting_pick", chapterNumber, kind: "final", count: state.settled?.length ?? 0 });
+        return null;
+      }
       return {
         body: state.body,
         diff: dropOverruledRecords(state.diff, state.kept, chapterNumber),
@@ -159,6 +195,10 @@ export async function runFactStage(params: {
       return null;
     }
 
+    state.settled = [
+      ...(state.settled ?? []),
+      ...state.conflicts.map((c, i) => ({ problem: c.problem, decision: state.decisions![i]! })),
+    ];
     const toFix = state.conflicts.filter((_, i) => state.decisions![i] === "fix");
     const toKeep = state.conflicts.flatMap((c, i) => {
       if (state.decisions![i] === "fix") return [];
@@ -169,6 +209,7 @@ export async function runFactStage(params: {
       state.repairs += 1;
       // The words changed, so what they say has to be read again.
       delete state.diff;
+      delete state.confirmed;
     }
     state.kept.push(...toKeep);
     state.conflicts = [];

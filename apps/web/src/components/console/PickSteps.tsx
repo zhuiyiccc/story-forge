@@ -1,14 +1,14 @@
 import type { PendingPickData } from "../../types";
 
-const STEPS = ["挑走向", "写稿", "挑稿", "对账", "归档"] as const;
-const WAITING: Record<PendingPickData["kind"], number> = { directions: 0, drafts: 2, facts: 3 };
-const RUNNING: Record<string, number> = { OUTLINE: 0, DRAFT: 1, EXTRACT: 3, COMMIT: 4 };
+const STEPS = ["挑走向", "写稿", "挑稿", "对账", "定稿", "归档"] as const;
+const WAITING: Record<PendingPickData["kind"], number> = { directions: 0, drafts: 2, facts: 3, final: 4 };
+const RUNNING: Record<string, number> = { OUTLINE: 0, DRAFT: 1, EXTRACT: 3, COMMIT: 5 };
 
 /** Where the chapter stands in the pick workflow, and whether it is the author's turn. */
 export function PickSteps({ waiting, runningStage }: { waiting?: PendingPickData["kind"]; runningStage?: string }) {
   const current = waiting ? WAITING[waiting] : runningStage ? (RUNNING[runningStage] ?? 0) : -1;
   return (
-    <ol aria-label="本章进度" className="mt-5 grid grid-cols-5 gap-1.5">
+    <ol aria-label="本章进度" className="mt-5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
       {STEPS.map((label, i) => {
         const active = i === current;
         return (

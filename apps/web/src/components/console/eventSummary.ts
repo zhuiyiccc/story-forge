@@ -111,7 +111,9 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
             ? `想好了 ${ev.count} 个走向，等你挑`
             : ev.kind === "drafts"
               ? `写好了 ${ev.count} 稿，等你挑`
-              : `有 ${ev.count} 处和已写的事实对不上，等你决定`
+              : ev.kind === "final"
+                ? "对完账了，等你定稿"
+                : `有 ${ev.count} 处和已写的事实对不上，等你决定`
         }`,
         tone: "warn",
       };

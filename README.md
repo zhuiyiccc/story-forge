@@ -1,18 +1,17 @@
 # Story Forge · 墨工坊
 
 > 本地优先、核壳分离（`CLI` · `Web / PWA` · `Electron 桌面端`）的**中文中长篇小说创作与 AI 原生写作 IDE**。
-> 支持 3–2000 章连载、分级自动驾驶（L2 / L3 / L4）、多模型混跑与局域网跨端追更。
+> 支持 3–2000 章连载、边写边选边检查工作流、多模型混跑与局域网跨端追更。
 
 ---
 
 ## 核心特性
 
-- **7-Agent 原子创作流水线与分级自动驾驶**：`Architect → Outliner → Writer → StyleLinter（0 Token）→ Critic → LineEditor → Archivist + ArcAuditor`，支持 **L2 每章拍板 / L3 关键章拍板 / L4 全自动巡航**、三档叙事模式（强剧情 / 强爽点 / 悬疑质感）、实时写作流式直播与前缀缓存省费。
-- **边写边选（v0.18.0）**：每章先从几个走向里挑，再从 3 稿里挑，归档前拿正文和账本核对事实，再由你定稿；大纲只定远处，人物性格和经历随剧情变化。新建小说或在自动创作页切换，默认仍是原写法。
-- **剧情矛盾检查**：起草前核对细纲中的道具数量、人物位置、时间与认知边界；可数道具由代码逐章对账；Critic 正式分由问题清单推算，不再依赖模型自评。
+- **边写边选边检查创作流（v0.18.3 统一默认）**：每章遵循「挑走向 → 写多稿（2–5 稿）→ 挑稿 → 事实对账 → 定稿归档」闭环，大纲只定远处，人物性格与经历随剧情演进；支持全流程随时退回上一步（零重复消耗 Token）、带关键要求定向重写新稿或换一批走向、定稿阶段右侧 AI 多轮对话精修（段落级红绿 Diff 逐处勾选应用与撤销）以及随时主动重新对账。
+- **剧情矛盾检查与文风质检**：归档前拿正文与记忆档案、可数道具台账逐章核对事实矛盾；内置 0-Token 双向文风 Linter、三档叙事模式（强剧情 / 强爽点 / 悬疑质感）、实时写作流式直播与前缀缓存省费。
 - **AI 原生三栏小说 IDE**：基于 CodeMirror 6，提供多标签文档、双栏分屏对照、专注模式（`⌘⇧F`）、`⌘K` 行内改写、`Tab` 灰色续写、0-Token 实时波浪线、正文内 Inline Diff 逐块审批，以及右侧「`AI 对话 | 实时态势 | 审校`」三合一副驾驶与跨章联动改稿检查点。
 - **长程防吃书与确定性记忆底座**：按卷物理防剧透、章间状态契约、`NumericLedger` 代码级数值守恒、角色/势力/物品/伏笔/读者期待/永驻硬事实分层档案、SQLite FTS5 混合检索与每章原子快照回滚。
-- **纸墨三主题与无障碍工作台（v0.16.1）**：纸白 / 护眼米黄 / 夜间暗黑全局穿透书架与四大工作台视图（**阅读写作 / 自动创作 / 蓝本大纲 / 记忆档案**），统一无障碍弹窗与全键盘交互，内置剧情板与伏笔轴、质量仪表盘（Eval 2.0）与交互式人物关系图谱。
+- **纸墨三主题与无障碍工作台（v0.16.1）**：纸白 / 护眼米黄 / 夜间暗黑全局穿透书架与四大工作台视图（**阅读写作 / 章节创作 / 蓝本大纲 / 记忆档案**），统一无障碍弹窗与全键盘交互，内置剧情板与伏笔轴、质量仪表盘（Eval 2.0）与交互式人物关系图谱。
 - **视听共创、真离线追更与出版级导出**：支持多角色分声线 AI 神经语音听书、AI 书封与章节插画、PWA 整书离线缓存与重连进度同步，以及一键导出 **EPUB 3（含插画）/ Word (`.docx`) / 网文投稿 TXT / Markdown**。
 - **默认本地隔离与开箱即用**：默认仅监听 `127.0.0.1`，需要手机/平板追更时按需开启局域网扫码 / 6 位 PIN 配对；内置 10+ 厂商预设与任意 OpenAI 兼容接口热配置，支持桌面端（SHA-512 校验）与 PWA 自动更新。
 
@@ -63,10 +62,12 @@ npm run desktop:linux # 打包 Linux (AppImage)
 npm run cli -- proposals --idea "都市暗账悬疑" --genre "都市悬疑" --count 3
 npm run cli -- init --slug fog-harbor --title "雾港暗账" --genre "都市悬疑" --premise "核心简介" --chapters 60 -v
 
-# 2. 自动连载 / 分级自动驾驶 / 二段式细纲共创
-npm run cli -- run ./novels/fog-harbor --chapters 3 --autonomy L3 -v
-npm run cli -- run ./novels/fog-harbor --outline-only -v
-npm run cli -- run ./novels/fog-harbor --chapters 1 --resume -v
+# 2. 边写边选逐章推进（挑走向 / 挑稿 / 对账 / 退回 / 带要求重写 / 定稿）
+npm run cli -- run ./novels/fog-harbor -v
+npm run cli -- pick ./novels/fog-harbor 1                  # 选择走向或候选稿
+npm run cli -- pick ./novels/fog-harbor --redraft --guide "把结尾冲突收紧"
+npm run cli -- pick ./novels/fog-harbor --back-drafts      # 退回挑稿（保留已有候选稿）
+npm run cli -- pick ./novels/fog-harbor --ok               # 定稿归档（或 --recheck 主动重检）
 
 # 3. 导演指令、定向返工、记忆同步与扩容
 npm run cli -- director ./novels/fog-harbor --add "保持克制冷峻腔调" --scope global
@@ -96,7 +97,7 @@ apps/
   web/           # React + Vite + Tailwind v4 + CodeMirror 6 跨端 Web / PWA 小说 IDE
   desktop/       # Electron 桌面客户端壳层与 SHA-512 自动更新
 design-system/   # 墨工坊 UI/UX 设计系统规范（纸墨三主题、无障碍与页面规范）
-docs/            # 架构设计、文风控制、Schema/Prompt 与 v0.4–v0.18.2 完整演进记录
+docs/            # 架构设计、文风控制、Schema/Prompt 与 v0.4–v0.18.3 完整演进记录
 e2e/             # Playwright 端到端 UI 自动化测试（隔离临时书库）
 scripts/         # 版本号门禁、0-Token 质量评估与构建守卫脚本
 ```
@@ -120,7 +121,7 @@ npm run test:e2e        # Playwright 端到端 UI 测试（零外部 API 依赖�
 - [01-research-and-architecture.md](./docs/01-research-and-architecture.md) — 系统总体架构与跨端演进
 - [02-anti-repetition-and-style.md](./docs/02-anti-repetition-and-style.md) — 反重复、去啰嗦与保人味双向文风设计
 - [03-schemas-and-prompts.md](./docs/03-schemas-and-prompts.md) — Zod Schema 与前缀缓存 Prompt 规范
-- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md) — `v0.4–v0.18.2` 完整版本演进与能力清单
+- [04-quality-optimization-roadmap.md](./docs/04-quality-optimization-roadmap.md) — `v0.4–v0.18.3` 完整版本演进与能力清单
 - [design-system/story-forge/MASTER.md](./design-system/story-forge/MASTER.md) — 纸墨 UI/UX 设计系统主规范与页面规格
 
 ---

@@ -537,5 +537,140 @@ describe("Concurrency locks, entity-level chat proposals & safe LAN rebinding", 
     expect(await pick(2)).toBe(200);
     expect(await drafts()).toBeNull();
     expect(await pick(1)).toBe(409);
+
+    // Seed final state and verify step-back to drafts, guided redo, and explicit recheck over HTTP
+    await repo.writeTempFile(
+      1,
+      "facts.json",
+      JSON.stringify({
+        draftIndex: 2,
+        body: "第一段原文。\n\n第二段原文。",
+        diff: {
+          chapterSummary: { summary: "摘要", keyEvents: ["事件"], unresolvedThreads: [] },
+          characterUpdates: [],
+          newCharacters: [],
+          newForeshadowing: [],
+          foreshadowingUpdates: [],
+          timelineAdvance: { daysElapsed: 0, newTimeOfDay: "夜" },
+        },
+        conflicts: [],
+        kept: [],
+        repairs: 0,
+        warnings: [],
+      }),
+    );
+
+    const backRes = await app.request("/api/novels/pick-demo/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chapterNumber: 1, answer: { kind: "back", to: "drafts" } }),
+    });
+    expect(backRes.status).toBe(200);
+    const backJson = (await backRes.json()) as { ok: boolean; pick: { kind: string; candidates: unknown[] } };
+    expect(backJson.pick?.kind).toBe("drafts");
+    expect(backJson.pick?.candidates).toHaveLength(2);
+
+    const redoRes = await app.request("/api/novels/pick-demo/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chapterNumber: 1,
+        answer: { kind: "redo", what: "drafts", guidance: "开头直接进入对峙" },
+      }),
+    });
+    expect(redoRes.status).toBe(200);
+    const redoRaw = await repo.readTempFile(1, "draft-redo.json");
+    expect(redoRaw).toContain("开头直接进入对峙");
+
+    // Verify craft.draftCandidates persists via PUT /style
+    const styleRes = await app.request("/api/novels/pick-demo/style", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ craft: { draftCandidates: 4 } }),
+    });
+    expect(styleRes.status).toBe(200);
+    expect((await repo.readConfig()).style.craft.draftCandidates).toBe(4);
+  });
+
+  it("supports conversational draft refinement via POST /api/novels/:slug/pick/refine-chat", async () => {
+    const novelsRootDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-refine-chat-"));
+    tempDirs.push(novelsRootDir);
+    const repo = await seedNovel(novelsRootDir, "refine-demo");
+
+    let gatewayCalls = 0;
+    const app = createServerApp({
+      novelsRootDir,
+      env: {},
+      gatewayFactory: () => {
+        let usage = {
+          totalPromptTokens: 0,
+          totalCacheHitTokens: 0,
+          totalCompletionTokens: 0,
+          estimatedCostUsd: 0,
+        };
+        return {
+          getUsage: () => ({ ...usage }),
+          loadUsage: (u) => {
+            usage = { ...u };
+          },
+          setEventListener: () => {},
+          async complete() {
+            gatewayCalls += 1;
+            usage = {
+              totalPromptTokens: usage.totalPromptTokens + 150,
+              totalCacheHitTokens: 0,
+              totalCompletionTokens: usage.totalCompletionTokens + 80,
+              estimatedCostUsd: usage.estimatedCostUsd + 0.0005,
+            };
+            return {
+              content: JSON.stringify({
+                reply: "已把第一段压缩得更干脆。",
+                edits: [
+                  {
+                    mode: "replace",
+                    paragraphStart: 1,
+                    paragraphEnd: 1,
+                    afterText: "雨砸在铁门上，陈砚径直推门而入。",
+                    reason: "压缩开场铺垫",
+                  },
+                ],
+              }),
+              model: "mock-chat-editor",
+              promptTokens: 150,
+              cacheHitTokens: 0,
+              completionTokens: 80,
+              estimatedCostUsd: 0.0005,
+              durationMs: 12,
+            };
+          },
+        };
+      },
+    });
+
+    const res = await app.request("/api/novels/refine-demo/pick/refine-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chapterNumber: 1,
+        title: "夜门",
+        body: "天上一直在下冷雨，陈砚犹豫了一会儿才推开门。\n\n屋里只有一盏孤灯。",
+        messages: [{ role: "user", content: "把第一段改干脆点，删掉犹豫" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      ok: boolean;
+      reply: string;
+      hunks: Array<{ mode: string; afterText: string }>;
+      previewBody: string;
+      model: string;
+    };
+    expect(gatewayCalls).toBe(1);
+    expect(data.ok).toBe(true);
+    expect(data.reply).toContain("压缩得更干脆");
+    expect(data.hunks).toHaveLength(1);
+    expect(data.previewBody).toContain("雨砸在铁门上，陈砚径直推门而入。");
+    expect(data.previewBody).toContain("屋里只有一盏孤灯。");
+    expect((await repo.readRunState()).usage.totalPromptTokens).toBeGreaterThanOrEqual(150);
   });
 });

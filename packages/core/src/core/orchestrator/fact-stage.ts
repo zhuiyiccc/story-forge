@@ -82,6 +82,22 @@ export async function confirmFinalDraft(repo: NovelRepository, chapterNumber: nu
   await repo.writeTempFile(chapterNumber, FILE, JSON.stringify(next));
 }
 
+/** Saves refined prose and schedules a fresh fact check without archiving yet. */
+export async function recheckFinalDraft(repo: NovelRepository, chapterNumber: number, body: string): Promise<void> {
+  const saved = await readFactState(repo, chapterNumber);
+  if (!saved || !body.trim()) throw new Error("正文不能为空");
+  const next: SavedFacts = {
+    ...saved,
+    body: body.trim(),
+    conflicts: [],
+    warnings: [],
+    confirmed: false,
+  };
+  delete next.diff;
+  delete next.decisions;
+  await repo.writeTempFile(chapterNumber, FILE, JSON.stringify(next));
+}
+
 /** Where the author kept the prose, the older record gives way. */
 function dropOverruledRecords(diff: StateExtractionDiff, kept: FactConflict[], chapterNumber: number): StateExtractionDiff {
   const next = structuredClone(diff);
@@ -119,8 +135,6 @@ export async function runFactStage(params: {
   timeline: TimelineState;
   worldLedger?: WorldLedger | null;
   closingContext: VolumeClosingContext;
-  /** Nobody is there to decide: repair once, then carry on with a warning */
-  autoFix: boolean;
 }): Promise<{ body: string; diff: StateExtractionDiff; warnings: string[] } | null> {
   const { repo, gateway, emit, chapterNumber, beats, characters, worldLedger } = params;
   const saved = await readFactState(repo, chapterNumber);
@@ -132,6 +146,7 @@ export async function runFactStage(params: {
 
   for (;;) {
     if (!state.diff) {
+      let checkWarningAdded = false;
       emit({ type: "stage_started", chapterNumber, stage: "EXTRACT" });
       const records = buildFactSheet({ ...params, body: state.body });
       const [extracted, claimed] = await Promise.all([
@@ -151,6 +166,7 @@ export async function runFactStage(params: {
           if (!(err instanceof Error) || !err.message.startsWith("Structured generation failed")) throw err;
           const message = `第 ${chapterNumber} 章的事实核对没能完成，请自己留意人物、物品和时间`;
           state.warnings.push(message);
+          checkWarningAdded = true;
           emit({ type: "warning", chapterNumber, message });
           return [] as FactConflict[];
         }),
@@ -162,6 +178,10 @@ export async function runFactStage(params: {
         ...findLedgerConflicts({ chapterNumber, diff: extracted.diff, characters, worldLedger }),
         ...claimed,
       ].filter((c) => !kept.has(c.id));
+      if (checkWarningAdded && state.confirmed) {
+        // Don't silently archive if a post-edit re-check could not finish cleanly; let the author inspect the warning.
+        state.confirmed = false;
+      }
       emit({
         type: "stage_completed",
         chapterNumber,
@@ -171,16 +191,8 @@ export async function runFactStage(params: {
       await save();
     }
 
-    if (state.conflicts.length > 0 && !state.decisions && params.autoFix) {
-      if (state.repairs === 0) state.decisions = state.conflicts.map(() => "fix");
-      else {
-        state.warnings.push(...state.conflicts.map((c) => `第 ${chapterNumber} 章和已写的事实可能冲突：${c.problem}`));
-        state.conflicts = [];
-        await save();
-      }
-    }
     if (state.conflicts.length === 0) {
-      if (!params.autoFix && !state.confirmed) {
+      if (!state.confirmed) {
         emit({ type: "awaiting_pick", chapterNumber, kind: "final", count: state.settled?.length ?? 0 });
         return null;
       }

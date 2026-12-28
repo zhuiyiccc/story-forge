@@ -149,6 +149,8 @@ export interface ProposeDirectionsInput {
   directorDirectivesText?: string;
   /** Titles and summaries the reader already turned down for this chapter */
   rejected: string[];
+  /** Optional guidance provided by the author when asking for a new batch of directions */
+  redoGuidance?: string;
   /** Also look at the ending and big turns again, in light of what was actually written */
   reviewFarPoints: boolean;
 }
@@ -228,6 +230,9 @@ export async function proposeDirections(
       ? [`【最近几章的样子，换个花样】\n${recent.map((r) => `- 第${r.chapterNumber}章：${r.conflict}，在${r.place}收尾`).join("\n")}`]
       : []),
     ...(input.rejected.length ? [`【作者已经否掉的走向】\n${input.rejected.map((r) => `- ${r}`).join("\n")}`] : []),
+    ...(input.redoGuidance?.trim()
+      ? [`【作者希望这批新走向重点考虑（优先满足）】\n${input.redoGuidance.trim()}`]
+      : []),
     ...(closing ? [closing] : []),
     ...(input.directorDirectivesText?.trim() ? [`【作者要求，优先满足】\n${input.directorDirectivesText.trim()}`] : []),
   ].join("\n\n");

@@ -1,5 +1,5 @@
 import type { ZodType } from "zod";
-import type { AgentRole } from "../schemas/index.js";
+import type { AgentRole, ModelRoute, ProviderConfig } from "../schemas/index.js";
 import {
   stripInlineThinkBlocks,
   type ChatMessage,
@@ -15,6 +15,8 @@ export interface StructuredGenerateOptions<T> {
   schemaHint: string;
   maxRepairAttempts?: number;
   maxTokensOverride?: number;
+  routeOverride?: ModelRoute;
+  providerOverride?: ProviderConfig;
   /**
    * When true (default), semantic gate errors (`superRefine` custom issues) reuse
    * the original conversation prefix (benefiting from prompt prefix cache) so the
@@ -139,6 +141,8 @@ export async function generateStructured<T>(
     messages: options.messages,
     jsonMode: true,
     maxTokensOverride: activeMaxTokensOverride,
+    routeOverride: options.routeOverride,
+    providerOverride: options.providerOverride,
     label: options.label,
   });
 
@@ -233,6 +237,8 @@ export async function generateStructured<T>(
       jsonMode: true,
       temperatureOverride: useSemanticRepair ? 0.2 : 0.1,
       maxTokensOverride: activeMaxTokensOverride,
+      routeOverride: options.routeOverride,
+      providerOverride: options.providerOverride,
       label: `${options.label ?? options.role}:${lastRepairMode}-repair-${repairAttempt + 1}`,
     });
     rawText = callResult.content;

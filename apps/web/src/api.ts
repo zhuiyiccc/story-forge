@@ -19,6 +19,8 @@ import type {
   ChatStreamEvent,
   ConsistencyCheckReportData,
   ContextPinConfigData,
+  DraftRefineChatMessageInput,
+  DraftRefineChatResponse,
   DraftWorkflow,
   PendingPickData,
   PickAnswerData,
@@ -859,9 +861,27 @@ export const api = {
     requestJson<{ pick: PendingPickData | null }>(`/api/novels/${slug}/pick`),
 
   answerPick: (slug: string, chapterNumber: number, answer: PickAnswerData) =>
-    requestJson<{ ok: boolean }>(`/api/novels/${slug}/pick`, {
+    requestJson<{ ok: boolean; pick?: PendingPickData | null }>(`/api/novels/${slug}/pick`, {
       method: "POST",
       body: JSON.stringify({ chapterNumber, answer }),
+    }),
+
+  refineDraftChat: (
+    slug: string,
+    payload: {
+      chapterNumber: number;
+      title?: string;
+      body: string;
+      messages: DraftRefineChatMessageInput[];
+      selectedText?: string;
+      selectionStart?: number;
+      selectionEnd?: number;
+      modelOverride?: ModelRouteItem;
+    },
+  ) =>
+    requestJson<DraftRefineChatResponse>(`/api/novels/${encodeURIComponent(slug)}/pick/refine-chat`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   planNextChapter: (slug: string, payload?: { directorNote?: string }) =>

@@ -316,7 +316,7 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
               title: `/${command.name} · 二段式细纲任务已启动`,
               badge: command.badge,
               status: "ok",
-              body: `后台任务 ${res.job.jobId} 已启动，正在生成下一章 L3 细纲。完成后可在「自动创作」或左侧细纲标签中审阅。`,
+              body: `后台任务 ${res.job.jobId} 已启动，正在为下一章构思走向。完成后可在「章节创作」标签中挑选。`,
               createdAt: now,
             },
           ]);

@@ -110,7 +110,7 @@ export async function executeResyncChapterState(
         worldLedger: baseWorldLedger,
         closingContext,
         // Rebuilding from the previous snapshot must not lose how this chapter changed people
-        living: config.style.craft.draftWorkflow === "pick",
+        living: true,
       });
       const wordCount = countChineseWords(body);
       const merged = mergeChapterStateDiff({

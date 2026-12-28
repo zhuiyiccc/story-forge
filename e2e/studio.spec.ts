@@ -187,7 +187,7 @@ test.describe("书架与全局设置中心", () => {
     await page.goto("/");
 
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
-    await page.getByRole("button", { name: "自动创作" }).click();
+    await page.getByRole("button", { name: "章节创作" }).click();
 
     // Open Extend panel and extend novel target chapters dynamically
     await page.getByRole("button", { name: "追加新卷 / 扩容" }).click();
@@ -463,31 +463,23 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.goto("/");
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
 
-    await page.getByRole("button", { name: "自动创作" }).click();
-    await expect(page.getByText("导演指令", { exact: false }).first()).toBeVisible();
+    await page.getByRole("button", { name: "章节创作" }).click();
+    await expect(page.getByRole("heading", { name: "边写边选创作台" })).toBeVisible();
+    await expect(page.getByText("对后面章节的要求", { exact: false }).first()).toBeVisible();
 
-    // Switch narrative mode live in RunConsoleView and verify API persistence + 1-click style guide reshape
+    await page.getByRole("button", { name: "蓝本大纲" }).click();
+    await page.getByRole("button", { name: "文风规范" }).click();
     const modeSelect = page.locator("select").filter({ hasText: "强剧情高追读" }).first();
-    await expect(modeSelect).toBeVisible();
-    const styleUpdatePromise = page.waitForResponse(
-      (res) => res.url().includes("/api/novels/e2e-harbor/style") && res.request().method() === "PUT",
-    );
     await modeSelect.selectOption("high_payoff");
-    expect((await styleUpdatePromise).status()).toBe(200);
-    await expect(page.getByText(/已切换叙事模式为「网文爽文 · 强爽点快节奏」/)).toBeVisible();
-
     const reshapePromise = page.waitForResponse(
       (res) =>
         res.url().includes("/api/novels/e2e-harbor/style/reshape-guide") &&
         res.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "重塑文风手册" }).click();
+    await page.getByRole("button", { name: "按所选模式一键重塑手册" }).click();
     expect((await reshapePromise).status()).toBe(200);
-    await expect(
-      page.getByText(/已按「网文爽文 · 强爽点快节奏」一键重塑并写入 bible\/style-guide\.md/),
-    ).toBeVisible();
-
-    await page.getByRole("button", { name: "蓝本大纲" }).click();
+    await expect(page.getByText(/已按「.*」一键重塑《文风手册》并同步切换本书创作模式/)).toBeVisible();
+    await page.getByRole("button", { name: "世界观 Bible" }).click();
     await expect(page.getByText("世界观", { exact: false }).first()).toBeVisible();
     await page.getByRole("button", { name: "文风规范" }).click();
     await expect(page.locator("textarea").first()).toHaveValue(/high_payoff重塑版/);
@@ -742,7 +734,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.keyboard.press("Escape");
 
     // Non-reader tabs show read-only offline guard
-    await page.getByRole("button", { name: "自动创作" }).click();
+    await page.getByRole("button", { name: "章节创作" }).click();
     await expect(page.getByText("离线模式下仅支持阅读已缓存章节")).toBeVisible();
     await page.getByRole("button", { name: "回到离线阅读器" }).click();
     await expect(page.getByRole("heading", { name: "第3章 暗账底单" })).toBeVisible();
@@ -887,7 +879,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
 
     await page.goto("/");
     await page.getByRole("heading", { name: "《星港回响》" }).click();
-    await page.getByRole("button", { name: "自动创作" }).click();
+    await page.getByRole("button", { name: "章节创作" }).click();
 
     const previewCard = page.getByTestId("live-stream-preview");
     await expect(previewCard).toBeVisible();
@@ -1317,37 +1309,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     });
     expect(saveBeatsRes.status()).toBe(200);
 
-    // Expose pendingOutlineChapter=3 on overview so OutlineGateEditorCard mounts in RunConsoleView
-    await page.route(`**/api/novels/${importSlug}`, async (route) => {
-      const real = await route.fetch();
-      const json = (await real.json()) as Record<string, unknown>;
-      await route.fulfill({
-        response: real,
-        body: JSON.stringify({
-          ...json,
-          pendingOutlineChapter: 3,
-          runState: {
-            ...(json.runState as Record<string, unknown>),
-            currentStage: "DRAFT",
-            currentChapter: 3,
-          },
-        }),
-      });
-    });
-
-    await page.reload();
-    await page.getByRole("heading", { name: "《拍板与回滚专测》" }).click();
-    await page.getByRole("button", { name: "自动创作" }).click();
-    await expect(page.getByText("二段式共创 · 待确认第 3 章细纲")).toBeVisible();
-    await page.getByRole("button", { name: "仅保存细纲" }).click();
-    await expect(page.getByText("已保存第 3 章细纲修改。")).toBeVisible();
-    await page.unroute(`**/api/novels/${importSlug}`);
-
-    // 2b. The three choices of the pick workflow: a direction, a draft, and facts that disagree
-    await page
-      .getByLabel("写法", { exact: true })
-      .selectOption({ label: "边写边选：挑走向，再挑稿" });
-    await expect(page.getByText(/已更新写作控制/)).toBeVisible();
+    // 2b. Unified step-by-step workflow: directions, guided draft redo, step-back from final, conversational refine chat, recheck & finalize
     const way = (title: string, offPlan: boolean) => ({
       title,
       offPlan,
@@ -1356,6 +1318,26 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       changes: ["陈砚得知箱单被换"],
       notes: [],
     });
+    const draftsPickObj = {
+      kind: "drafts",
+      chapterNumber: 3,
+      title: "待挑第三章",
+      canBackToDirections: true,
+      candidates: [
+        { index: 1, body: "甲稿的开头。", words: 5, notes: [] },
+        { index: 2, body: "乙稿的开头。\n\n乙稿的结尾。", words: 10, notes: ["结尾可能不完整"] },
+      ],
+    };
+    const finalPickObj = {
+      kind: "final",
+      chapterNumber: 3,
+      title: "待挑第三章",
+      body: "门外有人敲门。\n\n他没有应声。",
+      settled: [{ problem: "陈砚没有手枪", decision: "fix" }],
+      warnings: [],
+      canBackToDrafts: true,
+      canBackToDirections: true,
+    };
     const picks: unknown[] = [
       {
         kind: "directions",
@@ -1363,40 +1345,40 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
         directions: [way("箱单被换", false), way("林霜失约", true), way("工头招供", false), way("码头起火", false)],
         farPoints: { reason: "工头比原先重要", currentEnding: "抓住船东", ending: "工头才是主谋", volumes: [] },
       },
+      draftsPickObj,
       {
-        kind: "drafts",
-        chapterNumber: 3,
-        title: "待挑第三章",
-        candidates: [
-          { index: 1, body: "甲稿的开头。", words: 5, notes: [] },
-          { index: 2, body: "乙稿的开头。\n\n乙稿的结尾。", words: 10, notes: ["结尾可能不完整"] },
-        ],
+        ...draftsPickObj,
+        guidance: "开头直接进入对峙，不要铺垫心理",
       },
       {
         kind: "facts",
         chapterNumber: 3,
         title: "待挑第三章",
+        canBackToDrafts: true,
+        canBackToDirections: true,
         conflicts: [
           { id: "a", quote: "他掏出手枪。", record: "陈砚带着：备用手电", problem: "陈砚没有手枪" },
           { id: "b", quote: "", record: "钥匙：陈砚 1把", problem: "钥匙多了一把" },
           { id: "c", quote: "他半夜来过。", record: "陈砚已经出发", problem: "行踪对不上" },
         ],
       },
+      finalPickObj,
+      // After stepping back from final -> drafts, picking draft 2 returns to final
+      draftsPickObj,
+      finalPickObj,
+      // After explicit recheck, stays on final with updated audited body
       {
-        kind: "final",
-        chapterNumber: 3,
-        title: "待挑第三章",
-        body: "门外有人敲门。\n\n他没有应声。",
-        settled: [{ problem: "陈砚没有手枪", decision: "fix" }],
-        warnings: [],
+        ...finalPickObj,
+        body: "敲门声响了三下。\n\n他把备用手电攥紧了。",
       },
     ];
     const sent: unknown[] = [];
     await page.route(`**/api/novels/${importSlug}/pick`, async (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: { pick: picks[0] } });
-      sent.push((route.request().postDataJSON() as { answer: unknown }).answer);
+      if (route.request().method() === "GET") return route.fulfill({ json: { pick: picks[0] ?? null } });
+      const answer = (route.request().postDataJSON() as { answer: unknown }).answer;
+      sent.push(answer);
       picks.shift();
-      return route.fulfill({ json: { ok: true } });
+      return route.fulfill({ json: { ok: true, pick: picks[0] ?? null } });
     });
     await page.route(`**/api/novels/${importSlug}/run`, async (route) => {
       sent.push(route.request().postDataJSON());
@@ -1405,17 +1387,18 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     const openConsole = async () => {
       await page.reload();
       await page.getByRole("heading", { name: "《拍板与回滚专测》" }).click();
-      await page.getByRole("button", { name: "自动创作" }).click();
+      await page.getByRole("button", { name: "章节创作" }).click();
     };
 
     await openConsole();
     const ways = page.getByRole("region", { name: "挑选走向" });
-    // The page follows the workflow: its own steps, and nothing left over from the outline-first one.
+    // Classic one-click controls are completely gone; only unified step-by-step steps remain.
     const steps = page.getByRole("list", { name: "本章进度" });
     await expect(steps.locator("[aria-current=step]")).toContainText("挑走向");
     await expect(page.getByRole("button", { name: "先规划细纲" })).toHaveCount(0);
     await expect(page.getByLabel("细纲双案竞优策略")).toHaveCount(0);
-    await expect(page.getByLabel("谁来挑")).toHaveValue("director_every_chapter");
+    await expect(page.getByLabel("写法", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("谁来挑")).toHaveCount(0);
     expect((await ways.boundingBox())!.y).toBeLessThan((await steps.boundingBox())!.y);
     await expect(ways.getByRole("button", { name: "按这个写" })).toBeDisabled();
     await ways.getByRole("button", { name: /^箱单被换/ }).click();
@@ -1426,9 +1409,17 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await ways.getByRole("button", { name: "合起来写" }).click();
     await expect(page.getByText("正在按你选的走向写。")).toBeVisible();
 
+    // Guided draft regeneration from DraftPickCard
     await openConsole();
     const picker = page.getByRole("region", { name: "挑选正文" });
     await expect(picker.getByText("甲稿的开头。")).toBeVisible();
+    await picker.getByRole("button", { name: "重写新稿" }).click();
+    await picker.getByLabel("重写新稿关键信息").fill("开头直接进入对峙，不要铺垫心理");
+    await picker.getByRole("button", { name: "按要求重写新稿" }).click();
+    await expect(page.getByText("正在按你的要求重新生成新稿…")).toBeVisible();
+
+    await openConsole();
+    await expect(picker.getByText("本批重写要求：开头直接进入对峙，不要铺垫心理")).toBeVisible();
     await picker.getByRole("button", { name: /^第 2 稿/ }).click();
     await expect(picker.getByText("乙稿的结尾。")).toBeVisible();
     await expect(picker.getByText("结尾可能不完整")).toBeVisible();
@@ -1445,17 +1436,56 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await facts.getByRole("button", { name: "按这样处理" }).click();
     await expect(facts).toBeHidden();
 
-    // The author reads the checked text, edits it, has one passage rewritten, and only then archives it.
+    // At final: step back to drafts instantaneously (no /run call!), then re-select draft 2
     await openConsole();
     const final = page.getByRole("region", { name: "定稿" });
     await expect(steps.locator("[aria-current=step]")).toContainText("定稿");
     await expect(final.getByText("对账结果：处理了 1 处矛盾")).toBeVisible();
+    await final.getByRole("button", { name: "退回挑稿" }).click();
+    await expect(page.getByText(/已退回到挑稿阶段/)).toBeVisible();
+    await expect(picker).toBeVisible();
+    await picker.getByRole("button", { name: /^第 2 稿/ }).click();
+    await picker.getByRole("button", { name: "用第 2 稿" }).click();
+    await expect(page.getByText("正在对账，对完请你定稿。")).toBeVisible();
+
+    // Back on final: edit via conversational AI chat + inline rewrite, recheck, then finalize!
+    await openConsole();
     const area = final.getByLabel("定稿正文");
-    await area.fill("门外有人敲门。\n\n他握紧了手电。");
+    await page.route(`**/api/novels/${importSlug}/pick/refine-chat`, async (route) => {
+      await route.fulfill({
+        json: {
+          ok: true,
+          reply: "已把第二段改得更有紧张感。",
+          hunks: [
+            {
+              id: "h1",
+              mode: "replace",
+              paragraphStart: 1,
+              paragraphEnd: 1,
+              beforeText: "他没有应声。",
+              afterText: "他把备用手电攥紧了。",
+              reason: "增强动作张力",
+            },
+          ],
+          previewBody: "门外有人敲门。\n\n他把备用手电攥紧了。",
+          wordCountBefore: 12,
+          wordCountAfter: 17,
+          model: "mock-chat-editor",
+        },
+      });
+    });
+    const chatPanel = final.getByRole("complementary", { name: "AI 对话精修" });
+    await expect(chatPanel).toBeVisible();
+    await chatPanel.getByLabel("精修对话输入框").fill("把第二段改得更有动作紧张感");
+    await chatPanel.getByRole("button", { name: "发送精修指令" }).click();
+    await expect(chatPanel.getByText("已把第二段改得更有紧张感。")).toBeVisible();
+    await chatPanel.getByRole("button", { name: "应用到正文" }).click();
+    await expect(area).toHaveValue("门外有人敲门。\n\n他把备用手电攥紧了。");
     await expect(final.getByText("改过正文，归档前会再对一次账")).toBeVisible();
+
     // Unfinished edits survive leaving the page.
     await openConsole();
-    await expect(area).toHaveValue(/握紧了手电/);
+    await expect(area).toHaveValue(/把备用手电攥紧了/);
     let rewriteBody = "";
     await page.route("**/chapters/3/inline-rewrite", async (route) => {
       const sentBody = route.request().postDataJSON() as { body: string; startOffset: number; endOffset: number; selectedText: string };
@@ -1480,27 +1510,43 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await dialog.getByRole("button", { name: /扩写细节/ }).click();
     await dialog.getByRole("button", { name: /应用|替换/ }).click();
     await expect(dialog).toBeHidden();
-    expect(rewriteBody).toContain("他握紧了手电");
-    await expect(area).toHaveValue("敲门声响了三下。\n\n他握紧了手电。");
+    expect(rewriteBody).toContain("把备用手电攥紧了");
+    await expect(area).toHaveValue("敲门声响了三下。\n\n他把备用手电攥紧了。");
+
+    // Explicit recheck before finalizing!
+    await final.getByRole("button", { name: "保存并重新对账" }).click();
+    await expect(page.getByText("正在用修改后的正文重新对账，完成后仍会回到定稿页。")).toBeVisible();
+
+    // Reload back to freshly re-audited final card, then archive cleanly
+    await openConsole();
+    await expect(final.getByRole("button", { name: "保存并重新对账" })).toHaveCount(0);
     await final.getByRole("button", { name: "定稿归档" }).click();
     await expect(final).toBeHidden();
     expect(sent).toMatchObject([
       { kind: "directions", indexes: [1, 2], note: "让林霜先开口", acceptFarPoints: true },
       { chapters: 1, resume: true },
+      { kind: "redo", what: "drafts", guidance: "开头直接进入对峙，不要铺垫心理" },
+      { chapters: 1, resume: true },
       { kind: "drafts", index: 2 },
       { chapters: 1, resume: true },
       { kind: "facts", decisions: ["fix", "keep", "ignore"] },
       { chapters: 1, resume: true },
-      { kind: "final", body: "敲门声响了三下。\n\n他握紧了手电。" },
+      { kind: "back", to: "drafts" },
+      { kind: "drafts", index: 2 },
+      { chapters: 1, resume: true },
+      { kind: "recheck", body: "敲门声响了三下。\n\n他把备用手电攥紧了。" },
+      { chapters: 1, resume: true },
+      { kind: "final", body: "敲门声响了三下。\n\n他把备用手电攥紧了。" },
       { chapters: 2, resume: true },
     ]);
     await page.unroute(`**/api/novels/${importSlug}/pick`);
+    await page.unroute(`**/api/novels/${importSlug}/pick/refine-chat`);
     await page.unroute(`**/api/novels/${importSlug}/run`);
     await page.getByRole("button", { name: "蓝本大纲" }).click();
     await page.getByRole("button", { name: "总纲与分卷" }).click();
     await expect(page.getByRole("heading", { name: "全书大方向" })).toBeVisible();
     await page.getByRole("button", { name: "文风规范" }).click();
-    await expect(page.getByText(/写稿时不看这份文风规范/)).toBeVisible();
+    await expect(page.getByText(/起草多稿时不直接套用这份文风规范/)).toBeVisible();
 
     // 2c. Only the end of the book can be deleted, and it can be put back
     await page.getByRole("button", { name: "阅读写作" }).click();

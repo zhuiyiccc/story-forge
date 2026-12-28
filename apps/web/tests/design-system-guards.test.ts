@@ -97,7 +97,7 @@ describe("Story Forge Design System Phase 1 Guards", () => {
     expect(appSrc).toContain("document.documentElement.dataset.studioTheme = readingTheme");
     expect(appSrc).toContain("const shellPalette = THEME_CLASSES[readingTheme]");
     expect(appSrc).toContain('label: "阅读写作"');
-    expect(appSrc).toContain('label: "自动创作"');
+    expect(appSrc).toContain('label: "章节创作"');
     expect(appSrc).toContain('label: "蓝本大纲"');
     expect(appSrc).toContain('label: "记忆档案"');
     expect(css).toContain('[data-studio-theme="sepia"] .sf-studio-surface');

@@ -26,6 +26,12 @@ export interface DraftCandidate {
 const MAX_CANDIDATES = 5;
 const fileOf = (index: number) => `candidate-${index}.json`;
 const PICK_FILE = "pick.json";
+const REDO_FILE = "draft-redo.json";
+
+export interface DraftRedoMeta {
+  guidance?: string;
+  avoidAngles?: number[];
+}
 
 async function readCandidates(repo: NovelRepository, chapterNumber: number): Promise<DraftCandidate[]> {
   const files = await Promise.all(
@@ -40,6 +46,29 @@ async function readPick(
 ): Promise<{ index: number; by: "user" | "code" } | null> {
   const raw = await repo.readTempFile(chapterNumber, PICK_FILE);
   return raw ? (JSON.parse(raw) as { index: number; by: "user" | "code" }) : null;
+}
+
+export async function readDraftRedo(
+  repo: NovelRepository,
+  chapterNumber: number,
+): Promise<DraftRedoMeta | null> {
+  const raw = await repo.readTempFile(chapterNumber, REDO_FILE);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as DraftRedoMeta;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a complete candidate batch is saved on disk (allowing instant step-back to draft picking). */
+export async function hasSavedDraftBatch(
+  repo: NovelRepository,
+  chapterNumber: number,
+  count: number,
+): Promise<boolean> {
+  const candidates = await readCandidates(repo, chapterNumber);
+  return candidates.length >= count;
 }
 
 /** A full batch nobody has chosen from yet. */
@@ -60,14 +89,49 @@ export async function pickDraft(repo: NovelRepository, chapterNumber: number, in
   await repo.writeTempFile(chapterNumber, PICK_FILE, JSON.stringify({ index, by: "user" }));
 }
 
+/** Steps back to the existing candidate drafts without regenerating them. */
+export async function reopenDrafts(
+  repo: NovelRepository,
+  chapterNumber: number,
+  expectedCount: number,
+): Promise<void> {
+  const candidates = await readCandidates(repo, chapterNumber);
+  if (candidates.length < expectedCount) {
+    throw new Error("当前没有可供返回的候选稿，请选择重写新稿");
+  }
+  await clearFactState(repo, chapterNumber);
+  if (await repo.readTempFile(chapterNumber, PICK_FILE)) {
+    await repo.writeTempFile(chapterNumber, PICK_FILE, "");
+  }
+}
+
 export async function clearSavedDrafts(repo: NovelRepository, chapterNumber: number): Promise<void> {
   await clearFactState(repo, chapterNumber);
-  const files = [PICK_FILE, ...Array.from({ length: MAX_CANDIDATES }, (_, i) => fileOf(i + 1))];
+  const files = [PICK_FILE, REDO_FILE, ...Array.from({ length: MAX_CANDIDATES }, (_, i) => fileOf(i + 1))];
   await Promise.all(
     files.map(async (f) => {
       if (await repo.readTempFile(chapterNumber, f)) await repo.writeTempFile(chapterNumber, f, "");
     }),
   );
+}
+
+/** Clears current drafts and records optional rewrite guidance + previously tried angles for fresh generation. */
+export async function prepareRedoDrafts(
+  repo: NovelRepository,
+  chapterNumber: number,
+  guidance?: string,
+): Promise<void> {
+  const existing = await readCandidates(repo, chapterNumber);
+  const avoidAngles = existing.map((c) => c.angle);
+  await clearSavedDrafts(repo, chapterNumber);
+  const trimmed = guidance?.trim();
+  const meta: DraftRedoMeta = {
+    ...(trimmed ? { guidance: trimmed } : {}),
+    ...(avoidAngles.length > 0 ? { avoidAngles } : {}),
+  };
+  if (meta.guidance || meta.avoidAngles) {
+    await repo.writeTempFile(chapterNumber, REDO_FILE, JSON.stringify(meta));
+  }
 }
 
 export type DraftPickResult =
@@ -90,8 +154,6 @@ export async function runDraftPickStage(params: {
   tier: ReturnType<typeof classifyChapterTier>["tier"];
   lint: (body: string) => StyleLintReport;
   lockedSpoilers: LockedSpoilerTerm[];
-  /** Nobody is there to choose: take the draft with the fewest problems code can see */
-  autoPick: boolean;
 }): Promise<DraftPickResult> {
   const { repo, gateway, emit, config, lint } = params;
   const { chapterNumber } = params.prompt.beats;
@@ -99,24 +161,34 @@ export async function runDraftPickStage(params: {
 
   let candidates = await readCandidates(repo, chapterNumber);
   const have = new Set(candidates.map((c) => c.index));
-  let pick = await readPick(repo, chapterNumber);
+  const pick = await readPick(repo, chapterNumber);
   const missing = pick
     ? []
     : Array.from({ length: count }, (_, i) => i + 1).filter((i) => !have.has(i));
 
   if (missing.length > 0) {
     emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
-    const recentLogs = await Promise.all(
-      [chapterNumber - 1, chapterNumber - 2].filter((n) => n > 0).map((n) => repo.readReviewLog(n)),
-    );
-    const angles = chooseAngles(count, recentLogs.flatMap((l) => l?.draftPick?.angle ?? []));
+    const [recentLogs, redoMeta] = await Promise.all([
+      Promise.all(
+        [chapterNumber - 1, chapterNumber - 2].filter((n) => n > 0).map((n) => repo.readReviewLog(n)),
+      ),
+      readDraftRedo(repo, chapterNumber),
+    ]);
+    const recentAngles = [
+      ...recentLogs.flatMap((l) => (l?.draftPick?.angle !== undefined ? [l.draftPick.angle] : [])),
+      ...(redoMeta?.avoidAngles ?? []),
+    ];
+    const angles = chooseAngles(count, recentAngles);
     const { routeOverride } = resolveWriterRouteForChapter(config, params.tier);
+    const promptWithGuidance: CandidatePromptInput = redoMeta?.guidance
+      ? { ...params.prompt, rewriteGuidance: redoMeta.guidance }
+      : params.prompt;
     const settled = await Promise.allSettled(
       missing.map(async (index) => {
         const angle = angles[index - 1] ?? 0;
         const result = await gateway.complete({
           role: "writer",
-          messages: buildCandidateMessages(params.prompt, angle),
+          messages: buildCandidateMessages(promptWithGuidance, angle),
           label: `writer:candidate-${index}:ch-${chapterNumber}`,
           ...(routeOverride ? { routeOverride } : {}),
         });
@@ -153,13 +225,6 @@ export async function runDraftPickStage(params: {
     });
   }
 
-  if (!pick && params.autoPick) {
-    const best = [...candidates].sort(
-      (a, b) => a.notes.length - b.notes.length || lint(b.body).score - lint(a.body).score,
-    )[0]!;
-    pick = { index: best.index, by: "code" };
-    await repo.writeTempFile(chapterNumber, PICK_FILE, JSON.stringify(pick));
-  }
   if (!pick) {
     emit({ type: "awaiting_pick", chapterNumber, kind: "drafts", count: candidates.length });
     return { status: "waiting", count: candidates.length };

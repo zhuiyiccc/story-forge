@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Play, RotateCcw } from "lucide-react";
 import type { PendingPickData, PickAnswerData } from "../../types";
+import { RedoGuidanceBox } from "./RedoGuidanceBox";
 
 type DirectionsPick = Extract<PendingPickData, { kind: "directions" }>;
 
@@ -11,9 +12,12 @@ export interface DirectionPickCardProps {
 }
 
 export function DirectionPickCard({ pick, busy, onAnswer }: DirectionPickCardProps) {
-  const [chosen, setChosen] = useState<number[]>([]);
-  const [note, setNote] = useState("");
-  const [acceptFarPoints, setAcceptFarPoints] = useState(false);
+  const [chosen, setChosen] = useState<number[]>(() => pick.previousPick?.indexes ?? []);
+  const [note, setNote] = useState(() => pick.previousPick?.note ?? "");
+  const [acceptFarPoints, setAcceptFarPoints] = useState(
+    () => pick.previousPick?.acceptFarPoints ?? false,
+  );
+  const [showRedoBox, setShowRedoBox] = useState(false);
   const toggle = (n: number) =>
     setChosen((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n]));
   const ready = chosen.length > 0 || note.trim().length > 0;
@@ -21,7 +25,10 @@ export function DirectionPickCard({ pick, busy, onAnswer }: DirectionPickCardPro
   return (
     <section aria-label="挑选走向" className="rounded-2xl border-2 border-amber-300 bg-white p-5 shadow-xs">
       <h3 className="text-sm font-bold text-stone-900">第 {pick.chapterNumber} 章往哪走？</h3>
-      <p className="mt-0.5 text-xs text-stone-600">选一个；选两个会合成一章；也可以只写你自己的想法。</p>
+      <p className="mt-0.5 text-xs text-stone-600">
+        选一个；选两个会合成一章；也可以只写你自己的想法。
+        {pick.previousPick && "（已退回此步，保留了你上次的选择，可直接修改）"}
+      </p>
 
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         {pick.directions.map((d, i) => {
@@ -95,11 +102,27 @@ export function DirectionPickCard({ pick, busy, onAnswer }: DirectionPickCardPro
         </div>
       )}
 
+      {showRedoBox && (
+        <RedoGuidanceBox
+          kind="directions"
+          busy={busy}
+          onCancel={() => setShowRedoBox(false)}
+          onSubmit={(guidance) => {
+            setShowRedoBox(false);
+            onAnswer({
+              kind: "redo",
+              what: "directions",
+              ...(guidance ? { guidance } : {}),
+            });
+          }}
+        />
+      )}
+
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           disabled={busy}
-          onClick={() => onAnswer({ kind: "redo", what: "directions" })}
+          onClick={() => setShowRedoBox((v) => !v)}
           className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
         >
           <RotateCcw className="h-3.5 w-3.5" />

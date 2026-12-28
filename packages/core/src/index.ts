@@ -35,7 +35,15 @@ export {
   type PendingPick,
   type PickAnswer,
 } from "./core/orchestrator/pending-pick.js";
+export type { DirectionPick } from "./core/orchestrator/direction-stage.js";
 export type { DraftCandidate } from "./core/orchestrator/draft-pick-stage.js";
+export {
+  refineDraftWithChat,
+  type DraftRefineChatMessage,
+  type DraftRefineHunk,
+  type RefineDraftWithChatInput,
+  type RefineDraftWithChatResult,
+} from "./agents/draft-refiner.js";
 export * from "./agents/direction-planner.js";
 export * from "./agents/fact-checker.js";
 export {

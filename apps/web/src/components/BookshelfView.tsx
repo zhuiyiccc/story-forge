@@ -946,7 +946,7 @@ export function BookshelfView({
                               type="button"
                               onClick={() => onSelectNovel(novel.slug, "run")}
                               className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-800 transition hover:bg-stone-200"
-                              title="直达自动创作控制台继续生成新章"
+                              title="直达边写边选创作台继续创作新章"
                             >
                               <PenLine className="h-3 w-3 text-amber-600" aria-hidden="true" />
                               继续创作

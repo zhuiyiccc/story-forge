@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   StoryOrchestrator,
+  answerPick,
   applyLedgerDeltas,
   buildOutlinerGateSchema,
   closeAllNovelRepositories,
@@ -17,6 +18,7 @@ import {
   mergeChapterStateDiff,
   normalizeAlignedVolumes,
   parseChineseOrArabicNumber,
+  readPendingPick,
   selectRelevantCanonicalFacts,
   type BookOutlineVolume,
   type ChapterBeats,
@@ -789,20 +791,42 @@ describe("Hard Fact & State-Machine Gates", () => {
       async complete(req: LLMCallRequest): Promise<LLMCallResult> {
         const label = req.label ?? req.role;
         let content = "{}";
-        if (label.startsWith("outliner:ch-")) {
-          const ch = Number(label.replace("outliner:ch-", ""));
-          const resTypes = ["tactical_trap", "power_breakthrough", "force_suppression"] as const;
-          content = JSON.stringify(
-            makeBaseBeats({
-              chapterNumber: ch,
-              volumeNumber: 1,
-              title: `第${ch}章测试`,
-              povCharacter: "罗兰",
-              featuredCharacters: ["char_hero"],
-              resolutionType: resTypes[(ch - 1) % resTypes.length],
-              targetWordRange: [800, 2000],
-            }),
-          );
+        if (label.startsWith("directions:ch-")) {
+          const ch = Number(label.match(/ch-(\d+)/)?.[1] ?? "1");
+          content = JSON.stringify({
+            directions: [1, 2, 3, 4].map((n) => ({
+              title: `第${ch}章走向${n}`,
+              summary: `罗兰第${ch}章展开第${n}路突围。`,
+              offstage: "",
+              offPlan: n === 4,
+              cast: ["罗兰"],
+              place: `北门山道${ch}`,
+              conflict: (["追逐", "对峙", "潜入", "谈判", "欺骗", "抉择", "发现", "失去"] as const)[
+                ((ch - 1) * 2 + n) % 8
+              ],
+              ending: (["reveal", "freeze_action", "hook_dialogue", "reversal", "quiet_aftermath"] as const)[
+                (ch + n) % 5
+              ],
+              changes: [],
+            })),
+          });
+        } else if (label.startsWith("frame:ch-")) {
+          const ch = Number(label.match(/ch-(\d+)/)?.[1] ?? "1");
+          content = JSON.stringify({
+            title: `第${ch}章测试`,
+            povCharacter: "罗兰",
+            featuredCharacters: ["罗兰"],
+            emotionalBeat: "payoff",
+            startLocation: "边城",
+            start: "罗兰站在北门阴影下准备行动",
+            endLocation: "北门山道",
+            end: "罗兰冲出边城防线踏上官道",
+            mustHappen: ["突围出城"],
+            facts: [],
+            secrets: [],
+          });
+        } else if (label.startsWith("fact-check:")) {
+          content = JSON.stringify({ uses: [], knows: [], conflicts: [] });
         } else if (label.startsWith("writer:")) {
           const wCh = Number(label.match(/ch-(\d+)/)?.[1] ?? "1");
           const variants = [
@@ -823,21 +847,6 @@ describe("Hard Fact & State-Machine Gates", () => {
             ).join("\n\n"),
           ];
           content = variants[(wCh - 1) % variants.length]!;
-        } else if (label.startsWith("critic:")) {
-          content = JSON.stringify({
-            pass: true,
-            overallScore: 90,
-            naturalnessScore: 90,
-            clarityScore: 92,
-            engagementScore: 90,
-            continuityErrors: [],
-            oocIssues: [],
-            bloatIssues: [],
-            naturalnessIssues: [],
-            engagementIssues: [],
-            beatCoverage: { coveredCount: 3, missingBeats: [] },
-            revisionInstructions: "",
-          });
         } else if (label.startsWith("archivist:ch-")) {
           content = JSON.stringify({
             chapterSummary: {
@@ -877,7 +886,19 @@ describe("Hard Fact & State-Machine Gates", () => {
     };
 
     const orchestrator = new StoryOrchestrator(repo, mockGateway);
-    await orchestrator.runChapters({ chapters: 3, autonomyMode: "full_auto" });
+    for (let ch = 1; ch <= 3; ch++) {
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+      await answerPick(repo, ch, { kind: "directions", indexes: [1], note: "", acceptFarPoints: false });
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+      await answerPick(repo, ch, { kind: "drafts", index: 1 });
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+      const finalPick = await readPendingPick(repo);
+      expect(finalPick?.kind).toBe("final");
+      if (finalPick?.kind === "final") {
+        await answerPick(repo, ch, { kind: "final", body: finalPick.body });
+      }
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+    }
 
     // Volume 1 summary & WorldLedger update MUST already be persisted right after Ch.3 COMMIT!
     const volSummaries = await repo.readVolumeSummaries();

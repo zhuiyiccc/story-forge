@@ -245,7 +245,6 @@ export async function generateInitialProjectBundle(
   const sagaHorizon = Math.max(2, config.sagaHorizonVolumes ?? 4);
   const initialPlannedVolumes =
     totalVolumes > sagaHorizon + 1 ? Math.min(totalVolumes, sagaHorizon) : totalVolumes;
-  const vol1End = Math.min(config.targetTotalChapters, config.chaptersPerVolume);
   const isRollingLongSerial = totalVolumes > initialPlannedVolumes;
 
   const volumeRangeSpecLines = Array.from({ length: initialPlannedVolumes }, (_, idx) => {
@@ -258,7 +257,6 @@ export async function generateInitialProjectBundle(
     return `  - 第 ${vNum} 卷：chapterRange 必须严格为 [${s}, ${e}]`;
   });
 
-  const openPlan = config.style.craft.draftWorkflow === "pick";
   const userPrompt = [
     `请为以下中长篇小说创建完整初始设定与第一卷大纲：`,
     `- 书名：《${config.title}》`,
@@ -282,13 +280,9 @@ export async function generateInitialProjectBundle(
     formatNarrativeModeRoleDirective(config.style.narrativeMode, "architect"),
     "",
     `要求：`,
-    openPlan
-      ? "1. 只定远处：结局的大致方向、每卷的目标和一个大转折，都允许以后改。chapterSketches 和 milestones 一律留空数组，每章怎么走等写到时再选。"
-      : `1. 第一卷覆盖第 1 至第 ${vol1End} 章，生成全部 ${vol1End} 条 chapterSketches，相邻章因果紧咬、冲突模式多样，前 3 章内完成首次明确破局回报。`,
+    "1. 只定远处：结局的大致方向、每卷的目标和一个大转折，都允许以后改。chapterSketches 和 milestones 一律留空数组，每章怎么走等写到时再选。",
     `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples；所有初始角色的 inventory、knownFacts 与 location 必须严格定格在第 1 章开篇之前（lastAppearedChapter 统一为 0），严禁把第 1–3 章才会发生的事件或获得的道具提前写进初始设定卡。`,
-    ...(openPlan
-      ? ["   personalityCore 只写眼前看得出的一两个倾向，不下定论；coreFacts 留空，人物的过去等正文写到再定。"]
-      : []),
+    "   personalityCore 只写眼前看得出的一两个倾向，不下定论；coreFacts 留空，人物的过去等正文写到再定。",
     `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldState（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
     "",
     "请严格输出符合以下结构的纯 JSON：",
@@ -302,11 +296,7 @@ export async function generateInitialProjectBundle(
       { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
       { role: "user", content: userPrompt },
     ],
-    schema: openPlan
-      ? InitialProjectBundleSchema
-      : InitialProjectBundleSchema.superRefine((b, ctx) =>
-          requireChapterSketches(b.firstVolumeOutline, ctx, ["firstVolumeOutline"]),
-        ),
+    schema: InitialProjectBundleSchema,
     schemaHint: INITIAL_BUNDLE_HINT,
     label: "architect:init",
   });
@@ -317,9 +307,6 @@ export async function generateInitialProjectBundle(
     initialPlannedVolumes,
     config.chaptersPerVolume,
     config.targetTotalChapters,
-  );
-  const clampedVol1Sketches = result.data.firstVolumeOutline.chapterSketches.filter(
-    (s) => s.chapterNumber >= 1 && s.chapterNumber <= vol1End,
   );
 
   const normalizedBundle: InitialProjectBundle = {
@@ -333,15 +320,8 @@ export async function generateInitialProjectBundle(
     firstVolumeOutline: {
       ...result.data.firstVolumeOutline,
       volumeNumber: 1,
-      ...(openPlan ? { milestones: [] } : {}),
-      chapterSketches: openPlan
-        ? []
-        : clampedVol1Sketches.length > 0
-          ? clampedVol1Sketches
-          : result.data.firstVolumeOutline.chapterSketches.slice(0, vol1End).map((s, idx) => ({
-              ...s,
-              chapterNumber: idx + 1,
-            })),
+      milestones: [],
+      chapterSketches: [],
     },
     initialCharacters: result.data.initialCharacters.map((c) => ({
       ...c,

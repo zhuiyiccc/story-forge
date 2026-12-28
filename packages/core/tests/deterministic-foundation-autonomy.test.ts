@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileSystemNovelRepository,
   StoryOrchestrator,
+  answerPick,
   buildChapterContractDirective,
   buildOutlinerGateSchema,
   buildStaticSystemPrefix,
@@ -16,6 +17,7 @@ import {
   detectPrematureSpoilerLeak,
   extractExpectedQuantifiedOutcomes,
   extractLockedFutureSpoilerTerms,
+  readPendingPick,
   shouldPauseAfterOutline,
   stripLateRevealWorldBibleBlocks,
   validateChapterContractGate,
@@ -27,6 +29,7 @@ import {
   type LLMGateway,
   type VolumeOutline,
 } from "../src/index.js";
+import { runDraftLintCriticStage } from "../src/core/orchestrator/draft-critic-loop.js";
 
 const SAMPLE_WORLD_BIBLE = `# 九霄大陆
 
@@ -647,15 +650,107 @@ describe("Physical Spoiler Isolation & Inter-Chapter State Contracts", () => {
       });
       await repo.saveSnapshot(0);
 
-      const orchestrator = new StoryOrchestrator(repo, mockGateway);
-      const res = await orchestrator.runChapters({ chapters: 1, autonomyMode: "full_auto" });
-      expect(res.chaptersCompletedThisRun).toBe(1);
+      const beats: ChapterBeats = {
+        chapterNumber: 1,
+        volumeNumber: 1,
+        title: "三道烙印与一块碎铁",
+        povCharacter: "陆沉",
+        openingType: "tension",
+        endingType: "reveal",
+        emotionalBeat: "payoff",
+        conflictPattern: "以命换命",
+        openingBridge: "寒夜荒原石缝，陆沉紧握生锈猎叉迎战异兽",
+        coreConflict: "异兽破口扑杀",
+        protagonistGoal: "杀兽护妹并夺下铁片",
+        midChapterTurn: "猎叉折断，陆沉以臂引兽反杀",
+        payoffPoint: "斩杀异兽，小臂烙印增至三道，捡获碎铁片",
+        chapterHook: "铁片背面浮现模糊徽记",
+        featuredCharacters: ["char_luchen", "char_luzhao"],
+        chapterContract: {
+          endLocation: "荒原石缝口",
+          allowsSceneJump: false,
+          nextChapterHandoffStatus: "aligned",
+          handoffNote: "兄妹带着碎铁片准备返回落星镇",
+          requiredDeliverables: ["陆沉斩杀异兽并拿到铁片", "陆沉小臂烙印变成3道"],
+        },
+        beats: [
+          {
+            order: 1,
+            weight: "normal",
+            sceneLocation: "荒原石缝",
+            characters: ["陆沉", "陆昭"],
+            action: "异兽猛扑石缝，陆沉架叉硬抗",
+            delta: "石缝崩塌一角",
+          },
+          {
+            order: 2,
+            weight: "spotlight",
+            sceneLocation: "荒原石缝口",
+            characters: ["陆沉", "陆昭"],
+            action: "陆沉借断叉反刺异兽咽喉，小臂浮现三道烙印并捡起碎铁片",
+            delta: "斩杀异兽，烙印增至三道",
+          },
+        ],
+        doNotRecap: [],
+        secretsDoNotRevealYet: [],
+        foreshadowingToPlant: [],
+        foreshadowingToAdvanceOrResolve: [],
+        targetWordRange: [600, 1800],
+      };
+
+      const chars = await repo.readCharacters();
+      const draftRes = await runDraftLintCriticStage({
+        repo,
+        gateway: mockGateway,
+        emit: () => {},
+        persistStage: async () => {},
+        config,
+        chapterNumber: 1,
+        completedChapters: 0,
+        minStageOrder: 0,
+        worldBible: "落星镇外是荒原。",
+        styleGuide: "短句克制。",
+        styleReference: null,
+        bookOutline: SAMPLE_BOOK_OUTLINE,
+        volumeOutline: SAMPLE_VOLUME_OUTLINE,
+        volumeSummaries: [],
+        sagaSummaries: [],
+        worldLedger: null,
+        beats,
+        timeline: {
+          currentDay: 1,
+          timeOfDay: "日暮",
+          seasonOrDate: "初秋",
+          recentEvents: [],
+        },
+        characters: chars,
+        featuredNamesOrIdsOverride: beats.featuredCharacters,
+        relevantForeshadowing: [],
+        canonicalFacts: [],
+        recentSummaries: [],
+        historyHits: [],
+        rollingBanlist: [],
+        whitelist: ["陆沉", "陆昭"],
+        recentChapterObjs: [],
+        recentChapterEndings: [],
+        ledgerBeforeResources: [],
+        ledgerAfterResources: [],
+        closingContext: {
+          mode: "normal",
+          chapterNumber: 1,
+          volumeNumber: 1,
+          volumeEndChapter: 15,
+          isFinalVolume: false,
+          openEnding: false,
+          serialMode: "fixed",
+          chaptersRemainingInVolume: 14,
+        },
+      });
       // Attempt 1 dropped "三道" even though Critic returned pass=true -> 0-token gate MUST have forced attempt 2!
       expect(writerCalls).toBe(2);
       expect(secondDraftPrompt).toContain("0-Token 硬门禁必改项");
       expect(secondDraftPrompt).toContain("3道");
-      const finalText = await repo.readChapterText(1);
-      expect(finalText).toContain("三道暗红烙印");
+      expect(draftRes.draftBody).toContain("三道暗红烙印");
     } finally {
       closeAllNovelRepositories(tmpDir);
       await fs.rm(tmpDir, { recursive: true, force: true });
@@ -695,23 +790,23 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
     ).toBe(true);
   });
 
-  it("orchestrates L3 (pauses on key Ch1, resumes Ch1 to commit, auto-runs standard Ch4) and L4 (continuous run)", async () => {
+  it("enforces interactive step-by-step author checkpoints even for legacy classic/full_auto configs", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-autonomy-"));
     tempDirs.push(tmpDir);
     const repo = new FileSystemNovelRepository(tmpDir);
 
     const config = createDefaultNovelConfig({
       slug: "autonomy-test",
-      title: "分级自驾测试",
+      title: "统一边写边查测试",
       genre: "悬疑",
-      premise: "测试 L2/L3/L4 节奏控制",
+      premise: "测试去掉一键生成后统一走边写边选流程",
       targetTotalChapters: 6,
       chaptersPerVolume: 6,
     });
     config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
-    config.style.antiDryness.minWordsPerBeat = 150;
-    config.style.craft.outlinerBakeoff = "off";
-    config.style.antiRepetition.lineEditorMode = "off";
+    // Simulate a legacy novel.config.yaml still carrying classic/full_auto settings
+    config.style.craft.draftWorkflow = "classic";
+    config.style.craft.autonomyMode = "full_auto";
 
     const buildBody = (ch: number) =>
       [
@@ -740,46 +835,44 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
         const m = label.match(/ch-(\d+)/);
         if (m?.[1]) activeCh = Number.parseInt(m[1], 10);
 
-        if (label.startsWith("outliner:")) {
-          const resolutions = [
-            "intellect_breakthrough",
-            "tactical_trap",
-            "negotiation_deal",
-            "stealth_infiltration",
-            "faction_leverage",
-            "force_suppression",
-          ] as const;
-          const beats = makeBaseBeats({
-            chapterNumber: activeCh,
-            title: `第${activeCh}章测试标题`,
-            povCharacter: "林远",
-            conflictPattern: `调查冲突${activeCh}`,
-            resolutionType: resolutions[(activeCh - 1) % resolutions.length],
-            featuredCharacters: ["林远", "老陈"],
-            targetWordRange: [800, 2000],
-            beats: [
-              {
-                order: 1,
-                sceneLocation: "老陈杂货铺",
-                characters: ["林远", "老陈"],
-                action: `第${activeCh}章对质提货单并追问货物去向`,
-                obstacle: "老陈拒不交底",
-                turn: "林远拍出铜钥匙逼其松口",
-                delta: "确认仓库失窃并发现巷口追兵逼近",
-              },
-              {
-                order: 2,
-                sceneLocation: "杂货铺后窗",
-                characters: ["林远", "老陈"],
-                action: "熄灯准备撤离并决定下一步落脚点",
-                obstacle: "追兵迫近",
-                turn: "约定在码头旧屋汇合",
-                delta: "两人达成临时同盟，准备转移",
-              },
-            ],
-          });
+        if (label.startsWith("directions:")) {
           return {
-            content: JSON.stringify(beats),
+            content: JSON.stringify({
+              directions: [1, 2, 3, 4].map((n) => ({
+                title: `第${activeCh}章走向${n}`,
+                summary: `林远与老陈第${activeCh}章展开第${n}种博弈。`,
+                offstage: "",
+                offPlan: n === 4,
+                cast: ["林远", "老陈"],
+                place: "老陈杂货铺",
+                conflict: (["对峙", "潜入", "谈判", "抉择"] as const)[(activeCh + n) % 4],
+                ending: (["reveal", "freeze_action", "hook_dialogue", "reversal"] as const)[(activeCh + n) % 4],
+                changes: [],
+              })),
+            }),
+            promptTokens: 10,
+            cacheHitTokens: 0,
+            completionTokens: 10,
+            estimatedCostUsd: 0.0001,
+            durationMs: 1,
+          };
+        }
+
+        if (label.startsWith("frame:")) {
+          return {
+            content: JSON.stringify({
+              title: `第${activeCh}章测试标题`,
+              povCharacter: "林远",
+              featuredCharacters: ["林远", "老陈"],
+              emotionalBeat: "payoff",
+              startLocation: "老陈杂货铺",
+              start: "林远推门进铺拍出铜钥匙逼问账本",
+              endLocation: "杂货铺后窗",
+              end: "两人带提货单从后窗撤离",
+              mustHappen: ["拿到提货单"],
+              facts: [],
+              secrets: [],
+            }),
             promptTokens: 10,
             cacheHitTokens: 0,
             completionTokens: 10,
@@ -799,23 +892,9 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
           };
         }
 
-        if (label.startsWith("critic:")) {
+        if (label.startsWith("fact-check:")) {
           return {
-            content: JSON.stringify({
-              pass: true,
-              overallScore: 88,
-              naturalnessScore: 87,
-              clarityScore: 88,
-              engagementScore: 86,
-              hookPullScore: 85,
-              continuityErrors: [],
-              oocIssues: [],
-              bloatIssues: [],
-              naturalnessIssues: [],
-              engagementIssues: [],
-              beatCoverage: { coveredCount: 2, missingBeats: [] },
-              revisionInstructions: "",
-            }),
+            content: JSON.stringify({ uses: [], knows: [], conflicts: [] }),
             promptTokens: 10,
             cacheHitTokens: 0,
             completionTokens: 10,
@@ -824,54 +903,25 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
           };
         }
 
-        if (label.startsWith("archivist:")) {
-          return {
-            content: JSON.stringify({
-              characterUpdates: [],
-              newCharacters: [],
-              newForeshadowing: [],
-              foreshadowingUpdates: [],
-              canonicalFactsAdd: [],
-              canonicalFactsSupersede: [],
-              timelineAdvance: {
-                daysElapsed: 1,
-                newTimeOfDay: "夜",
-                eventSummary: `第${activeCh}章林远逼问老陈`,
-              },
-              chapterSummary: {
-                chapterNumber: activeCh,
-                title: `第${activeCh}章测试标题`,
-                openingType: "dialogue",
-                endingType: "hook_dialogue",
-                emotionalBeat: "payoff",
-                conflictPattern: `模式${activeCh}`,
-                summary: `第${activeCh}章林远逼问老陈并撤离。`,
-                keyEvents: [`第${activeCh}章对质`],
-                unresolvedThreads: [],
-                endingState: "夜雨中撤出杂货铺",
-                wordCount: 500,
-              },
-            }),
-            promptTokens: 10,
-            cacheHitTokens: 0,
-            completionTokens: 10,
-            estimatedCostUsd: 0.0001,
-            durationMs: 1,
-          };
-        }
-
-        // audit fallback
         return {
           content: JSON.stringify({
-            auditedAtChapter: activeCh,
-            driftAssessment: "on_track",
-            summary: "正常",
-            overdueForeshadowingIds: [],
-            foreshadowingIdsToClose: [],
-            repeatedPatternsWarning: [],
-            bannedConflictPatterns: [],
-            pacingAdjustments: [],
-            updatedUpcomingSketches: [],
+            characterUpdates: [],
+            newCharacters: [],
+            newForeshadowing: [],
+            foreshadowingUpdates: [],
+            canonicalFactsAdd: [],
+            canonicalFactsSupersede: [],
+            timelineAdvance: {
+              daysElapsed: 1,
+              newTimeOfDay: "夜",
+              eventSummary: `第${activeCh}章林远逼问老陈`,
+            },
+            chapterSummary: {
+              summary: `第${activeCh}章林远逼问老陈并撤离。`,
+              keyEvents: [`第${activeCh}章对质`],
+              unresolvedThreads: [],
+              endingState: "夜雨中撤出杂货铺",
+            },
           }),
           promptTokens: 10,
           cacheHitTokens: 0,
@@ -907,13 +957,8 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
       volumeNumber: 1,
       title: "雨港暗涌",
       mainConflict: "林远追查失窃提货单",
-      milestones: [{ targetChapter: 6, event: "东仓对决", mustResolveForeshadowing: [] }],
-      chapterSketches: [1, 2, 3, 4, 5, 6].map((n) => ({
-        chapterNumber: n,
-        workingTitle: `第${n}章测试`,
-        summary: `第${n}章林远推进调查。`,
-        conflictPattern: `模式${n}`,
-      })),
+      milestones: [],
+      chapterSketches: [],
     });
     await repo.writeCharacters([
       {
@@ -981,47 +1026,31 @@ describe("Tiered Autonomy Modes (L2 / L3 / L4)", () => {
     const events: EngineEvent[] = [];
     const orchestrator = new StoryOrchestrator(repo, mockGateway, (e) => events.push(e));
 
-    // 1. Default L3 (`director_key_chapters`): Ch1 is Golden-3 key chapter -> MUST pause after OUTLINE!
-    const ch1Plan = await orchestrator.runChapters({ chapters: 3 });
-    expect(ch1Plan.pausedAfterOutline).toBe(true);
-    expect(ch1Plan.plannedChapter).toBe(1);
-    expect(ch1Plan.chaptersCompletedThisRun).toBe(0);
-    expect(ch1Plan.pauseReason).toContain("L3 关键章导演模式");
-    expect(events.some((e) => e.type === "outline_awaiting_approval" && e.chapterNumber === 1)).toBe(true);
+    // Even with legacy classic + full_auto, runChapters MUST pause at every author checkpoint!
+    const step1 = await orchestrator.runChapters({ chapters: 3, autonomyMode: "full_auto" });
+    expect(step1.awaitingPick).toBe("directions");
+    expect(step1.chaptersCompletedThisRun).toBe(0);
+    expect((await readPendingPick(repo))?.kind).toBe("directions");
 
-    // 2. Resuming Ch1 after approval MUST draft & commit Ch1, then pause on key Ch2!
-    const afterApprove1 = await orchestrator.runChapters({ chapters: 2, resume: true });
-    expect(afterApprove1.chaptersCompletedThisRun).toBe(1);
-    expect(afterApprove1.totalCompletedChapters).toBe(1);
-    expect(afterApprove1.pausedAfterOutline).toBe(true);
-    expect(afterApprove1.plannedChapter).toBe(2);
+    await answerPick(repo, 1, { kind: "directions", indexes: [1], note: "", acceptFarPoints: false });
+    const step2 = await orchestrator.runChapters({ chapters: 3, resume: true, autonomyMode: "full_auto" });
+    expect(step2.awaitingPick).toBe("drafts");
+    expect(step2.chaptersCompletedThisRun).toBe(0);
 
-    // 3. L4 (`full_auto`) finishes Ch2 + Ch3 continuously without pausing!
-    const l4Run = await orchestrator.runChapters({
-      chapters: 2,
-      resume: true,
-      autonomyMode: "full_auto",
-    });
-    expect(l4Run.pausedAfterOutline).toBeUndefined();
-    expect(l4Run.chaptersCompletedThisRun).toBe(2);
-    expect(l4Run.totalCompletedChapters).toBe(3);
+    await answerPick(repo, 1, { kind: "drafts", index: 1 });
+    const step3 = await orchestrator.runChapters({ chapters: 3, resume: true, autonomyMode: "full_auto" });
+    expect(step3.awaitingPick).toBe("final");
+    expect(step3.chaptersCompletedThisRun).toBe(0);
 
-    // 4. Now at Ch4 (standard chapter, NOT key!): L3 auto-runs Ch4 without pausing!
-    const l3Standard = await orchestrator.runChapters({
-      chapters: 1,
-      autonomyMode: "director_key_chapters",
-    });
-    expect(l3Standard.pausedAfterOutline).toBeUndefined();
-    expect(l3Standard.chaptersCompletedThisRun).toBe(1);
-    expect(l3Standard.totalCompletedChapters).toBe(4);
-
-    // 5. At Ch5 (standard chapter): L2 (`director_every_chapter`) STILL pauses after OUTLINE!
-    const l2Run = await orchestrator.runChapters({
-      chapters: 1,
-      autonomyMode: "director_every_chapter",
-    });
-    expect(l2Run.pausedAfterOutline).toBe(true);
-    expect(l2Run.plannedChapter).toBe(5);
-    expect(l2Run.pauseReason).toContain("L2 精雕导演模式");
+    const finalPick = await readPendingPick(repo);
+    expect(finalPick?.kind).toBe("final");
+    if (finalPick?.kind === "final") {
+      await answerPick(repo, 1, { kind: "final", body: finalPick.body });
+    }
+    const step4 = await orchestrator.runChapters({ chapters: 2, resume: true, autonomyMode: "full_auto" });
+    expect(step4.chaptersCompletedThisRun).toBe(1);
+    expect(step4.awaitingPick).toBe("directions");
+    expect(step4.plannedChapter).toBe(2);
+    expect(events.some((e) => e.type === "awaiting_pick" && e.kind === "final")).toBe(true);
   });
 });

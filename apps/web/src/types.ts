@@ -28,6 +28,13 @@ export interface CraftStrategyConfigData {
   outlinerBakeoff: OutlinerBakeoffMode;
   keyChapterWriterUpgrade: KeyChapterWriterUpgrade;
   draftWorkflow?: DraftWorkflow;
+  draftCandidates?: number;
+}
+
+export interface DirectionPickSelection {
+  indexes: number[];
+  note: string;
+  acceptFarPoints: boolean;
 }
 
 export type PendingPickData = { chapterNumber: number } & (
@@ -47,16 +54,21 @@ export type PendingPickData = { chapterNumber: number } & (
         ending: string;
         volumes: Array<{ volumeNumber: number; goal: string; climax: string; keyTurningPoint: string }>;
       };
+      previousPick?: DirectionPickSelection;
     }
   | {
       kind: "drafts";
       title: string;
       candidates: Array<{ index: number; body: string; words: number; notes: string[] }>;
+      canBackToDirections?: boolean;
+      guidance?: string;
     }
   | {
       kind: "facts";
       title: string;
       conflicts: Array<{ id: string; quote: string; record: string; problem: string }>;
+      canBackToDrafts?: boolean;
+      canBackToDirections?: boolean;
     }
   | {
       kind: "final";
@@ -64,6 +76,8 @@ export type PendingPickData = { chapterNumber: number } & (
       body: string;
       settled: Array<{ problem: string; decision: "fix" | "keep" | "ignore" }>;
       warnings: string[];
+      canBackToDrafts?: boolean;
+      canBackToDirections?: boolean;
     }
 );
 
@@ -72,7 +86,34 @@ export type PickAnswerData =
   | { kind: "drafts"; index: number }
   | { kind: "facts"; decisions: Array<"fix" | "keep" | "ignore"> }
   | { kind: "final"; body: string }
-  | { kind: "redo"; what: "directions" | "drafts" };
+  | { kind: "recheck"; body: string }
+  | { kind: "back"; to: "directions" | "drafts" }
+  | { kind: "redo"; what: "directions" | "drafts"; guidance?: string };
+
+export interface DraftRefineHunkData {
+  id: string;
+  mode: "replace" | "insert_after" | "delete";
+  paragraphStart: number;
+  paragraphEnd: number;
+  beforeText: string;
+  afterText: string;
+  reason?: string;
+}
+
+export interface DraftRefineChatMessageInput {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface DraftRefineChatResponse {
+  ok: boolean;
+  reply: string;
+  hunks: DraftRefineHunkData[];
+  previewBody: string;
+  wordCountBefore: number;
+  wordCountAfter: number;
+  model: string;
+}
 
 export interface ReaderPromiseItemData {
   id: string;

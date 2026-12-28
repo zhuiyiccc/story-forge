@@ -67,14 +67,14 @@ export const AutonomyModeSchema = z.enum([
 export const DraftWorkflowSchema = z.enum(["classic", "pick"]);
 
 export const CraftStrategyConfigSchema = z.object({
-  /** Writing autonomy level: L2 per-chapter director, L3 key-chapter director (recommended), or L4 full auto */
-  autonomyMode: AutonomyModeSchema.default("director_key_chapters"),
-  /** Two-angle low-cost Outliner bake-off before expanding full L3 beats */
+  /** Kept for legacy YAML compatibility; chapter creation always runs step-by-step with author checks */
+  autonomyMode: AutonomyModeSchema.default("director_every_chapter"),
+  /** Legacy setting retained for backward-compatible YAML parsing */
   outlinerBakeoff: OutlinerBakeoffModeSchema.default("key_chapters"),
   /** Model upgrade strategy when drafting/revising key chapters (Golden 3, milestones, volume climax) */
   keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.default("explicit_route"),
-  /** classic: one draft, reviewed and repaired. pick: several drafts from a start/end frame, the reader picks one */
-  draftWorkflow: DraftWorkflowSchema.default("classic"),
+  /** Legacy field accepted on load; unified workflow is always step-by-step pick-and-check */
+  draftWorkflow: DraftWorkflowSchema.default("pick"),
   draftCandidates: z.number().int().min(2).max(5).default(3),
 });
 

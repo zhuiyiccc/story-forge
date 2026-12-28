@@ -19,6 +19,8 @@ export interface CandidatePromptInput {
   worldLedger?: WorldLedger | null;
   closingDirective?: string | null;
   directorDirectivesText?: string;
+  /** Key instructions supplied by the author when regenerating a fresh batch of drafts */
+  rewriteGuidance?: string;
 }
 
 /** Different ways into the same chapter, so the drafts differ in more than wording. */
@@ -87,6 +89,11 @@ export function buildCandidateMessages(input: CandidatePromptInput, angle: numbe
           ? [`【作者要求，优先满足】\n${input.directorDirectivesText.trim()}`]
           : []),
         `【第 ${beats.chapterNumber} 章《${beats.title}》】\n从这里开始：${beats.openingBridge ?? beats.beats[0]?.action}\n到这里结束：${beats.chapterHook ?? beats.beats.at(-1)?.action}${deliverables.length > 0 ? `\n结束前要成真：\n${list(deliverables)}` : ""}`,
+        ...(input.rewriteGuidance?.trim()
+          ? [
+              `【作者对本次重写新稿的关键要求（最高优先级，若与上面框架细节有冲突，以这里为准）】\n${input.rewriteGuidance.trim()}`,
+            ]
+          : []),
         `用${beats.povCharacter}的视角写完这一章，${beats.targetWordRange[0]} 到 ${beats.targetWordRange[1]} 字。写法：${DRAFT_ANGLES[angle]}中间怎么发生由你决定。只输出正文，不写标题。`,
       ].join("\n\n"),
     },

@@ -293,8 +293,8 @@ test.describe("Novel IDE 三栏写作器与 AI 协同对话闭环", () => {
     await page.keyboard.press("Alt+ArrowLeft");
     await expect(cmContent).toContainText("【本地防丢自动暂存测试句】");
 
-    // Attempting to switch to "自动创作" triggers in-app themed confirmation dialog; canceling keeps us in editor
-    await page.getByRole("button", { name: "自动创作" }).click();
+    // Attempting to switch to "章节创作" triggers in-app themed confirmation dialog; canceling keeps us in editor
+    await page.getByRole("button", { name: "章节创作" }).click();
     const confirmDlg = page.getByTestId("app-confirm-dialog");
     await expect(confirmDlg).toBeVisible();
     await expect(confirmDlg).toContainText("未保存");

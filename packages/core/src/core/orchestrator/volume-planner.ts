@@ -5,10 +5,7 @@ import type {
 } from "../../schemas/index.js";
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
-import {
-  extendBookOutlineSaga,
-  generateNextVolumeOutline,
-} from "../../agents/architect.js";
+import { extendBookOutlineSaga } from "../../agents/architect.js";
 import {
   summarizeCompletedSaga,
   summarizeCompletedVolume,
@@ -187,41 +184,16 @@ export async function ensureVolumeOutline(
     });
   }
 
-  if (config.style.craft.draftWorkflow === "pick") {
-    const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
-    const openOutline: VolumeOutline = {
-      volumeNumber,
-      title: far?.title ?? `第 ${volumeNumber} 卷`,
-      mainConflict: far?.goal ?? bookOutline.endingAnchor,
-      milestones: [],
-      chapterSketches: [],
-    };
-    await repo.writeVolumeOutline(openOutline);
-    return openOutline;
-  }
-
-  const startChapter = (volumeNumber - 1) * config.chaptersPerVolume + 1;
-  const endChapter = Math.min(config.targetTotalChapters, volumeNumber * config.chaptersPerVolume);
-
-  const { volumeOutline, reasoning } = await generateNextVolumeOutline({
-    gateway,
-    worldBible,
-    bookOutline,
-    volumeSummaries,
-    sagaSummaries,
-    worldLedger,
+  const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
+  const openOutline: VolumeOutline = {
     volumeNumber,
-    startChapter,
-    endChapter,
-    openForeshadowingSummary: openFsText,
-    narrativeMode: config.style.narrativeMode,
-  });
-  if (reasoning) {
-    await repo.writeReasoningLog(`architect-vol-${volumeNumber}`, reasoning);
-  }
-
-  await repo.writeVolumeOutline(volumeOutline);
-  return volumeOutline;
+    title: far?.title ?? `第 ${volumeNumber} 卷`,
+    mainConflict: far?.goal ?? bookOutline.endingAnchor,
+    milestones: [],
+    chapterSketches: [],
+  };
+  await repo.writeVolumeOutline(openOutline);
+  return openOutline;
 }
 
 /**

@@ -1147,7 +1147,7 @@ export function ReaderView({
       setShowReviseBox(false);
       setReviseNote("");
       setSaveMessage(
-        `已提交第 ${detail.chapterNumber} 章${reviseMode === "polish" ? "定点精修" : "带意见重写"}任务，可在「自动创作」查看实时流，完成后自动刷新。`,
+        `已提交第 ${detail.chapterNumber} 章${reviseMode === "polish" ? "定点精修" : "带意见重写"}任务，可在「章节创作」查看实时流，完成后自动刷新。`,
       );
       onChapterEdited();
     } catch (err) {
@@ -1362,7 +1362,7 @@ export function ReaderView({
         <FileCheck2 className="mb-3 h-10 w-10 text-stone-400" />
         <p className="text-base font-medium text-stone-700">《{title}》尚未生成章节</p>
         <p className="mt-1 text-sm text-stone-500">
-          你可以直接手写/AI 共创第 1 章，或切换到「自动创作」标签页按大纲自动生成。
+          你可以直接手写/AI 共创第 1 章，或切换到「章节创作」标签页边写边选逐章推进。
         </p>
         {!isOffline && (
           <button

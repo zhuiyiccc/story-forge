@@ -16,19 +16,18 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await page.goto("/");
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
 
-    // 1. RunConsole: toggle autonomy level & Phase 3 craft strategy controls & verify persistence
-    await page.getByRole("button", { name: "自动创作" }).click();
-    const autonomySelect = page.getByLabel("创作自动驾驶分级");
-    const bakeoffSelect = page.getByLabel("细纲双案竞优策略");
+    // 1. RunConsole: verify unified step-by-step console controls (candidates count & key-chapter route) persist & classic auto controls are removed
+    await page.getByRole("button", { name: "章节创作" }).click();
+    await expect(page.getByLabel("创作自动驾驶分级")).toHaveCount(0);
+    await expect(page.getByLabel("细纲双案竞优策略")).toHaveCount(0);
+    await expect(page.getByLabel("写法", { exact: true })).toHaveCount(0);
+    const candidatesSelect = page.getByLabel("候选稿数量");
     const upgradeSelect = page.getByLabel("关键章执笔模型升级策略");
-    await expect(autonomySelect).toBeVisible();
-    await expect(autonomySelect).toHaveValue("director_key_chapters");
-    await expect(bakeoffSelect).toBeVisible();
+    await expect(candidatesSelect).toBeVisible();
+    await expect(candidatesSelect).toHaveValue("3");
     await expect(upgradeSelect).toBeVisible();
 
-    await autonomySelect.selectOption("director_every_chapter");
-    await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
-    await bakeoffSelect.selectOption("always");
+    await candidatesSelect.selectOption("4");
     await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
     await upgradeSelect.selectOption("auto_pro");
     await expect(page.getByText("已更新写作控制与质量增强策略")).toBeVisible();
@@ -36,12 +35,10 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     // Restore back to defaults cleanly after verifying reload persistence
     await page.reload();
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
-    await page.getByRole("button", { name: "自动创作" }).click();
-    await expect(page.getByLabel("创作自动驾驶分级")).toHaveValue("director_every_chapter");
-    await expect(page.getByLabel("细纲双案竞优策略")).toHaveValue("always");
+    await page.getByRole("button", { name: "章节创作" }).click();
+    await expect(page.getByLabel("候选稿数量")).toHaveValue("4");
     await expect(page.getByLabel("关键章执笔模型升级策略")).toHaveValue("auto_pro");
-    await page.getByLabel("创作自动驾驶分级").selectOption("director_key_chapters");
-    await page.getByLabel("细纲双案竞优策略").selectOption("key_chapters");
+    await page.getByLabel("候选稿数量").selectOption("3");
     await page.getByLabel("关键章执笔模型升级策略").selectOption("explicit_route");
 
     // 2. BibleEditor -> Multi-Model Routing: enable & disable optional writerKeyChapter route
@@ -143,8 +140,8 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await expect(saveBtn).toBeVisible();
     await page.getByRole("button", { name: "取消编辑" }).click();
 
-    // 5. Global 3-theme propagation: dark theme persists across 自动创作 / 蓝本大纲 / 记忆档案 / 书架
-    await page.getByRole("button", { name: "自动创作" }).click();
+    // 5. Global 3-theme propagation: dark theme persists across 章节创作 / 蓝本大纲 / 记忆档案 / 书架
+    await page.getByRole("button", { name: "章节创作" }).click();
     expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
     await page.getByRole("button", { name: "蓝本大纲" }).click();
     expect(await page.evaluate(() => document.documentElement.dataset.studioTheme)).toBe("dark");
@@ -163,7 +160,7 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     const continueCreateBtn = page.getByRole("button", { name: "继续创作" }).first();
     await expect(continueCreateBtn).toBeVisible();
     await continueCreateBtn.click();
-    await expect(page.getByRole("heading", { name: "全自动创作控制台" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "边写边选创作台" })).toBeVisible();
 
     expect(errors).toEqual([]);
   });

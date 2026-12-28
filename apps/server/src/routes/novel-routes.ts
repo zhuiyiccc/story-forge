@@ -70,7 +70,7 @@ const CreateNovelBodySchema = z.object({
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
   narrativeMode: NarrativeModeSchema.default("engaging_plot"),
-  draftWorkflow: DraftWorkflowSchema.default("classic"),
+  draftWorkflow: DraftWorkflowSchema.default("pick"),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
   fastThinking: z.boolean().optional(),
@@ -122,6 +122,7 @@ const UpdateStyleBodySchema = z.object({
       outlinerBakeoff: OutlinerBakeoffModeSchema.optional(),
       keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.optional(),
       draftWorkflow: DraftWorkflowSchema.optional(),
+      draftCandidates: z.number().int().min(2).max(5).optional(),
     })
     .optional(),
 });
@@ -398,7 +399,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
     });
     baseConfig.volumeClosingWindow = body.volumeClosingWindow;
     baseConfig.openEnding = body.openEnding;
-    baseConfig.style.craft.draftWorkflow = body.draftWorkflow;
+    baseConfig.style.craft.draftWorkflow = "pick";
     const config = await settingsStore.applyModelSelectionsToNovelConfig(baseConfig, {
       fastProvider: body.fastProvider,
       fastModel: body.fastModel,
@@ -1499,6 +1500,9 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
                   : {}),
                 ...(parsed.data.craft.draftWorkflow
                   ? { draftWorkflow: parsed.data.craft.draftWorkflow }
+                  : {}),
+                ...(parsed.data.craft.draftCandidates !== undefined
+                  ? { draftCandidates: parsed.data.craft.draftCandidates }
                   : {}),
               },
             }

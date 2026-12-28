@@ -122,7 +122,7 @@ export function BibleEditorView({
       styleMd !== data.styleGuideMarkdown ||
       configYaml !== data.configYaml);
 
-  const picking = data?.config.style?.craft?.draftWorkflow === "pick";
+  const picking = true;
 
   useEffect(() => {
     onUnsavedChangesChange?.(isBibleDirty);
@@ -364,7 +364,7 @@ export function BibleEditorView({
 
       {picking && (tab === "style" || tab === "styleRef") && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-          本书用的是「边写边选」，写稿时不看{tab === "style" ? "这份文风规范" : "样章"}，免得每章写得雷同。改回「写一稿，审校后修改」才会用到。
+          起草多稿时不直接套用{tab === "style" ? "这份文风规范" : "样章"}，以免每章写得雷同；在定稿阶段做划词精修或 AI 对话改稿时会参考它。
         </p>
       )}
 

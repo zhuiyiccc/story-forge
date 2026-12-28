@@ -437,9 +437,13 @@ program
   .option("--keep [numbers]", "事实冲突：保留正文、改账本；可写 1,3 只保留这几处，其余改正文")
   .option("--ignore [numbers]", "事实冲突：其实没冲突，正文和账本都不动；可写 1,3")
   .option("--ok", "定稿：就这样归档")
-  .option("--body <file>", "定稿：用这个文件里改好的正文归档")
-  .option("--redraft", "这批稿子都不要，按同一走向重写")
-  .option("--redirect", "换一批走向")
+  .option("--body <file>", "定稿：用这个文件里改好的正文归档（或配合 --recheck 重新对账）")
+  .option("--recheck", "定稿：保存改好的正文并重新对账，完成后回到定稿页")
+  .option("--back-drafts", "退回到挑稿阶段（保留现有候选稿）")
+  .option("--back-directions", "退回到挑走向阶段（保留现有走向）")
+  .option("--redraft", "这批稿子都不要，按同一走向重写（可配合 --guide 提供要求）")
+  .option("--redirect", "换一批走向（可配合 --guide 提供要求）")
+  .option("--guide <text>", "重写新稿或换一批走向时给 AI 的关键要求")
   .action(async (projectArg, indexArgs: string[], opts) => {
     const projectDir = path.resolve(projectArg);
     const repo = new FileSystemNovelRepository(projectDir);
@@ -451,8 +455,14 @@ program
       }
       const indexes = indexArgs.map((a) => parseIntArg(a, "index", 1, 5));
       let answer: PickAnswer | undefined;
-      if (opts.redirect || opts.redraft) {
-        answer = { kind: "redo", what: opts.redirect ? "directions" : "drafts" };
+      if (opts.backDrafts || opts.backDirections) {
+        answer = { kind: "back", to: opts.backDrafts ? "drafts" : "directions" };
+      } else if (opts.redirect || opts.redraft) {
+        answer = {
+          kind: "redo",
+          what: opts.redirect ? "directions" : "drafts",
+          ...(opts.guide ? { guidance: String(opts.guide) } : {}),
+        };
       } else if (pending.kind === "directions" && (indexes.length > 0 || opts.note)) {
         answer = {
           kind: "directions",
@@ -471,14 +481,24 @@ program
           ),
         };
       }
+      if (!answer && pending.kind === "final" && opts.recheck) {
+        answer = {
+          kind: "recheck",
+          body: opts.body ? await fs.readFile(path.resolve(String(opts.body)), "utf8") : pending.body,
+        };
+      }
       if (!answer && pending.kind === "final" && (opts.ok || opts.body)) {
         answer = { kind: "final", body: opts.body ? await fs.readFile(path.resolve(String(opts.body)), "utf8") : pending.body };
       }
       if (answer) {
         await answerPick(repo, pending.chapterNumber, answer);
         console.log("已记下。");
-        const n = answer.kind === "final" ? 2 : 1;
-        console.log(pc.dim(`继续：npm run cli -- run "${projectDir}" --resume -n ${n}`));
+        if (answer.kind === "back") {
+          console.log(pc.dim(`查看当前选择：npm run cli -- pick "${projectDir}"`));
+        } else {
+          const n = answer.kind === "final" ? 2 : 1;
+          console.log(pc.dim(`继续：npm run cli -- run "${projectDir}" --resume -n ${n}`));
+        }
         return;
       }
 
@@ -500,24 +520,32 @@ program
           console.log(pc.dim("同意就加 --accept-far"));
         }
       } else if (pending.kind === "drafts") {
+        if (pending.guidance) console.log(pc.yellow(`本批重写要求：${pending.guidance}`));
         for (const c of pending.candidates) {
           head(`第 ${c.index} 稿（${c.words} 字）`);
           for (const note of c.notes) console.log(pc.yellow(`注意：${note}`));
           console.log(c.body);
         }
+        console.log(pc.dim("\n退回挑走向用 --back-directions，带要求重写用 --redraft --guide \"...\""));
       } else if (pending.kind === "final") {
         head(`第 ${pending.chapterNumber} 章《${pending.title}》定稿前再看一遍`);
         console.log(pending.settled.length > 0 ? `对账：处理了 ${pending.settled.length} 处矛盾` : "对账：没查出矛盾");
         for (const w of pending.warnings) console.log(pc.yellow(`注意：${w}`));
         console.log(pending.body);
-        console.log(pc.dim("\n就这样归档用 --ok，用改好的正文归档用 --body <文件>"));
+        console.log(
+          pc.dim(
+            "\n就这样归档用 --ok，改稿归档用 --body <文件>，仅重新对账用 --recheck --body <文件>，退回挑稿用 --back-drafts，重写新稿用 --redraft --guide \"...\"",
+          ),
+        );
       } else {
         pending.conflicts.forEach((c, i) => {
           head(`冲突 ${i + 1}：${c.problem}`);
           if (c.quote) console.log(`正文：${c.quote}`);
           console.log(`账本：${c.record}`);
         });
-        console.log(pc.dim("\n改正文用 --fix，保留正文、改账本用 --keep，没冲突用 --ignore"));
+        console.log(
+          pc.dim("\n改正文用 --fix，保留正文、改账本用 --keep，没冲突用 --ignore；退回挑稿用 --back-drafts"),
+        );
       }
     } finally {
       repo.close();

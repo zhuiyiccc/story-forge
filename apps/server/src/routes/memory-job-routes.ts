@@ -9,6 +9,7 @@ import {
   ContextPinConfigSchema,
   DirectorNoteScopeSchema,
   ForeshadowingItemSchema,
+  ModelRouteSchema,
   StoryOrchestrator,
   TimelineStateSchema,
   WorldLedgerSchema,
@@ -19,11 +20,13 @@ import {
   lintChapter,
   answerPick,
   readPendingPick,
+  refineDraftWithChat,
   resolveActiveDirectorNotes,
   resolveConsistencyStateForChapter,
+  type ProviderConfig,
 } from "@story-forge/core";
 import type { BufferedEvent } from "../job-manager.js";
-import { validateSlug, type ServerRouteContext } from "./context.js";
+import { mergeIncrementalUsage, validateSlug, type ServerRouteContext } from "./context.js";
 
 const RunNovelBodySchema = z.object({
   chapters: z.number().int().min(1).max(200).default(1),
@@ -46,8 +49,33 @@ const AnswerPickBodySchema = z.object({
     z.object({ kind: z.literal("drafts"), index: z.number().int().positive() }),
     z.object({ kind: z.literal("facts"), decisions: z.array(z.enum(["fix", "keep", "ignore"])).min(1) }),
     z.object({ kind: z.literal("final"), body: z.string().min(1).max(120_000) }),
-    z.object({ kind: z.literal("redo"), what: z.enum(["directions", "drafts"]) }),
+    z.object({ kind: z.literal("recheck"), body: z.string().min(1).max(120_000) }),
+    z.object({ kind: z.literal("back"), to: z.enum(["directions", "drafts"]) }),
+    z.object({
+      kind: z.literal("redo"),
+      what: z.enum(["directions", "drafts"]),
+      guidance: z.string().max(1500).optional(),
+    }),
   ]),
+});
+
+const RefineDraftChatBodySchema = z.object({
+  chapterNumber: z.number().int().positive(),
+  title: z.string().max(120).optional(),
+  body: z.string().min(1, "当前正文不能为空").max(120_000),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().min(1).max(8000),
+      }),
+    )
+    .min(1)
+    .max(30),
+  selectedText: z.string().max(4000).optional(),
+  selectionStart: z.number().int().min(0).optional(),
+  selectionEnd: z.number().int().min(1).optional(),
+  modelOverride: ModelRouteSchema.optional(),
 });
 
 const PICK_MESSAGES = {
@@ -819,8 +847,119 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 409);
       }
-      return c.json({ ok: true });
+      return c.json({ ok: true, pick: await readPendingPick(repo) });
     });
+  });
+
+  // 11a-2. Multi-turn conversational AI draft refinement during the final-review step
+  app.post("/api/novels/:slug/pick/refine-chat", async (c) => {
+    const slug = c.req.param("slug");
+    if (ctx.isNovelBusy(slug)) {
+      return c.json({ error: "当前正在运行后台任务，请等待完成后再进行对话精修" }, 409);
+    }
+    const parsed = RefineDraftChatBodySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: parsed.error.issues[0]?.message ?? "对话精修参数校验失败",
+          details: parsed.error.issues,
+        },
+        400,
+      );
+    }
+
+    const repo = ctx.getRepo(slug);
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+
+    const [
+      config,
+      worldBible,
+      styleGuide,
+      styleReference,
+      beats,
+      characters,
+      summaries,
+      worldLedger,
+      runState,
+    ] = await Promise.all([
+      repo.readConfig(),
+      repo.readWorldBible(),
+      repo.readStyleGuide(),
+      repo.readStyleReference(),
+      repo.readChapterBeats(parsed.data.chapterNumber),
+      repo.readCharacters(),
+      repo.readChapterSummaries(),
+      repo.readWorldLedger(),
+      repo.readRunState(),
+    ]);
+
+    let providerOverride: ProviderConfig | undefined;
+    const routeOverride = parsed.data.modelOverride;
+    if (routeOverride && !config.providers[routeOverride.provider]) {
+      const resolved = await ctx.settingsStore.getProviderConfig(routeOverride.provider);
+      if (!resolved) {
+        return c.json(
+          { error: `未找到模型提供商「${routeOverride.provider}」的配置，请先在模型设置中配置。` },
+          400,
+        );
+      }
+      providerOverride = resolved;
+    }
+
+    const chapterTitle =
+      parsed.data.title?.trim() || beats?.title || `第 ${parsed.data.chapterNumber} 章`;
+
+    try {
+      const gateway = makeGateway(config);
+      gateway.loadUsage(runState.usage);
+      const result = await refineDraftWithChat({
+        gateway,
+        chapterNumber: parsed.data.chapterNumber,
+        chapterTitle,
+        genre: config.genre,
+        pov: config.style.pov,
+        narrativeMode: config.style.narrativeMode,
+        worldBible,
+        styleGuide,
+        styleReference,
+        beats,
+        characters,
+        recentSummaries: summaries,
+        worldLedger,
+        body: parsed.data.body,
+        messages: parsed.data.messages,
+        selectedText: parsed.data.selectedText,
+        selectionStart: parsed.data.selectionStart,
+        selectionEnd: parsed.data.selectionEnd,
+        routeOverride,
+        providerOverride,
+      });
+
+      const finalUsage = gateway.getUsage();
+      await ctx.withNovelLock(slug, async () => {
+        const latestRunState = await repo.readRunState();
+        await repo.writeRunState({
+          ...latestRunState,
+          usage: mergeIncrementalUsage(latestRunState.usage, runState.usage, finalUsage),
+          updatedAt: new Date().toISOString(),
+        });
+      });
+
+      return c.json({
+        ok: true,
+        reply: result.reply,
+        hunks: result.hunks,
+        previewBody: result.previewBody,
+        wordCountBefore: result.wordCountBefore,
+        wordCountAfter: result.wordCountAfter,
+        model: result.model,
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : `对话精修失败：${String(err)}` },
+        500,
+      );
+    }
   });
 
   // 11b. Two-stage co-creation: plan next chapter outline only

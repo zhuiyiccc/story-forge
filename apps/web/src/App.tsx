@@ -548,7 +548,7 @@ export function App() {
   const isRunning = liveJob?.status === "running";
   const tabs: Array<{ id: StudioTab; label: string; icon: typeof BookOpen }> = [
     { id: "reader", label: "阅读写作", icon: BookOpen },
-    { id: "run", label: "自动创作", icon: Activity },
+    { id: "run", label: "章节创作", icon: Activity },
     { id: "bible", label: "蓝本大纲", icon: BookMarked },
     { id: "memory", label: "记忆档案", icon: Database },
   ];
@@ -719,7 +719,7 @@ export function App() {
             <WifiOff className="mx-auto mb-3 h-8 w-8 text-amber-600" />
             <h2 className="text-base font-bold text-stone-900">离线模式下仅支持阅读已缓存章节</h2>
             <p className="mt-1.5 text-xs leading-relaxed text-stone-500">
-              自动创作、蓝本大纲与记忆档案需要连接电脑宿主服务。你可以先在阅读写作台离线追更，待连回局域网后自动同步进度。
+              章节创作、蓝本大纲与记忆档案需要连接电脑宿主服务。你可以先在阅读写作台离线追更，待连回局域网后自动同步进度。
             </p>
             <button
               type="button"

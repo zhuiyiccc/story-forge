@@ -26,6 +26,10 @@ const SavedDirectionsSchema = z.object({
   farPoints: FarPointsSchema.optional(),
   rejected: z.array(z.string()).default([]),
   pick: DirectionPickSchema.optional(),
+  /** Saved when the author steps back to re-pick from existing directions */
+  previousPick: DirectionPickSchema.optional(),
+  /** Optional key guidance provided when asking for a fresh batch of directions */
+  redoGuidance: z.string().optional(),
 });
 type SavedDirections = z.infer<typeof SavedDirectionsSchema>;
 
@@ -58,36 +62,52 @@ export async function pickDirection(repo: NovelRepository, chapterNumber: number
   if (pick.acceptFarPoints && saved.farPoints) {
     await repo.writeBookOutline(applyFarPoints(await repo.readBookOutline(), saved.farPoints));
   }
-  await save(repo, chapterNumber, { ...saved, pick });
+  const { previousPick: _prev, redoGuidance: _guide, ...rest } = saved;
+  await save(repo, chapterNumber, { ...rest, pick });
 }
 
-/** Turns the whole batch down; the next run proposes others and is told what to avoid. */
-export async function rejectDirections(repo: NovelRepository, chapterNumber: number): Promise<void> {
+/** Steps back to the existing direction options without spending tokens regenerating them. */
+export async function reopenDirections(repo: NovelRepository, chapterNumber: number): Promise<void> {
   const saved = await readDirections(repo, chapterNumber);
+  if (saved.directions.length === 0) throw new Error("当前章节还没有可供返回的走向，请重新生成走向");
+  const { pick, redoGuidance: _guide, ...rest } = saved;
+  await save(repo, chapterNumber, {
+    ...rest,
+    ...(pick ? { previousPick: pick } : {}),
+  });
+}
+
+/** Turns the whole batch down; the next run proposes others and is told what to avoid (and optional guidance). */
+export async function rejectDirections(
+  repo: NovelRepository,
+  chapterNumber: number,
+  guidance?: string,
+): Promise<void> {
+  const saved = await readDirections(repo, chapterNumber);
+  const trimmedGuidance = guidance?.trim();
   await save(repo, chapterNumber, {
     directions: [],
     rejected: [...saved.rejected, ...saved.directions.map((d) => `${d.title}：${d.summary}`)].slice(-12),
+    ...(trimmedGuidance ? { redoGuidance: trimmedGuidance } : {}),
   });
 }
 
 export async function runDirectionStage(params: {
   repo: NovelRepository;
   emit: (event: EngineEvent) => void;
-  autoPick: boolean;
-  input: Omit<ProposeDirectionsInput, "rejected">;
+  input: Omit<ProposeDirectionsInput, "rejected" | "redoGuidance">;
 }): Promise<ChosenDirection | null> {
   const { repo, emit, input } = params;
   const { chapterNumber } = input;
   let saved = await readDirections(repo, chapterNumber);
   if (saved.directions.length === 0) {
-    const { reasoning, ...proposed } = await proposeDirections({ ...input, rejected: saved.rejected });
+    const { reasoning, ...proposed } = await proposeDirections({
+      ...input,
+      rejected: saved.rejected,
+      redoGuidance: saved.redoGuidance,
+    });
     if (reasoning) await repo.writeReasoningLog(`directions-ch-${chapterNumber}`, reasoning);
     saved = { ...proposed, rejected: saved.rejected };
-    await save(repo, chapterNumber, saved);
-  }
-  if (!saved.pick && params.autoPick) {
-    // Far points stay as they are: changing the ending is the author's call.
-    saved = { ...saved, pick: { indexes: [1], note: "", acceptFarPoints: false } };
     await save(repo, chapterNumber, saved);
   }
   if (!saved.pick) {

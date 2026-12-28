@@ -637,16 +637,27 @@ program
   .command("rollback")
   .description("安全回滚到指定已提交章节的完整快照（自动恢复设定档案并清理后续章节）")
   .argument("<projectDir>", "小说项目目录路径")
-  .requiredOption("--to <chapterNumber>", "目标回滚章节号（0 表示回滚到刚 init 完的初始状态）")
+  .option("--to <chapterNumber>", "目标回滚章节号（0 表示回滚到刚 init 完的初始状态）")
+  .option("--undo", "恢复最近一次回滚删掉的章节")
   .action(async (projectDirArg: string, opts) => {
     const projectDir = path.resolve(projectDirArg);
-    const target = parseIntArg(opts.to, "--to", 0, 2000);
     const repo = new FileSystemNovelRepository(projectDir);
     if (!(await repo.exists())) {
       console.error(pc.red(`未在 ${projectDir} 找到 novel.config.yaml`));
       process.exitCode = 1;
       return;
     }
+    if (Boolean(opts.undo) === (opts.to !== undefined)) {
+      throw new Error("--to 和 --undo 要选一个");
+    }
+    if (opts.undo) {
+      const [latest] = await repo.listDeletedChapters();
+      if (!latest) throw new Error("没有可以恢复的章节");
+      await repo.restoreDeletedChapters(latest.id);
+      console.log(pc.green(`✔ 已恢复第 ${latest.fromChapter}–${latest.toChapter} 章。`));
+      return;
+    }
+    const target = parseIntArg(opts.to, "--to", 0, 2000);
     await repo.rollbackToChapter(target);
     console.log(pc.green(`✔ 已安全回滚至第 ${target} 章快照，下次将从第 ${target + 1} 章重新开始。`));
   });

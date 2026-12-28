@@ -764,6 +764,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(exported).toContain("《雾港暗账》");
     expect(exported).toContain("第3章 测试章节3");
 
+    const protagBefore = (await repo.readCharacters()).find((c) => c.id === "char_chenyan");
     // Verify rollback to chapter 1 restores exact snapshot state
     await repo.rollbackToChapter(1);
     expect(await repo.listChapterNumbers()).toEqual([1]);
@@ -773,6 +774,31 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(protag.knownFacts).not.toContain("第3章现场异常细节");
     expect((await repo.readRunState()).completedChapters).toBe(1);
     expect((await repo.readRunState()).currentChapter).toBe(2);
+
+    // What the rollback removed can be put back, without undoing edits to the chapter that stayed.
+    const [deleted] = await repo.listDeletedChapters();
+    expect(deleted).toMatchObject({ fromChapter: 2, toChapter: 3, titles: ["测试章节2", "测试章节3"] });
+    await repo.writeChapterText(1, "改过的标题", "删除之后才改的第一章。");
+    await repo.restoreDeletedChapters(deleted!.id);
+    expect(await repo.listChapterNumbers()).toEqual([1, 2, 3]);
+    expect(await repo.readChapterText(1)).toContain("删除之后才改的第一章。");
+    expect((await repo.readCharacters()).find((c) => c.id === "char_chenyan")).toEqual(protagBefore);
+    expect((await repo.readChapterSummaries()).map((s) => s.chapterNumber)).toEqual([1, 2, 3]);
+    expect((await repo.readRunState()).currentChapter).toBe(4);
+    expect(await repo.listSnapshotChapters()).toEqual([0, 1, 2, 3]);
+    expect((await repo.searchHistory(["测试章节3"], 5, 5)).some((h) => h.chapterNumber === 3)).toBe(true);
+    expect(await repo.listDeletedChapters()).toEqual([]);
+
+    // Deletions come back in the order they stack, and never over a chapter written since.
+    await repo.rollbackToChapter(2);
+    await repo.rollbackToChapter(1);
+    const [second, third] = await repo.listDeletedChapters();
+    await expect(repo.restoreDeletedChapters(third!.id)).rejects.toThrow("先恢复第 2 章");
+    await repo.restoreDeletedChapters(second!.id);
+    await repo.writeChapterText(3, "新的", "新写的第三章。");
+    await expect(repo.restoreDeletedChapters(third!.id)).rejects.toThrow("已经有新的第 3 章");
+    await expect(repo.restoreDeletedChapters("../chapters")).rejects.toThrow("找不到");
+    expect(await repo.readChapterText(3)).toContain("新写的第三章。");
   });
 
   it("supports Outline-Gate co-creation, layered director notes auto-consumption, OOC routing to LineEditor, and chapter revision/resync", async () => {
@@ -1359,6 +1385,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       source: "manual_edit",
       recordedAt: new Date().toISOString(),
     });
+    await repo.writeChapterText(4, "第四章", "第四章正文。");
     await repo.writeAssetFile("ch-004.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     await repo.writeMediaManifest({
       chapterImages: {
@@ -1396,6 +1423,13 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(clampedProg.chapterNumber).toBe(3);
     expect(clampedProg.maxChapterRead).toBe(3);
     expect(clampedProg.scrollPercent).toBe(0);
+    const [deletedCh4] = await repo.listDeletedChapters();
+    expect(deletedCh4?.fromChapter).toBe(4);
+    await repo.restoreDeletedChapters(deletedCh4!.id);
+    expect((await repo.readMediaManifest()).chapterImages["4"]?.file).toBe("ch-004.png");
+    expect(await repo.readAssetFile("ch-004.png")).not.toBeNull();
+    expect((await repo.readDirectorNotes())[0]?.status).toBe("consumed");
+    await repo.rollbackToChapter(3);
     const notesAfterRb = await repo.readDirectorNotes();
     expect(notesAfterRb[0]?.status).toBe("active");
     expect(notesAfterRb[0]?.consumedAtChapter).toBeUndefined();

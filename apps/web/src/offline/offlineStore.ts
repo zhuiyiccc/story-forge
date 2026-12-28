@@ -326,6 +326,22 @@ export async function removeOfflineNovel(slug: string): Promise<void> {
   await idbTransactionDone(tx);
 }
 
+export async function removeOfflineChaptersFrom(slug: string, fromChapter: number): Promise<void> {
+  if (!isIndexedDbAvailable()) return;
+  const db = await openOfflineDb();
+  const tx = db.transaction([STORE_BOOKS, STORE_CHAPTERS], "readwrite");
+  const books = tx.objectStore(STORE_BOOKS);
+  const chapters = tx.objectStore(STORE_CHAPTERS);
+  const book = (await idbRequest(books.get(slug))) as OfflineBookRecord | undefined;
+  if (book) {
+    book.cachedChapterNumbers = book.cachedChapterNumbers.filter((n) => n < fromChapter);
+    books.put(book);
+  }
+  const cached = (await idbRequest(chapters.index("by_slug").getAll(slug))) as OfflineChapterRecord[];
+  for (const rec of cached) if (rec.chapterNumber >= fromChapter) chapters.delete(rec.key);
+  await idbTransactionDone(tx);
+}
+
 export async function searchOfflineChapters(
   slug: string,
   query: string,

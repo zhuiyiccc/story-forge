@@ -1502,6 +1502,44 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByRole("button", { name: "文风规范" }).click();
     await expect(page.getByText(/写稿时不看这份文风规范/)).toBeVisible();
 
+    // 2c. Only the end of the book can be deleted, and it can be put back
+    await page.getByRole("button", { name: "阅读写作" }).click();
+    const toc = page.locator("#reader-toc-sidebar");
+    const del = page.getByRole("dialog", { name: "删除最后几章" });
+    // Chapters imported together have no point in between to go back to.
+    await toc.getByRole("button", { name: "删除最后几章" }).click();
+    await expect(del.getByText(/第 1–2 章没有逐章存档/)).toBeVisible();
+    await expect(del.getByRole("button", { name: "删除第 1–2 章" })).toBeEnabled();
+    await del.getByRole("button", { name: "取消" }).click();
+    const added = await request.post(`/api/novels/${importSlug}/chapters`, {
+      data: { chapterNumber: 3, title: "桥下的人", body: "桥洞里的人把烟头按灭，朝他抬了抬下巴。" },
+    });
+    expect(added.ok()).toBe(true);
+    await openConsole();
+    await page.getByRole("button", { name: "阅读写作" }).click();
+    await toc.getByRole("button", { name: /第3章/ }).first().click();
+    await toc.getByRole("button", { name: "删除最后几章" }).click();
+    await expect(del.getByRole("option")).toHaveText([/第 3 章.*只删最后一章/, /第 1 章.*起，删到最后/]);
+    await del.getByLabel("从哪一章开始删").selectOption("1");
+    await expect(del.getByText(/会删掉 3 章/)).toBeVisible();
+    await del.getByLabel("从哪一章开始删").selectOption("3");
+    await del.screenshot({ path: test.info().outputPath("delete-chapters.png") });
+    await del.getByRole("button", { name: "删除第 3 章" }).click();
+    await expect(del).toBeHidden();
+    await expect(toc.getByRole("button", { name: /第3章/ })).toHaveCount(0);
+    await expect(page.getByText(/黑色货车在三号高架桥下急停/).first()).toBeVisible();
+    await toc.getByRole("button", { name: "删除最后几章" }).click();
+    await del.screenshot({ path: test.info().outputPath("restore-chapters.png") });
+    await del.getByRole("button", { name: "恢复" }).click();
+    await expect(del).toBeHidden();
+    await toc.getByRole("button", { name: /第3章/ }).first().click();
+    await expect(page.getByText(/桥洞里的人把烟头按灭/).first()).toBeVisible();
+    // A stale page must not delete chapters it never showed.
+    const stale = await request.post(`/api/novels/${importSlug}/rollback`, {
+      data: { targetChapter: 0, expectedLastChapter: 1 },
+    });
+    expect(stale.status()).toBe(409);
+
     // 3. Navigate to 设定与档案 -> 快照回滚 -> rollback from 2 chapters back to baseline Chapter 0
     await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByTestId("memory-tab-rollback").click();
@@ -1519,6 +1557,10 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await expect(confirmDlg).toBeHidden();
     expect((await rbPromise).status()).toBe(200);
     await expect(page.getByText(/已成功回滚至第 0 章快照/)).toBeVisible();
+    // An emptied book still offers its chapters back.
+    await page.getByRole("button", { name: "阅读写作" }).click();
+    await page.getByRole("region", { name: "可以恢复的章节" }).getByRole("button", { name: "恢复" }).click();
+    await expect(toc.getByRole("button", { name: /第2章/ }).first()).toBeVisible();
 
     expect(errors).toEqual([]);
   });

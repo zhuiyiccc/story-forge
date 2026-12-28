@@ -17,7 +17,9 @@ import {
   type LocalDraftRecord,
 } from "../utils/draftStorage";
 import { isImeComposing } from "../utils/keyboard";
-import { confirmDialog } from "../utils/appFeedback";
+import { confirmDialog, notifyToast } from "../utils/appFeedback";
+import { DeletedChaptersList } from "./DeletedChaptersList";
+import { DeleteChaptersModal } from "./reader/DeleteChaptersModal";
 import type {
   ChapterDetail,
   ChapterListItem,
@@ -142,6 +144,7 @@ export function ReaderView({
   const [resyncing, setResyncing] = useState(false);
   const [justManualSaved, setJustManualSaved] = useState(false);
   const [creatingChapter, setCreatingChapter] = useState(false);
+  const [deletingChapters, setDeletingChapters] = useState(false);
   const [newChapterTitle, setNewChapterTitle] = useState("");
   const [newChapterBody, setNewChapterBody] = useState("");
   const [creatingBusy, setCreatingBusy] = useState(false);
@@ -578,6 +581,16 @@ export function ReaderView({
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [hasUnsavedChanges]);
+
+  // A deleted chapter must not stay open in a tab
+  useEffect(() => {
+    setOpenTabs((prev) => {
+      const kept = prev.filter(
+        (t) => !("chapterNumber" in t) || chapters.some((c) => c.chapterNumber === t.chapterNumber),
+      );
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [chapters]);
 
   // Keep workspace tabs synced with selected chapter & novel switch
   useEffect(() => {
@@ -1319,6 +1332,21 @@ export function ReaderView({
     }
   };
 
+  const openDeleteChapters = () => {
+    if (hasUnsavedChanges) {
+      notifyToast("有没保存的修改，先保存或放弃，再删章节。", "info");
+      return;
+    }
+    setDeletingChapters(true);
+  };
+
+  const handleChaptersChanged = (message: string) => {
+    notifyToast(message, "success");
+    setReloadNonce((n) => n + 1);
+    onChapterEdited();
+    onOfflineCacheUpdated?.();
+  };
+
   if (chapters.length === 0 && !creatingChapter) {
     return (
       <div className="mx-auto flex max-w-4xl flex-col items-center justify-center px-6 py-12 text-center">
@@ -1345,6 +1373,15 @@ export function ReaderView({
             <Plus className="h-4 w-4" aria-hidden="true" />
             手写 / 共创第 1 章
           </button>
+        )}
+        {!isOffline && (
+          <div className="mt-6 w-full max-w-lg">
+            <DeletedChaptersList
+              slug={slug}
+              lastChapter={0}
+              onRestored={() => handleChaptersChanged("章节已恢复。")}
+            />
+          </div>
         )}
       </div>
     );
@@ -1385,6 +1422,7 @@ export function ReaderView({
           })();
         }}
         onCreateChapter={() => void openNewChapterComposer()}
+        onDeleteChapters={openDeleteChapters}
         onResizeStart={startResizeLeftToc}
         onResetWidth={() => {
           setLeftTocWidth(256);
@@ -2053,6 +2091,15 @@ export function ReaderView({
       )}
 
       {/* Mobile TOC Slide-over */}
+      {deletingChapters && (
+        <DeleteChaptersModal
+          slug={slug}
+          chapters={chapters}
+          onClose={() => setDeletingChapters(false)}
+          onChanged={handleChaptersChanged}
+        />
+      )}
+
       <ReaderTocMobileDrawer
         slug={slug}
         open={showTocMobile}
@@ -2075,6 +2122,7 @@ export function ReaderView({
           })();
         }}
         onCreateChapter={() => void openNewChapterComposer()}
+        onDeleteChapters={openDeleteChapters}
       />
 
       {/* Floating Audio / TTS Player Bar */}

@@ -82,6 +82,25 @@ export function saveLocalReadingProgress(
   return next;
 }
 
+/** After chapters are deleted, progress must not point past the last one left. */
+export function clampLocalReadingProgress(slug: string, lastChapter: number): void {
+  const saved = loadLocalReadingProgress(slug);
+  if (!saved || Math.max(saved.chapterNumber, saved.maxChapterRead) <= lastChapter) return;
+  try {
+    // saveLocalReadingProgress keeps the highest chapter read, so start from nothing.
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}${slug}`);
+  } catch {
+    return;
+  }
+  if (lastChapter < 1) return;
+  saveLocalReadingProgress(slug, {
+    ...(saved.chapterNumber <= lastChapter
+      ? saved
+      : { chapterNumber: lastChapter, scrollPercent: 0, paragraphIndex: 0, updatedAt: saved.updatedAt }),
+    maxChapterRead: Math.min(saved.maxChapterRead, lastChapter),
+  });
+}
+
 export function loadLastReadSlug(): string | null {
   try {
     return localStorage.getItem(LAST_BOOK_KEY) || null;

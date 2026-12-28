@@ -8,6 +8,7 @@ import {
   ListTree,
   PanelLeftClose,
   Plus,
+  Trash2,
   X,
 } from "lucide-react";
 import { api } from "../../api";
@@ -191,6 +192,7 @@ export interface ReaderTocDesktopSidebarProps {
   onToggleTocDesktop: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onCreateChapter?: () => void;
+  onDeleteChapters?: () => void;
   onResizeStart?: (e: React.PointerEvent) => void;
   onResetWidth?: () => void;
 }
@@ -210,6 +212,7 @@ export const ReaderTocDesktopSidebar = memo(function ReaderTocDesktopSidebar({
   onToggleTocDesktop,
   onSelectChapter,
   onCreateChapter,
+  onDeleteChapters,
   onResizeStart,
   onResetWidth,
 }: ReaderTocDesktopSidebarProps) {
@@ -291,6 +294,16 @@ export const ReaderTocDesktopSidebar = memo(function ReaderTocDesktopSidebar({
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               新建第 {chapters.length + 1} 章（手写/共创）
             </button>
+            {onDeleteChapters && chapters.length > 0 && (
+              <button
+                type="button"
+                onClick={onDeleteChapters}
+                className={`mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs transition ${palette.muted} ${palette.hover}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                删除最后几章
+              </button>
+            )}
           </div>
         )}
         <ReaderTocList
@@ -373,6 +386,7 @@ export interface ReaderTocMobileDrawerProps {
   onClose: () => void;
   onSelectChapter: (chapterNumber: number, title?: string) => void;
   onCreateChapter?: () => void;
+  onDeleteChapters?: () => void;
 }
 
 export function ReaderTocMobileDrawer({
@@ -389,6 +403,7 @@ export function ReaderTocMobileDrawer({
   onClose,
   onSelectChapter,
   onCreateChapter,
+  onDeleteChapters,
 }: ReaderTocMobileDrawerProps) {
   if (!open) return null;
   return (
@@ -461,6 +476,19 @@ export function ReaderTocMobileDrawer({
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 新建第 {chapters.length + 1} 章（手写/共创）
               </button>
+              {onDeleteChapters && chapters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                  onDeleteChapters();
+                  onClose();
+                }}
+                  className={`mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs transition ${palette.muted} ${palette.hover}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  删除最后几章
+                </button>
+              )}
             </div>
           )}
           <ReaderTocList

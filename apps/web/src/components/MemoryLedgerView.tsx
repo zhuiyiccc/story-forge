@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { confirmDialog } from "../utils/appFeedback";
+import { forgetChaptersFrom } from "../utils/deletedChapters";
+import { DeletedChaptersList, rangeLabel } from "./DeletedChaptersList";
 import type {
   CanonicalFactItem,
   ChapterListItem,
@@ -148,7 +150,7 @@ export function MemoryLedgerView({
   const handleRollback = async (targetChapter: number) => {
     const confirmed = await confirmDialog({
       title: `确认安全回滚至第 ${targetChapter} 章快照？`,
-      message: `将把《${slug}》恢复至第 ${targetChapter} 章提交后的状态。\n第 ${targetChapter + 1} 章及之后的所有正文与状态变更将被清除，角色/伏笔/时间线也会同步回退。`,
+      message: `将把《${slug}》恢复至第 ${targetChapter} 章提交后的状态。\n第 ${targetChapter + 1} 章及之后的所有正文与状态变更将被清除，角色/伏笔/时间线也会同步回退。\n删掉的章节会自动备份，写出新的第 ${targetChapter + 1} 章之前都能恢复。`,
       confirmLabel: "确认回滚",
       cancelLabel: "取消",
       tone: "danger",
@@ -158,6 +160,7 @@ export function MemoryLedgerView({
     setRollbackMsg(null);
     try {
       await api.rollback(slug, targetChapter);
+      await forgetChaptersFrom(slug, targetChapter + 1);
       setRollbackMsg(`已成功回滚至第 ${targetChapter} 章快照！`);
       loadMemory(true);
       onRolledBack();
@@ -756,6 +759,16 @@ export function MemoryLedgerView({
               {rollbackMsg}
             </div>
           )}
+
+          <DeletedChaptersList
+            slug={slug}
+            lastChapter={chapters.at(-1)?.chapterNumber ?? 0}
+            onRestored={(item) => {
+              setRollbackMsg(`已恢复${rangeLabel(item.fromChapter, item.toChapter)}。`);
+              loadMemory(true);
+              onRolledBack();
+            }}
+          />
 
           <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200 bg-white">
             <div className="flex items-center justify-between px-4 py-3 text-xs">

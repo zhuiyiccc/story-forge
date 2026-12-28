@@ -1367,3 +1367,12 @@ export interface NovelEvalReportData {
   weakestChapters: Array<{ chapterNumber: number; title: string; score: number; topIssue: string }>;
   findings: string[];
 }
+
+/** Chapters removed from the end of the book, kept so they can be put back */
+export interface DeletedChapters {
+  id: string;
+  fromChapter: number;
+  toChapter: number;
+  titles: string[];
+  deletedAt: string;
+}

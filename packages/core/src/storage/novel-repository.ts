@@ -50,6 +50,14 @@ import { z } from "zod";
 import { createDefaultContextPinConfig } from "../core/context-composer.js";
 import { createEmptyStyleReferenceProfile } from "../core/style-reference.js";
 import { createEmptyWorldLedger } from "../core/world-ledger.js";
+import {
+  backupChapters,
+  listDeletedChapters,
+  pruneDeletedChapters,
+  removeDeletedChapters,
+  restoreChapterFiles,
+  type DeletedChapters,
+} from "./deleted-chapters.js";
 import { buildEpubBufferAsync, type EpubImageAsset } from "../export/epub.js";
 import { buildDocxBufferAsync, buildWebNovelSubmissionText } from "../export/docx.js";
 
@@ -203,7 +211,10 @@ export interface NovelRepository {
     retentionChapters: number,
     chaptersPerVolume: number,
   ): Promise<number>;
+  /** Removes every chapter after the target; what it removes is kept and can be restored */
   rollbackToChapter(targetChapter: number): Promise<void>;
+  listDeletedChapters(): Promise<DeletedChapters[]>;
+  restoreDeletedChapters(id: string): Promise<DeletedChapters>;
 
   // History Search (SQLite FTS5 incremental upsert + multi-signal hybrid recall)
   rebuildSearchIndex(): Promise<void>;
@@ -1095,6 +1106,24 @@ export class FileSystemNovelRepository implements NovelRepository {
       );
     }
 
+    const doomed = (await this.listChapterNumbers()).filter((n) => n > targetChapter);
+    if (doomed.length > 0) {
+      const titles = new Map((await this.readChapterSummaries()).map((s) => [s.chapterNumber, s.title]));
+      const images = Object.entries((await this.readMediaManifest()).chapterImages).filter(
+        ([chapter]) => Number(chapter) > targetChapter,
+      );
+      await backupChapters(
+        this.rootDir,
+        {
+          fromChapter: doomed[0]!,
+          toChapter: doomed.at(-1)!,
+          titles: doomed.map((n) => titles.get(n) ?? `第${n}章`),
+        },
+        Object.fromEntries(images),
+      );
+      await pruneDeletedChapters(this.rootDir);
+    }
+
     const restoreMap: Array<[string, string]> = [
       [path.join(snapDir, "book-outline.json"), this.p("bible", "book-outline.json")],
       [path.join(snapDir, "characters.json"), this.p("state", "characters.json")],
@@ -1267,6 +1296,41 @@ export class FileSystemNovelRepository implements NovelRepository {
     });
 
     await this.rebuildSearchIndex();
+  }
+
+  listDeletedChapters(): Promise<DeletedChapters[]> {
+    return listDeletedChapters(this.rootDir);
+  }
+
+  async restoreDeletedChapters(id: string): Promise<DeletedChapters> {
+    const record = (await this.listDeletedChapters()).find((d) => d.id === id);
+    if (!record) throw new Error("找不到这份备份");
+    const last = (await this.listChapterNumbers()).at(-1) ?? 0;
+    if (last !== record.fromChapter - 1) {
+      throw new Error(
+        last >= record.fromChapter
+          ? `已经有新的第 ${record.fromChapter} 章了，先删掉它才能恢复`
+          : `先恢复第 ${last + 1} 章，才能接着恢复第 ${record.fromChapter} 章`,
+      );
+    }
+    const [{ usage }, notes] = await Promise.all([this.readRunState(), this.readDirectorNotes()]);
+    const images = await restoreChapterFiles(this.rootDir, id);
+    this.summariesCache = null;
+    // What was spent, and any note written since, still counts.
+    await this.writeRunState({ ...(await this.readRunState()), usage, updatedAt: new Date().toISOString() });
+    const restoredNotes = await this.readDirectorNotes();
+    const known = new Set(restoredNotes.map((n) => n.id));
+    await this.writeDirectorNotes([...restoredNotes, ...notes.filter((n) => !known.has(n.id))]);
+    if (Object.keys(images).length > 0) {
+      const manifest = await this.readMediaManifest();
+      await this.writeMediaManifest({
+        ...manifest,
+        chapterImages: { ...manifest.chapterImages, ...images },
+      });
+    }
+    await this.rebuildSearchIndex();
+    await removeDeletedChapters(this.rootDir, id);
+    return record;
   }
 
   async rebuildSearchIndex(): Promise<void> {

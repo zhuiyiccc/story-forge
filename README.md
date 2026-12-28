@@ -79,6 +79,7 @@ npm run cli -- status ./novels/fog-harbor
 npm run cli -- lint ./novels/fog-harbor --chapter 1
 npm run eval -- ./novels/fog-harbor
 npm run cli -- rollback ./novels/fog-harbor --to 1
+npm run cli -- rollback ./novels/fog-harbor --undo   # 恢复刚删掉的章节
 npm run cli -- export ./novels/fog-harbor --format epub   # 支持 epub | docx | webnovel | txt
 ```
 

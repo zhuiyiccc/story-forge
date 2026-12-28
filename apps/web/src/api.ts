@@ -1,4 +1,5 @@
 import type {
+  DeletedChapters,
   BiblePayload,
   CanonicalFactItem,
   ChapterBeatsData,
@@ -933,10 +934,21 @@ export const api = {
       method: "POST",
     }),
 
-  rollback: (slug: string, targetChapter: number) =>
+  getDeletedChapters: (slug: string) =>
+    requestJson<{ items: DeletedChapters[]; snapshotChapters: number[] }>(
+      `/api/novels/${slug}/deleted-chapters`,
+    ),
+
+  restoreDeletedChapters: (slug: string, id: string) =>
+    requestJson<{ ok: boolean; restored: DeletedChapters }>(
+      `/api/novels/${slug}/deleted-chapters/${encodeURIComponent(id)}/restore`,
+      { method: "POST" },
+    ),
+
+  rollback: (slug: string, targetChapter: number, expectedLastChapter?: number) =>
     requestJson<{ ok: boolean; rolledBackTo: number }>(`/api/novels/${slug}/rollback`, {
       method: "POST",
-      body: JSON.stringify({ targetChapter }),
+      body: JSON.stringify({ targetChapter, expectedLastChapter }),
     }),
 
   search: (slug: string, q: string) =>

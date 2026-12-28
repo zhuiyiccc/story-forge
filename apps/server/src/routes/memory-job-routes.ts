@@ -72,6 +72,8 @@ const ReviseChapterBodySchema = z.object({
 
 const RollbackBodySchema = z.object({
   targetChapter: z.number().int().min(0),
+  /** The last chapter the author saw when choosing; refuses to delete chapters written since */
+  expectedLastChapter: z.number().int().min(1).optional(),
 });
 
 const IngestStateBodySchema = z.object({
@@ -1118,6 +1120,33 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     });
   });
 
+  // Chapters removed by a rollback, and which chapters can still be rolled back to
+  app.get("/api/novels/:slug/deleted-chapters", async (c) => {
+    const repo = ctx.getRepo(c.req.param("slug"));
+    if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+    const [items, snapshotChapters] = await Promise.all([
+      repo.listDeletedChapters(),
+      repo.listSnapshotChapters(),
+    ]);
+    return c.json({ items, snapshotChapters });
+  });
+
+  app.post("/api/novels/:slug/deleted-chapters/:id/restore", async (c) => {
+    const slug = c.req.param("slug");
+    return ctx.withNovelLock(slug, async () => {
+      if (ctx.isNovelBusy(slug)) {
+        return c.json({ error: "任务运行期间不能恢复章节，请先停止任务" }, 409);
+      }
+      const repo = ctx.getRepo(slug);
+      if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
+      try {
+        return c.json({ ok: true, restored: await repo.restoreDeletedChapters(c.req.param("id")) });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+  });
+
   // 14. Rollback to chapter snapshot
   app.post("/api/novels/:slug/rollback", async (c) => {
     const slug = c.req.param("slug");
@@ -1135,6 +1164,11 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       const repo = ctx.getRepo(slug);
       if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
       try {
+        const last = (await repo.listChapterNumbers()).at(-1);
+        const expected = parsed.data.expectedLastChapter;
+        if (expected !== undefined && expected !== last) {
+          return c.json({ error: "章节有变化，请刷新后再删" }, 409);
+        }
         await repo.rollbackToChapter(parsed.data.targetChapter);
         return c.json({ ok: true, rolledBackTo: parsed.data.targetChapter });
       } catch (err) {

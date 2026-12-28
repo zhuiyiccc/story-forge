@@ -83,7 +83,7 @@ export function OutlineGateEditorCard({
             <option value="payoff">payoff（反杀/爽点突破）</option>
             <option value="reversal">reversal（意外反转/升级）</option>
             <option value="breather">breather（人物温情/缓冲）</option>
-            <option value="climax_closure">climax_closure（高潮清算）</option>
+            <option value="climax_closure">climax_closure（高潮收束）</option>
           </select>
         </div>
         <div>

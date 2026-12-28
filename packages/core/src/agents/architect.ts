@@ -36,12 +36,12 @@ export const PROPOSAL_BATCH_HINT = `{
       "id": "proposal_1",
       "angleLabel": "切入类别/风味标签(4-10字，彼此风格明显不同)",
       "suggestedTitle": "有辨识度的书名",
-      "suggestedGenre": "具体细分题材(严格贴合用户创意，如 都市行业博弈 / 历史权谋 / 科幻探索 / 东方仙侠 / 情感成长 等)",
+      "suggestedGenre": "具体细分题材(严格贴合用户创意，如 西幻冒险 / 东方仙侠 / 都市悬疑 / 科幻探索 / 历史成长 / 情感群像 等)",
       "recommendedNarrativeMode": "engaging_plot | high_payoff | literary_suspense",
       "hookPitch": "一句话核心卖点与追读钩子(30-70字)",
-      "worldFlavor": "世界局势、核心势力冲突与氛围气质(80-160字)",
-      "protagonistSetup": "主角开局处境、核心目标与主动破局风格(50-100字)",
-      "conflictAndRevealStrategy": "主线矛盾如何推进、深层规则或隐藏秘密如何在中后期侧面展开(60-120字)",
+      "worldFlavor": "世界氛围、生存环境、核心矛盾与阅读气质(80-160字)",
+      "protagonistSetup": "主角开局处境、性格底色、眼前目标与行动风格(50-100字)",
+      "conflictAndRevealStrategy": "主线故事如何一步步推开，若有隐藏秘密或远期反转打算在中后期怎么自然显露(60-120字)",
       "openingThreeChapters": [
         "第1章：开局危机与亮眼切口",
         "第2章：矛盾升级与主动应对",
@@ -58,7 +58,7 @@ export const PROPOSAL_BATCH_HINT = `{
 }`;
 
 export const INITIAL_BUNDLE_HINT = `{
-  "worldMarkdown": "Markdown格式的世界观、主要势力与核心运行规则(不少于300字；若含特殊能力/隐秘限制，明确区分前期直观体验与中后期侧面显形的深层机制)",
+  "worldMarkdown": "Markdown格式的世界观、主要舞台、各方关系与生活质感(不少于300字；若含特殊能力或远期秘密，前期只写普通人能直观感受到的现象，深层原因留到中后期侧面显露)",
   "styleGuideMarkdown": "Markdown格式的本书专属叙事人称、语感基调、场景质感与创作禁忌(不少于200字)",
   "bookOutline": {
     "premise": "一句话核心卖点",
@@ -73,10 +73,8 @@ export const INITIAL_BUNDLE_HINT = `{
     "volumeNumber": 1,
     "title": "第一卷卷名",
     "mainConflict": "核心矛盾",
-    "milestones": [{ "targetChapter": 5, "event": "节点事件", "mustResolveForeshadowing": [] }],
-    "chapterSketches": [
-      { "chapterNumber": 1, "workingTitle": "暂定章名", "summary": "80-150字核心事件简述", "conflictPattern": "冲突模式标签" }
-    ]
+    "milestones": [],
+    "chapterSketches": []
   },
   "initialCharacters": [
     {
@@ -87,11 +85,11 @@ export const INITIAL_BUNDLE_HINT = `{
       "role": "protagonist | major | supporting | antagonist | minor",
       "status": "alive",
       "location": "初始地点",
-      "personalityCore": "核心性格与弱点",
-      "speechStyle": "具体说话风格、句长与口吻特征",
-      "voiceSamples": ["极有辨识度的示范台词1", "示范台词2"],
+      "personalityCore": "眼前看得出的一两个性格倾向（不下死结论，留出随剧情变化的余地）",
+      "speechStyle": "具体说话习惯、句长与口吻特征（贴合人物出身与性格，避免把人物写成只会念口头禅的标签）",
+      "voiceSamples": ["贴合语气与节奏的示范台词1（仅作语感参考）", "示范台词2"],
       "currentGoal": "初始目标",
-      "inventory": ["仅填第1章开篇前已随身携带的初始物品（严禁提前写入第1-3章才会获得的新道具或觉醒后数量）"],
+      "inventory": ["仅填对剧情有意义的 1–3 件随身要紧物件（没有就留空数组 []，不必把普通衣服、干粮或杂物逐件列成清单；严禁提前写入第1-3章才会获得的新道具）"],
       "knownFacts": ["仅填第1章第一句开篇前该角色已知的事实（严禁提前写入第1-3章才发生的剧情结果）"],
       "relationships": { "char_yyy": "关系简述" },
       "lastAppearedChapter": 0
@@ -198,7 +196,7 @@ export async function generateStoryProposals(
       ? [`- 作者补充偏好（务必落实）：${input.refinementHint.trim()}`]
       : []),
     "",
-    `要求：${count} 个方案必须在“切入视角/主角定位/势力冲突轴/叙事气质”上形成清晰区分，且每个方案都给出前三章直观走向与分卷蓝图。`,
+    `要求：${count} 个方案必须在“切入视角/主角定位/核心矛盾/叙事气质”上形成清晰区分，主角出身与解决问题的方式各具特色、真正贴合题材本身的故事乐趣，且每个方案都给出前三章直观走向与分卷蓝图。`,
     "严格输出以下 JSON 结构：",
     PROPOSAL_BATCH_HINT,
   ].join("\n");
@@ -281,7 +279,7 @@ export async function generateInitialProjectBundle(
     "",
     `要求：`,
     "1. 只定远处：结局的大致方向、每卷的目标和一个大转折，都允许以后改。chapterSketches 和 milestones 一律留空数组，每章怎么走等写到时再选。",
-    `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句活人示范台词 voiceSamples；所有初始角色的 inventory、knownFacts 与 location 必须严格定格在第 1 章开篇之前（lastAppearedChapter 统一为 0），严禁把第 1–3 章才会发生的事件或获得的道具提前写进初始设定卡。`,
+    `2. 创建 4–6 位初始核心角色，每人具备差异鲜明的 speechStyle 与 2 句自然活人示范台词 voiceSamples（不靠单一僵硬口头禅贴标签）；所有初始角色的 inventory、knownFacts 与 location 必须严格定格在第 1 章开篇之前（lastAppearedChapter 统一为 0），严禁把第 1–3 章才会发生的事件或获得的道具提前写进初始设定卡。inventory 只留对剧情真正有意义的 1–3 件要紧物，没有就留空数组 []，不要把衣着干粮杂物列成清点表。`,
     "   personalityCore 只写眼前看得出的一两个倾向，不下定论；coreFacts 留空，人物的过去等正文写到再定。",
     `3. 为本书量身撰写 worldMarkdown、styleGuideMarkdown 及 initialWorldState（初始主舞台、主角初始阶位、2–4 个关键势力与地域），贴合本题材本身的气质与读者体验。`,
     "",

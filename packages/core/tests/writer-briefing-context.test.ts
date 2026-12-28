@@ -48,7 +48,12 @@ import {
   PROPOSAL_BATCH_HINT,
   formatSelectedProposalDirective,
 } from "../src/agents/architect.js";
+import { buildCandidateMessages } from "../src/agents/candidate-writer.js";
 import { getChatToolDefinitions } from "../src/agents/chat-tools.js";
+import { CONFLICT_KINDS, proposeDirections } from "../src/agents/direction-planner.js";
+import { refineDraftWithChat } from "../src/agents/draft-refiner.js";
+import { buildFactSheet, findFactConflicts } from "../src/agents/fact-checker.js";
+import { planChapterFrame } from "../src/agents/frame-planner.js";
 
 const tempDirs: string[] = [];
 
@@ -964,5 +969,313 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       targetWordRange: [2000, 3200],
     });
     expect(nonViolentExit.success).toBe(true);
+  });
+
+  it("keeps the unified step-by-step workflow prompts (directions/frame/candidate/fact-check/refine-chat) free of ledger bias and checklist priming", async () => {
+    const biasRegex =
+      /(?:Ledger|ledger|账本|账目|暗账|算账|查账|对账|念账|报账|台账|收获结算|到账|总清算|高潮清算|隐藏代价|谈判交易|具体利益|隐藏利益|利益纠葛|输赢赌注|赌注|实质筹码)/;
+
+    const cleanOutline: BookOutline = {
+      premise: "林野穿越到北方雪原，在暴雪和失踪商队的谜团中找寻活路",
+      theme: "逆境求生与同伴信任",
+      protagonistArc: "从迷茫求生的外乡人成长为能护住同伴的向导",
+      endingAnchor: "穿越冰脊找到通往南境的山口",
+      volumes: [
+        {
+          volumeNumber: 1,
+          title: "风雪哨站",
+          chapterRange: [1, 20],
+          goal: "在暴雪封山前活下来并找到失踪猎队线索",
+          climax: "在冰谷绝境反击雪狼群救出失踪向导",
+          keyTurningPoint: "发现哨站老钟下刻着陌生星图",
+        },
+      ],
+    };
+    const cleanVol: VolumeOutline = {
+      volumeNumber: 1,
+      title: "风雪哨站",
+      mainConflict: "暴雪封山前的生存危机",
+      milestones: [],
+      chapterSketches: [],
+    };
+    const cleanChars: CharacterState[] = [
+      {
+        id: "char_linye",
+        name: "林野",
+        gender: "male",
+        aliases: [],
+        role: "protagonist",
+        status: "alive",
+        location: "风雪哨站木屋",
+        personalityCore: "遇事沉着、动手快，不爱空谈",
+        speechStyle: "简短直白",
+        voiceSamples: ["先点起火，活过今晚再说。"],
+        currentGoal: "在入夜前修好挡风板",
+        inventory: ["铁猎刀"],
+        knownFacts: ["暴雪还有两个时辰就到"],
+        relationships: {},
+        lastAppearedChapter: 0,
+      },
+      {
+        id: "char_asha",
+        name: "阿莎",
+        gender: "female",
+        aliases: [],
+        role: "major",
+        status: "alive",
+        location: "风雪哨站外围",
+        personalityCore: "警觉果断，认准方向不回头",
+        speechStyle: "干净利落",
+        voiceSamples: ["雪线压下来了，别磨蹭。"],
+        currentGoal: "找回失散的雪橇犬",
+        inventory: ["骨哨"],
+        knownFacts: ["北坡昨夜出现过狼群踪迹"],
+        relationships: { char_linye: "同行的临时搭档" },
+        lastAppearedChapter: 0,
+      },
+    ];
+    const cleanWorld = "# 北境雪原\n\n群山终年积雪，驿站彼此相隔数十里，旅人靠经验、火种与同伴守望活过寒冬。";
+    const cleanStyle = "# 文风\n\n节奏干脆、画面清冽，用具体动作与对话推进冲突。";
+
+    // 1. Direction planner receives world atmosphere + narrative mode, offers action conflict kinds, and stays clean
+    expect(CONFLICT_KINDS).toEqual(expect.arrayContaining(["交手", "突围", "救援", "意外"]));
+    const capturedPrompts: string[] = [];
+    const mockGateway = {
+      complete: async (req: { label?: string; messages: Array<{ role: string; content: string }> }): Promise<LLMCallResult> => {
+        const joined = req.messages.map((m) => m.content).join("\n");
+        capturedPrompts.push(joined);
+        if (req.label?.startsWith("directions:")) {
+          return {
+            content: JSON.stringify({
+              directions: [
+                {
+                  title: "雪线寻犬",
+                  summary: "林野和阿莎顶着渐起的风雪冲出哨站寻回雪橇犬，在松林边撞见失踪商队的翻车残骸。",
+                  offstage: "",
+                  offPlan: false,
+                  cast: ["林野", "阿莎"],
+                  place: "北坡松林",
+                  conflict: "救援",
+                  ending: "reveal",
+                  changes: [{ kind: "learn", who: "林野", what: "商队并非遇雪崩而是遭人伏击" }],
+                },
+                {
+                  title: "狼群围屋",
+                  summary: "暴雪提前降临，饿狼趁夜撞门，林野与阿莎联手守住火塘并意外逼退头狼。",
+                  offstage: "",
+                  offPlan: false,
+                  cast: ["林野", "阿莎"],
+                  place: "风雪哨站木屋",
+                  conflict: "交手",
+                  ending: "freeze_action",
+                  changes: [{ kind: "status", who: "林野", what: "左臂划伤但赢得阿莎信任" }],
+                },
+                {
+                  title: "陌生来客",
+                  summary: "一名满身冰霜的伤员砸开哨站木门求助，他怀里护着半截冻裂的铜管。",
+                  offstage: "",
+                  offPlan: true,
+                  cast: ["林野", "阿莎"],
+                  place: "风雪哨站木屋",
+                  conflict: "意外",
+                  ending: "hook_dialogue",
+                  changes: [{ kind: "move", who: "阿莎", what: "封锁木屋后窗警戒" }],
+                },
+                {
+                  title: "抢修雪橇",
+                  summary: "两人争分夺秒抢修破损雪橇试图趁封山前突围，却在山口听见远处的号角声。",
+                  offstage: "",
+                  offPlan: false,
+                  cast: ["林野", "阿莎"],
+                  place: "北山口",
+                  conflict: "突围",
+                  ending: "reversal",
+                  changes: [{ kind: "relation", who: "阿莎", what: "决定把林野当正式向导搭档" }],
+                },
+              ],
+            }),
+            model: "mock",
+            usage: { inputTokens: 100, outputTokens: 100, cachedInputTokens: 0 },
+            costUsd: 0,
+            durationMs: 10,
+          };
+        }
+        if (req.label?.startsWith("frame:")) {
+          return {
+            content: JSON.stringify({
+              title: "雪线寻犬",
+              povCharacter: "林野",
+              featuredCharacters: ["林野", "阿莎"],
+              emotionalBeat: "buildup",
+              startLocation: "风雪哨站木屋",
+              start: "北风卷起第一阵暴雪，林野正钉紧门板，阿莎冲进来喊雪橇犬跑丢了。",
+              endLocation: "北坡松林",
+              end: "两人在倾覆的雪橇旁发现带箭痕的木箱，四周林影开始晃动。",
+              mustHappen: ["林野和阿莎在北坡松林找到翻倒的商队雪橇", "两人察觉商队遭遇人为伏击"],
+              facts: [],
+              secrets: ["星图背后的古老遗址"],
+            }),
+            model: "mock",
+            usage: { inputTokens: 100, outputTokens: 100, cachedInputTokens: 0 },
+            costUsd: 0,
+            durationMs: 10,
+          };
+        }
+        if (req.label?.startsWith("fact-check:")) {
+          return {
+            content: JSON.stringify({
+              uses: [
+                {
+                  who: "林野",
+                  what: "长弓",
+                  quote: "林野顺手拉满长弓瞄准松林暗影。",
+                  from: "无",
+                  how: "",
+                },
+              ],
+              knows: [],
+              opening: { quote: "北风灌进门缝。", order: "later" },
+              conflicts: [],
+            }),
+            model: "mock",
+            usage: { inputTokens: 100, outputTokens: 100, cachedInputTokens: 0 },
+            costUsd: 0,
+            durationMs: 10,
+          };
+        }
+        if (req.label?.startsWith("fact-confirm:")) {
+          return {
+            content: JSON.stringify({ verdicts: [{ n: 1, bothTrue: false }] }),
+            model: "mock",
+            usage: { inputTokens: 100, outputTokens: 100, cachedInputTokens: 0 },
+            costUsd: 0,
+            durationMs: 10,
+          };
+        }
+        return {
+          content: JSON.stringify({ reply: "这段雪地氛围很稳，先不改动。", edits: [] }),
+          model: "mock",
+          usage: { inputTokens: 100, outputTokens: 100, cachedInputTokens: 0 },
+          costUsd: 0,
+          durationMs: 10,
+        };
+      },
+    } as unknown as LLMGateway;
+
+    const dirRes = await proposeDirections({
+      gateway: mockGateway,
+      bookOutline: cleanOutline,
+      volumeOutline: cleanVol,
+      chapterNumber: 1,
+      characters: cleanChars,
+      foreshadowing: [],
+      recentSummaries: [],
+      recentBeats: [],
+      worldBible: cleanWorld,
+      narrativeMode: "engaging_plot",
+      rejected: [],
+      reviewFarPoints: false,
+    });
+    expect(capturedPrompts[0]).toContain("北境雪原");
+    expect(capturedPrompts[0]).toContain("engaging_plot");
+    expect(capturedPrompts[0]).not.toMatch(biasRegex);
+
+    // 2. Frame planner warns against copying inventories into facts or system-log labels into mustHappen
+    const frameRes = await planChapterFrame({
+      gateway: mockGateway,
+      config: createDefaultNovelConfig({
+        slug: "snow-test",
+        title: "风雪归途",
+        genre: "西幻冒险",
+        premise: cleanOutline.premise,
+        targetTotalChapters: 20,
+        chaptersPerVolume: 20,
+      }),
+      bookOutline: cleanOutline,
+      volumeOutline: cleanVol,
+      chapterNumber: 1,
+      characters: cleanChars,
+      directions: [dirRes.directions[0]!],
+      note: "",
+      recentSummaries: [],
+    });
+    const framePrompt = capturedPrompts[1]!;
+    expect(framePrompt).toContain("严禁把人物身上的随身物品清单照抄进来");
+    expect(framePrompt).not.toMatch(biasRegex);
+
+    // 3. Candidate writer includes styleGuide, narrativeMode, POV, and explicit anti-copy / anti-checklist rules
+    const candMsgsThird = buildCandidateMessages(
+      {
+        beats: frameRes.beats,
+        worldBible: cleanWorld,
+        bookOutline: cleanOutline,
+        characters: cleanChars,
+        recentSummaries: [],
+        styleGuide: cleanStyle,
+        narrativeMode: "high_payoff",
+        pov: "third_limited",
+      },
+      0,
+    );
+    const candTextThird = candMsgsThird.map((m) => m.content).join("\n");
+    expect(candTextThird).toContain("画面清冽");
+    expect(candTextThird).toContain("high_payoff");
+    expect(candTextThird).toContain("第三人称限知视角");
+    expect(candTextThird).toContain("严禁一字不差照抄进正文");
+    expect(candTextThird).toContain("用不到的不必");
+    expect(candTextThird).not.toMatch(biasRegex);
+
+    const candMsgsFirst = buildCandidateMessages(
+      {
+        beats: frameRes.beats,
+        worldBible: cleanWorld,
+        bookOutline: cleanOutline,
+        characters: cleanChars,
+        recentSummaries: [],
+        pov: "first_person",
+      },
+      1,
+    );
+    expect(candMsgsFirst[1]?.content).toContain("第一人称（「我」）视角");
+
+    // 4. Fact checker + confirmConflicts never leak "账本" into LLM prompts or returned conflict records
+    const records = buildFactSheet({
+      body: "北风灌进门缝。\n\n林野顺手拉满长弓瞄准松林暗影。",
+      beats: frameRes.beats,
+      characters: cleanChars,
+      canonicalFacts: [],
+      timeline: { currentDay: 1, timeOfDay: "傍晚", seasonOrDate: "冬初", recentEvents: [] },
+    });
+    const conflicts = await findFactConflicts({
+      gateway: mockGateway,
+      chapterNumber: 1,
+      body: "北风灌进门缝。\n\n林野顺手拉满长弓瞄准松林暗影。",
+      records,
+      agreedChanges: [],
+      leads: ["林野", "阿莎"],
+      people: ["林野", "阿莎"],
+    });
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.record).not.toMatch(biasRegex);
+    expect(capturedPrompts[2]).not.toMatch(biasRegex);
+    expect(capturedPrompts[3]).not.toMatch(biasRegex);
+
+    // 5. Draft refine chat stays clean
+    await refineDraftWithChat({
+      gateway: mockGateway,
+      chapterNumber: 1,
+      chapterTitle: "雪线寻犬",
+      genre: "西幻冒险",
+      pov: "third_limited",
+      narrativeMode: "engaging_plot",
+      worldBible: cleanWorld,
+      styleGuide: cleanStyle,
+      beats: frameRes.beats,
+      characters: cleanChars,
+      recentSummaries: [],
+      body: "北风灌进门缝，阿莎按住腰间的骨哨望向北坡。",
+      messages: [{ role: "user", content: "开头气氛怎么样？" }],
+    });
+    expect(capturedPrompts[4]).not.toMatch(biasRegex);
   });
 });

@@ -49,8 +49,8 @@ const FRAME_HINT = `{
   "start": "开场时的局面，一两句，承接上一章结尾",
   "endLocation": "结束地点",
   "end": "结束时局面变成了什么样，一两句；不写台词，不写最后的画面",
-  "mustHappen": ["本章结束前必须成真的结果，最多 3 条，只写结果不写过程"],
-  "facts": ["前面已经写过、本章不能违背的事实，最多 6 条"],
+  "mustHappen": ["本章结束前在故事里自然落地的 1–3 个结果（用平实剧情话写，不要写成「状态变为」「关系变化：」这类系统术语）"],
+  "facts": ["本章剧情直接用到的、前面已写过的少数关键前提（最多 4 条；第一章若无已写前情可直接留空数组 []，严禁把人物身上的随身物品清单照抄进来）"],
   "secrets": ["本章不能揭开的秘密"]
 }`;
 
@@ -91,7 +91,7 @@ export async function planChapterFrame(
       {
         role: "system",
         content:
-          "你为小说的下一章定起点和终点。只写开场局面、结束局面和不能违背的事实，中间怎么发生、细节是什么样都留给作者，不要替他编新的物件、文字或台词。只输出 JSON。",
+          "你为小说的下一章定起点和终点。只写开场局面、结束局面和本章确实需要留意的少数前情约束，中间怎么发生、细节和对话是什么样都留给作者，不要替他编新的物件、文字或台词，也不要把人物身上的随身物品逐件抄成 facts 清单。只输出 JSON。",
       },
       {
         role: "user",
@@ -99,15 +99,15 @@ export async function planChapterFrame(
           `【全书】${input.bookOutline.premise}`,
           `【本卷】《${volumeOutline.title}》：${volumeOutline.mainConflict}`,
           `【作者选定的走向${directions.length > 1 ? "，合成一章" : ""}】\n${directions.map((d) => d.summary).join("\n") || "作者只写了下面这句"}`,
-          ...(planned.length ? [`【本章会改变】\n${planned.map((c) => `- ${c}`).join("\n")}`] : []),
+          ...(planned.length ? [`【本章预计产生的剧情变化（写进 mustHappen 时请转成自然剧情结果，勿照抄系统标签）】\n${planned.map((c) => `- ${c}`).join("\n")}`] : []),
           // On its own and last: buried among the directions, a correction was only half obeyed.
           ...(note ? [`【作者补充，和上面任何一处不一样都以这句为准】${note}`] : []),
           ...(offstage ? [`【主角看不到，本章不能点破】${offstage}`] : []),
           `【远处，本章不要提前揭开】${input.bookOutline.endingAnchor}`,
           `【前情】\n${input.recentSummaries.slice(-4).map((s) => `第${s.chapterNumber}章：${s.summary}`).join("\n") || "这是第一章"}`,
           ...(input.previousChapterTail ? [`【上一章结尾】\n${input.previousChapterTail}`] : []),
-          `【人物现状】\n${people.map((c) => `- ${c.name}（${c.status}）｜在${c.location}｜带着：${c.inventory.join("、") || "无"}｜想要：${c.currentGoal}`).join("\n")}`,
-          ...(props ? [`【道具现状】\n${props}`] : []),
+          `【人物现状（背景防错参考，不要把随身物品清单抄进 facts）】\n${people.map((c) => `- ${c.name}（${c.status}）｜在${c.location}${c.inventory.length ? `｜随身：${c.inventory.join("、")}` : ""}｜想要：${c.currentGoal}`).join("\n")}`,
+          ...(props ? [`【关键物件去向】\n${props}`] : []),
           ...(closing ? [closing] : []),
           ...(input.directorDirectivesText?.trim()
             ? [`【作者要求，优先满足】\n${input.directorDirectivesText.trim()}`]

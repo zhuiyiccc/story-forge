@@ -133,7 +133,7 @@ export async function auditStoryArc(
       .join("\n"),
     ...(lockedResTypes.length > 0
       ? [
-          `【破局机制过热预警】近 4 章已连续高频复用：${lockedResTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。若改写未来简纲 updatedUpcomingSketches，必须换用贴合本书题材的其他破局方式（如智谋破解、谈判交易、阵营借势、战术设局或正面突破等），并将其写入 bannedConflictPatterns！`,
+          `【破局机制过热预警】近 4 章已连续高频复用：${lockedResTypes.map((t) => `${t}(${RESOLUTION_TYPE_LABELS[t]})`).join("、")}。若改写未来简纲 updatedUpcomingSketches，必须换用贴合本书题材的其他破局方式（如智谋破解、谈判协商、阵营借势、战术设局或正面突破等），并将其写入 bannedConflictPatterns！`,
         ]
       : []),
     ...(mustRetireChars.length > 0

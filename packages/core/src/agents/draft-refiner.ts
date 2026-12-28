@@ -187,7 +187,7 @@ export async function refineDraftWithChat(
     "",
     "【出场人物与声线】",
     voiceRef,
-    ...(propsText ? ["", "【道具现状】", propsText] : []),
+    ...(propsText ? ["", "【关键物件去向】", propsText] : []),
     ...(input.beats?.contextGrounding?.length
       ? ["", "【本章不能违背的硬事实】", ...input.beats.contextGrounding.map((f) => `- ${f}`)]
       : []),

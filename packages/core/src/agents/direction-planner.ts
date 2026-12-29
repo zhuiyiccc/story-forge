@@ -6,6 +6,7 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
+  type NarrativeMode,
   type VolumeOutline,
   type WorldLedger,
 } from "../schemas/index.js";
@@ -13,10 +14,13 @@ import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import { formatClosingModeDirective, type VolumeClosingContext } from "../core/closing-mode.js";
 import { selectActiveCharactersForContext } from "../core/memory-selector.js";
+import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
 import { formatProps } from "../core/prop-ledger.js";
+import { stripLateRevealWorldBibleBlocks } from "../core/spoiler-guard.js";
 
 export const CONFLICT_KINDS = [
   "追逐", "对峙", "潜入", "谈判", "欺骗", "抉择", "发现", "失去", "合作", "揭穿", "等待", "求助",
+  "交手", "突围", "救援", "试探", "争执", "意外",
 ] as const;
 
 const ENDING_LABELS: Record<z.infer<typeof EndingTypeSchema>, string> = {
@@ -82,9 +86,9 @@ const CHANGE_LABELS: Record<DirectionChange["kind"], string> = {
   gain: "得到",
   lose: "失去或用掉",
   learn: "得知",
-  status: "状态变为",
-  move: "去往",
-  relation: "关系变化：",
+  status: "处境变化：",
+  move: "前往",
+  relation: "人际关系变化：",
 };
 export const formatChange = (c: DirectionChange) => `${c.who}${CHANGE_LABELS[c.kind]}${c.what}`;
 
@@ -145,6 +149,8 @@ export interface ProposeDirectionsInput {
   recentBeats: ChapterBeats[];
   previousChapterTail?: string;
   worldLedger?: WorldLedger | null;
+  worldBible?: string;
+  narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
   /** Titles and summaries the reader already turned down for this chapter */
@@ -201,7 +207,7 @@ export async function proposeDirections(
   const names = new Map(input.characters.map((c) => [c.id, c.name]));
   const people = detailed.map((c) =>
     [
-      `- ${c.name}（${c.status}）在${c.location}，带着：${c.inventory.join("、") || "无"}`,
+      `- ${c.name}（${c.status}）在${c.location}${c.inventory.length ? `，随身要紧物：${c.inventory.join("、")}` : ""}`,
       `  想要：${c.currentGoal}｜目前的性子：${c.personalityCore}`,
       ...(c.inner ? [`  心里：${c.inner}`] : []),
       ...(c.growth?.length ? [`  变化：${c.growth.slice(-3).map((g) => `${g.cause}，${g.change}`).join("；")}`] : []),
@@ -215,16 +221,25 @@ export async function proposeDirections(
   const open = input.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted").slice(-10);
   const offstage = input.recentBeats.filter((b) => b.offstage).slice(-5);
   const props = formatProps(input.worldLedger?.props);
+  const worldSnippet = input.worldBible?.trim()
+    ? stripLateRevealWorldBibleBlocks(input.worldBible, {
+        audience: "outliner",
+        currentVolumeNumber: volumeOutline.volumeNumber,
+        totalVolumes: bookOutline.volumes.length,
+      }).slice(0, 1200)
+    : "";
   const closing = input.closingContext && formatClosingModeDirective(input.closingContext, "writer");
 
   const context = [
     `【全书】${bookOutline.premise}`,
+    ...(input.narrativeMode ? [formatNarrativeModeSystemDirective(input.narrativeMode)] : []),
+    ...(worldSnippet ? [`【世界氛围与舞台】\n${worldSnippet}`] : []),
     `【远处，只是大致方向】结局：${bookOutline.endingAnchor}\n${volumes.map((v) => `第${v.volumeNumber}卷（${v.chapterRange[0]}–${v.chapterRange[1]}章）《${v.title}》：${v.goal}；高潮：${v.climax}；转折：${v.keyTurningPoint}`).join("\n")}`,
     `【已经写到】\n${input.recentSummaries.slice(-6).map((s) => `第${s.chapterNumber}章：${s.summary}`).join("\n") || "还没开始，这是第一章"}`,
     ...(input.previousChapterTail ? [`【上一章结尾】\n${input.previousChapterTail.slice(-600)}`] : []),
     `【人物】\n${people.join("\n")}`,
     ...(offstage.length ? [`【主角还不知道的事】\n${offstage.map((b) => `- 第${b.chapterNumber}章：${b.offstage}`).join("\n")}`] : []),
-    ...(props ? [`【道具】\n${props}`] : []),
+    ...(props ? [`【关键物件去向】\n${props}`] : []),
     ...(open.length ? [`【没收的伏笔】\n${open.map((f) => `- ${f.summary}`).join("\n")}`] : []),
     ...(recent.length
       ? [`【最近几章的样子，换个花样】\n${recent.map((r) => `- 第${r.chapterNumber}章：${r.conflict}，在${r.place}收尾`).join("\n")}`]
@@ -246,12 +261,12 @@ export async function proposeDirections(
         {
           role: "system",
           content:
-            "你和作者一起想小说的下一章。先想清楚每个人此刻各自会做什么，再让他们撞上。没写出来的都可以变，已经写出来的就是事实。只输出 JSON。",
+            "你和作者一起构思小说的下一章。先想清楚每个人物此刻真实的处境、情绪和冲动，再让他们撞出有戏、有画面感的局面——可以是正面行动、危机碰撞、意外遭遇、人际拉扯或情绪转折，紧贴本书题材本身的气质，彼此拉开戏路差异，不要让多个走向都围绕同一种套路或物件清点打转。没写出来的都可以变，已经写出来的就是事实。只输出 JSON。",
         },
         { role: "user", content: context },
         {
           role: "user",
-          content: `为第 ${chapterNumber} 章给出 ${count} 个走向，彼此要真的不同，至少一个跳出远处的方向（offPlan 填 true）。每个走向写明会改变哪些事实。${review ? "另外看看远处：按已经写出来的内容，结局和大转折有没有更好的可能。" : ""}${extra}\n${hint}`,
+          content: `为第 ${chapterNumber} 章给出 ${count} 个走向，彼此要真的不同（行动方式、切入点、场面气质都要拉开差距），至少一个跳出远处的方向（offPlan 填 true）。每个走向顺带写明会改变哪些事实。${review ? "另外看看远处：按已经写出来的内容，结局和大转折有没有更好的可能。" : ""}${extra}\n${hint}`,
         },
       ],
       schema: DirectionBatchSchema,

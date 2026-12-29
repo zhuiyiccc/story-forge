@@ -342,6 +342,8 @@ export class StoryOrchestrator {
     const volumeNumber = Math.floor((chapterNumber - 1) / config.chaptersPerVolume) + 1;
     let volumeOutline = await this.ensureVolumeOutline(config, volumeNumber);
     const worldBible = await this.repo.readWorldBible();
+    const styleGuide = await this.repo.readStyleGuide();
+    const styleReference = await this.repo.readStyleReference();
     const bookOutline = await this.repo.readBookOutline();
     // Legacy chapter sketches on disk no longer steer the step-by-step workflow.
     const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
@@ -370,6 +372,7 @@ export class StoryOrchestrator {
     const effectiveWorldBible = contextPin.includeWorldBible
       ? worldBible
       : "（作家已在上下文编排中关闭完整世界观全文注入，请遵循分卷大纲与当前活世界态势。）";
+    const effectiveStyleGuide = contextPin.includeStyleGuide ? styleGuide : "";
     const effectiveWorldLedger = applyContextPinToWorldLedger(worldLedger, contextPin);
     const effectiveCanonicalFacts = applyContextPinToFacts(canonicalFacts, contextPin);
     const { characters: pinFilteredCharacters } = applyContextPinToCharacters(
@@ -438,6 +441,8 @@ export class StoryOrchestrator {
           recentBeats: recentBeats.filter((b) => b !== null),
           previousChapterTail,
           worldLedger: effectiveWorldLedger,
+          worldBible: contextPin.includeWorldBible ? worldBible : undefined,
+          narrativeMode: config.style.narrativeMode,
           closingContext,
           directorDirectivesText,
           reviewFarPoints: atReviewPoint,
@@ -541,6 +546,10 @@ export class StoryOrchestrator {
         recentSummaries: pinnedRecentSummaries,
         previousChapterTail,
         worldLedger: effectiveWorldLedger,
+        styleGuide: effectiveStyleGuide,
+        styleReference,
+        narrativeMode: config.style.narrativeMode,
+        pov: config.style.pov,
         closingDirective: formatClosingModeDirective(closingContext, "writer"),
         directorDirectivesText,
       },

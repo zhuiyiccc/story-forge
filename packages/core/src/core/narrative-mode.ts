@@ -163,7 +163,7 @@ export function formatNarrativeModeRoleDirective(
       if (resolved === "literary_suspense") {
         return "【选题模式：悬疑质感（冷峻留白风）】重独特氛围肌理、层层悬念与人性暗流，前三章以异常事件与高张力对峙立住引力。";
       }
-      return "【选题模式：精品剧情（高追读）】兼顾鲜明卖点、清晰主线与立体博弈，黄金三章切入危机并给出首次主动破局回报。";
+      return "【选题模式：精品剧情（高追读）】兼顾鲜明卖点、清晰主线与鲜活人物碰撞，黄金三章切入危机并给出首次主动破局回报。";
     }
 
     case "architect": {

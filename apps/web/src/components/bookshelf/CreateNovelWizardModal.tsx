@@ -640,7 +640,7 @@ export function CreateNovelWizardModal({
                 <input
                   value={refinementHint}
                   onChange={(e) => setRefinementHint(e.target.value)}
-                  placeholder="例如：不要开局就解释完整规则，代价留到中后期侧面揭晓；减少压抑慢热，冲突更干脆"
+                  placeholder="例如：不要开局就解释完整规则，深层秘密留到中后期侧面揭晓；减少压抑慢热，冲突更干脆"
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-stone-900 focus:outline-none"
                 />
               </div>

@@ -55,7 +55,9 @@ export function buildFactSheet(input: {
       beats.featuredCharacters.includes(c.id) || [c.name, ...c.aliases].some((n) => n && body.includes(n));
     if (!inPlay) continue;
     const gender = c.gender === "male" ? "，男" : c.gender === "female" ? "，女" : "";
-    rows.push({ text: `${c.name}${gender}，${STATUS[c.status]}，上一章结束时在${c.location}，带着：${c.inventory.join("、") || "无"}` });
+    rows.push({
+      text: `${c.name}${gender}，${STATUS[c.status]}，上一章结束时在${c.location}${c.inventory.length ? `，随身物品：${c.inventory.join("、")}` : ""}`,
+    });
     for (const f of c.coreFacts ?? []) {
       rows.push({ text: `${c.name}：${f}`, source: { characterId: c.id, coreFact: f } });
     }
@@ -163,12 +165,12 @@ export async function findFactConflicts(input: {
     if (!input.leads.includes(who.trim()) || !real(quote) || inLedger(from)) continue;
     if (/递给|交给|塞给|借给|接过|捡起|夺过|买下/.test(quote)) continue;
     if (cited(how) && !squash(quote).includes(squash(how)) && !squash(how).includes(squash(quote))) continue;
-    add({ id: `use|${squash(quote)}`, quote: quote.trim(), record: "账本里没有这件东西", problem: `${who}用了「${what}」，没写从哪来` });
+    add({ id: `use|${squash(quote)}`, quote: quote.trim(), record: "前文与设定档案里未记录这件东西", problem: `${who}用了「${what}」，没写从哪来` });
   }
   for (const { who, what, quote, from, how } of knows) {
     // Nameless extras have no ledger of their own to contradict.
     if (!input.people.includes(who.trim()) || !real(quote) || inLedger(from) || cited(how)) continue;
-    add({ id: `know|${squash(quote)}`, quote: quote.trim(), record: "账本里没有记这个人知道", problem: `${who}知道「${what}」，没写怎么知道的` });
+    add({ id: `know|${squash(quote)}`, quote: quote.trim(), record: "前文与设定档案里未记录这个人知晓此事", problem: `${who}知道「${what}」，没写怎么知道的` });
   }
   const start = input.records[0];
   if (opening?.order === "earlier" && start && real(opening.quote)) {

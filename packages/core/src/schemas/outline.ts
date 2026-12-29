@@ -50,7 +50,7 @@ export const EmotionalBeatSchema = z.enum([
   "payoff",         // 阶段性反杀/解气突破
   "reversal",       // 意外反转/危机升级
   "breather",       // 人物温情/日常缓冲
-  "climax_closure", // 卷高潮正面清算与收束
+  "climax_closure", // 卷高潮正面决胜与收束
 ]);
 
 export const BeatWeightSchema = z.enum(["brief", "normal", "spotlight"]);

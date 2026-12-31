@@ -51,7 +51,7 @@ export function resolveCliVersion(): string {
       // ignore and try next candidate
     }
   }
-  return "0.18.4";
+  return "0.19.0";
 }
 
 const API_KEY_ENV_REGEX = /^[A-Z][A-Z0-9_]{0,55}_API_KEY$/;

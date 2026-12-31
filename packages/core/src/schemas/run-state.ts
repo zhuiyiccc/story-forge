@@ -1,12 +1,8 @@
 import { z } from "zod";
 
 export const RunStageSchema = z.enum([
-  "AUDIT",
   "OUTLINE",
   "DRAFT",
-  "LINT",
-  "CRITIC",
-  "POLISH",
   "EXTRACT",
   "COMMIT",
 ]);
@@ -22,7 +18,6 @@ export const RunStateSchema = z.object({
   currentChapter: z.number().int().positive().default(1),
   currentStage: RunStageSchema.default("OUTLINE"),
   completedChapters: z.number().int().nonnegative().default(0),
-  rewriteAttempt: z.number().int().nonnegative().default(0),
   usage: UsageStatsSchema.prefault({}),
   updatedAt: z.string(),
 });

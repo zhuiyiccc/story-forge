@@ -29,7 +29,6 @@ type ParagraphDiffRow =
     };
 
 const SOURCE_LABELS: Record<ChapterDiffRecord["source"], { label: string; color: string }> = {
-  line_editor: { label: "LineEditor 自动精修", color: "bg-amber-500/15 text-amber-800 border-amber-300" },
   director_polish: { label: "导演批注精修", color: "bg-indigo-500/15 text-indigo-800 border-indigo-300" },
   director_rewrite: { label: "导演定向重写", color: "bg-purple-500/15 text-purple-800 border-purple-300" },
   manual_edit: { label: "人工手改记录", color: "bg-emerald-500/15 text-emerald-800 border-emerald-300" },

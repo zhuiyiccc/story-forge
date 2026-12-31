@@ -214,7 +214,6 @@ export async function importManuscriptToNovel(options: {
     currentChapter: chapters.length + 1,
     currentStage: "OUTLINE",
     completedChapters: chapters.length,
-    rewriteAttempt: 0,
     usage: {
       totalPromptTokens: 0,
       totalCacheHitTokens: 0,

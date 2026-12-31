@@ -53,16 +53,15 @@ interface BibleEditorViewProps {
 }
 
 type SubTab = "world" | "style" | "styleRef" | "outlines" | "models" | "config";
-type RoleKey = "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor";
+type RoleKey = "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist";
 
 const ROLE_META: Array<{ key: RoleKey; label: string; desc: string }> = [
   { key: "architect", label: "Architect · 总架构师", desc: "世界观、全书总纲与分卷规划（推荐强推理档）" },
-  { key: "outliner", label: "Outliner · 单章策划", desc: "L3 高密度节拍、开闭轮换与禁复述清单" },
+  { key: "outliner", label: "走向与细纲", desc: "每章按大纲想走向、写细纲" },
   { key: "writer", label: "Writer · 正文写手", desc: "正文撰写与返工（可单独换中文文笔最顺的模型）" },
-  { key: "critic", label: "Critic · 审校编辑", desc: "连续性、OOC、废话与人味自然度挑刺（推荐推理档）" },
-  { key: "lineEditor", label: "LineEditor · 定点精修", desc: "只动病灶段落，去套话同时保活人语感" },
+  { key: "critic", label: "对账", desc: "挑稿后核对正文和已有设定是否矛盾（推荐推理档）" },
+  { key: "lineEditor", label: "精修", desc: "定稿对话精修、局部改写和对账后的修补" },
   { key: "archivist", label: "Archivist · 记忆沉淀", desc: "增量抽取角色状态、伏笔与时间线" },
-  { key: "auditor", label: "Arc Auditor · 防漂移校准", desc: "每 5 章审视偏差、催收与清理伏笔（推荐推理档）" },
 ];
 
 export function BibleEditorView({
@@ -122,7 +121,6 @@ export function BibleEditorView({
       styleMd !== data.styleGuideMarkdown ||
       configYaml !== data.configYaml);
 
-  const picking = true;
 
   useEffect(() => {
     onUnsavedChangesChange?.(isBibleDirty);
@@ -362,9 +360,9 @@ export function BibleEditorView({
         </div>
       )}
 
-      {picking && (tab === "style" || tab === "styleRef") && (
+      {(tab === "style" || tab === "styleRef") && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-          起草多稿时不直接套用{tab === "style" ? "这份文风规范" : "样章"}，以免每章写得雷同；在定稿阶段做划词精修或 AI 对话改稿时会参考它。
+          写稿、划词精修和 AI 对话改稿时都会参考{tab === "style" ? "这份文风规范" : "样章"}。它只管文字怎么写，情节由大纲和细纲决定。
         </p>
       )}
 
@@ -550,7 +548,7 @@ export function BibleEditorView({
           <section className="rounded-2xl border border-stone-200 bg-white p-5">
             <h3 className="text-sm font-bold text-stone-900">7 角色分路模型配置（规划逻辑与正文文笔解耦）</h3>
             <p className="mt-0.5 text-xs text-stone-500">
-              例如：规划/审校/校准使用 DeepSeek Reasoner（逻辑严密），正文 Writer 单独切到 Qwen / Kimi / Claude / DeepSeek Chat 对比中文叙事质感。
+              例如：规划和对账使用 DeepSeek Reasoner（逻辑严密），正文 Writer 单独切到 Qwen / Kimi / Claude / DeepSeek Chat 对比中文叙事质感。
             </p>
 
             <div className="mt-4 divide-y divide-stone-100">
@@ -825,12 +823,10 @@ export function BibleEditorView({
       {tab === "outlines" && (
         <div className="space-y-5">
           <section className="rounded-2xl border border-stone-200 bg-white p-5">
-            <h3 className="text-sm font-bold text-stone-900">{picking ? "全书大方向" : "L1 全书总纲与结局锚点"}</h3>
-            {picking && (
-              <p className="mt-1 text-xs text-stone-600">
-                只定远处，每章怎么走写到时再挑。每隔几章会问你一次这里要不要改。
-              </p>
-            )}
+            <h3 className="text-sm font-bold text-stone-900">全书大方向</h3>
+            <p className="mt-1 text-xs text-stone-600">
+              每章的走向、细纲和正文都按这里写，一步步走到结局。只有原定的结局或转折走不通时，才会问你要不要改。
+            </p>
             <dl className="mt-3 space-y-2.5 text-sm">
               <div>
                 <dt className="text-xs font-medium text-stone-500">核心卖点</dt>
@@ -845,7 +841,7 @@ export function BibleEditorView({
                 <dd className="text-stone-800">{data.bookOutline.protagonistArc}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-stone-500">{picking ? "结局" : "结局锚点"}</dt>
+                <dt className="text-xs font-medium text-stone-500">结局</dt>
                 <dd className="rounded-xl bg-amber-50 p-3 text-stone-800 ring-1 ring-amber-200/80">
                   {data.bookOutline.endingAnchor}
                 </dd>
@@ -857,34 +853,15 @@ export function BibleEditorView({
             <section key={vol.volumeNumber} className="rounded-2xl border border-stone-200 bg-white p-5">
               <div className="border-b border-stone-100 pb-3">
                 <h3 className="text-base font-bold text-stone-900">
-                  {picking ? "" : "L2 "}第 {vol.volumeNumber} 卷：《{vol.title}》
+                  第 {vol.volumeNumber} 卷：《{vol.title}》
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-stone-600">{vol.mainConflict}</p>
               </div>
-              {picking ? (
-                <FarPoints volume={data.bookOutline.volumes.find((v) => v.volumeNumber === vol.volumeNumber)} />
-              ) : (
-              <div className="mt-4 divide-y divide-stone-100">
-                {vol.chapterSketches.map((sk) => (
-                  <div key={sk.chapterNumber} className="py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-stone-900">
-                        第 {sk.chapterNumber} 章《{sk.workingTitle}》
-                      </span>
-                      <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
-                        {sk.conflictPattern}
-                      </span>
-                    </div>
-                    <p className="mt-1 leading-relaxed text-stone-600">{sk.summary}</p>
-                  </div>
-                ))}
-              </div>
-              )}
+              <FarPoints volume={data.bookOutline.volumes.find((v) => v.volumeNumber === vol.volumeNumber)} />
             </section>
           ))}
 
-          {picking &&
-            data.bookOutline.volumes
+          {data.bookOutline.volumes
               .filter((v) => !data.volumes.some((x) => x.volumeNumber === v.volumeNumber))
               .map((v) => (
                 <section key={v.volumeNumber} className="rounded-2xl border border-stone-200 bg-white p-5">

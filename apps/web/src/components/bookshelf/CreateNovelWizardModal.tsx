@@ -152,8 +152,8 @@ export function CreateNovelWizardModal({
     fastModel: "deepseek-chat",
     fastThinking: false,
     writerProvider: "deepseek",
-    writerModel: "deepseek-chat",
-    writerThinking: false,
+    writerModel: "deepseek-v4-pro",
+    writerThinking: true,
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
@@ -1161,7 +1161,7 @@ export function CreateNovelWizardModal({
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-stone-600">
-                      规划 / 审校档（Architect · Critic）
+                      规划 / 对账档
                     </label>
                     <div className="flex gap-1.5">
                       <select
@@ -1177,7 +1177,7 @@ export function CreateNovelWizardModal({
                             ...prev,
                             proProvider: pid,
                             proModel: suggested,
-                            proThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                            proThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(suggested),
                           }));
                         }}
                         className="w-24 shrink-0 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
@@ -1191,7 +1191,7 @@ export function CreateNovelWizardModal({
                                 envDetected: true,
                                 baseURL: "",
                                 apiKeyEnv: "",
-                                suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+                                suggestedModels: ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro"],
                               },
                             ]
                         ).map((p) => (
@@ -1230,12 +1230,15 @@ export function CreateNovelWizardModal({
                         onChange={(e) => {
                           const pid = e.target.value;
                           const p = globalProviders.find((x) => x.id === pid);
-                          const suggested = p?.suggestedModels[0] ?? modelProfile.writerModel;
+                          const suggested =
+                            p?.suggestedModels.find((m) => m === "deepseek-v4-pro") ??
+                            p?.suggestedModels[0] ??
+                            modelProfile.writerModel;
                           setModelProfile((prev) => ({
                             ...prev,
                             writerProvider: pid,
                             writerModel: suggested,
-                            writerThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                            writerThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(suggested),
                           }));
                         }}
                         className="w-24 shrink-0 rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs"
@@ -1249,7 +1252,7 @@ export function CreateNovelWizardModal({
                                 envDetected: true,
                                 baseURL: "",
                                 apiKeyEnv: "",
-                                suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+                                suggestedModels: ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro"],
                               },
                             ]
                         ).map((p) => (
@@ -1266,7 +1269,7 @@ export function CreateNovelWizardModal({
                           setModelProfile((prev) => ({
                             ...prev,
                             writerModel: val,
-                            writerThinking: /reasoner|r1|o3|o1|thinking/i.test(val),
+                            writerThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(val),
                           }));
                         }}
                         className="min-w-0 flex-1 rounded-lg border border-amber-300 bg-white px-2 py-1.5 font-mono text-xs"
@@ -1285,7 +1288,7 @@ export function CreateNovelWizardModal({
 
                   <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-stone-600">
-                      细纲 / 精修 / 归档档（Outliner · Archivist）
+                      走向 / 细纲 / 精修 / 归档档
                     </label>
                     <div className="flex gap-1.5">
                       <select
@@ -1312,7 +1315,7 @@ export function CreateNovelWizardModal({
                                 envDetected: true,
                                 baseURL: "",
                                 apiKeyEnv: "",
-                                suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+                                suggestedModels: ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro"],
                               },
                             ]
                         ).map((p) => (

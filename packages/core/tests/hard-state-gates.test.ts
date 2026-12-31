@@ -7,12 +7,9 @@ import {
   StoryOrchestrator,
   answerPick,
   applyLedgerDeltas,
-  buildOutlinerGateSchema,
   closeAllNovelRepositories,
-  computeCooldownLockedResolutionTypes,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
-  evaluateLineEditorGuard,
   formatFeaturedCharacters,
   lintChapter,
   mergeChapterStateDiff,
@@ -22,7 +19,6 @@ import {
   selectRelevantCanonicalFacts,
   type BookOutlineVolume,
   type ChapterBeats,
-  type ChapterSummary,
   type CharacterState,
   type LLMCallRequest,
   type LLMCallResult,
@@ -360,327 +356,6 @@ describe("Hard Fact & State-Machine Gates", () => {
     });
     expect(cleanLint.issues.filter((i) => i.code === "ledger_math_mismatch")).toHaveLength(0);
 
-    // 4. LineEditor safety guard blocks introducing a ledger math error, and allows fixing one!
-    const guardRejectCorrupt = evaluateLineEditorGuard({
-      beforeLint: cleanLint,
-      candidateLint: badLint,
-      wordCountBefore: 110,
-      wordCountAfter: 110,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.15,
-      maxScoreDrop: 12,
-    });
-    expect(guardRejectCorrupt.allow).toBe(false);
-    expect(guardRejectCorrupt.reason).toContain("核心数值状态");
-
-    const guardAllowFix = evaluateLineEditorGuard({
-      beforeLint: badLint,
-      candidateLint: cleanLint,
-      wordCountBefore: 110,
-      wordCountAfter: 112,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.15,
-      maxScoreDrop: 12,
-    });
-    expect(guardAllowFix.allow).toBe(true);
-  });
-
-  it("enforces ResolutionType sliding-window cooldown lock, blocks label-spoofing, enforces antagonist must_retire exit, and respects DirectorNote override", () => {
-    const recentSummaries: ChapterSummary[] = [
-      {
-        chapterNumber: 17,
-        volumeNumber: 1,
-        title: "伤患名册",
-        wordCount: 2300,
-        openingType: "dialogue",
-        endingType: "hook_dialogue",
-        emotionalBeat: "payoff",
-        conflictPattern: "当众报伤患账挡门",
-        summary: "米拉当众核验十七名伤患账目逼退周录事。",
-        keyEvents: ["核验账目"],
-        unresolvedThreads: [],
-      },
-      {
-        chapterNumber: 18,
-        volumeNumber: 1,
-        title: "审讯室",
-        wordCount: 2400,
-        openingType: "action",
-        endingType: "reversal",
-        emotionalBeat: "payoff",
-        resolutionType: "power_breakthrough",
-        conflictPattern: "火种觉醒",
-        summary: "米拉觉醒荆棘誓约挣断绳索。",
-        keyEvents: ["觉醒一阶"],
-        unresolvedThreads: [],
-      },
-      {
-        chapterNumber: 19,
-        volumeNumber: 1,
-        title: "十七道疤",
-        wordCount: 2600,
-        openingType: "detail",
-        endingType: "reveal",
-        emotionalBeat: "payoff",
-        conflictPattern: "公开验伤+教典条文对撞",
-        summary: "米拉翻开教典当众核验并指出证物缺失，录事照录逼哈尔兰暂缓。",
-        keyEvents: ["证物缺失判词存疑"],
-        unresolvedThreads: [],
-      },
-    ];
-
-    // Both explicit & legacy-inferred `evidence_rule_check` count toward the 4-chapter window (2 hits -> locked!)
-    const locked = computeCooldownLockedResolutionTypes(recentSummaries, 4, 2);
-    expect(locked).toContain("evidence_rule_check");
-
-    const characters: CharacterState[] = [
-      {
-        id: "char_luka",
-        name: "卢卡",
-        gender: "male",
-        aliases: [],
-        role: "major",
-        status: "alive",
-        location: "灰炉镇",
-        personalityCore: "硬朗",
-        speechStyle: "短句",
-        voiceSamples: ["动手。"],
-        currentGoal: "进城",
-        inventory: [],
-        knownFacts: [],
-        relationships: {},
-        lastAppearedChapter: 19,
-      },
-      {
-        id: "char_harlan",
-        name: "哈尔兰",
-        gender: "male",
-        aliases: ["哈尔兰执事"],
-        role: "antagonist",
-        status: "alive",
-        antagonistTier: "elite",
-        confrontationCount: 4,
-        defeatCount: 3,
-        antagonistLifecycle: "must_retire",
-        location: "灰炉镇驻点",
-        personalityCore: "傲慢教条",
-        speechStyle: "慢条斯理引教典",
-        voiceSamples: ["判词不可更易。"],
-        currentGoal: "封炉抓人",
-        inventory: ["圣徽"],
-        knownFacts: [],
-        relationships: {},
-        lastAppearedChapter: 19,
-      },
-      {
-        id: "char_hadar",
-        name: "哈德尔",
-        gender: "male",
-        aliases: [],
-        role: "antagonist",
-        status: "captured",
-        antagonistTier: "minion",
-        defeatCount: 2,
-        antagonistLifecycle: "retired",
-        location: "驻点牢房",
-        personalityCore: "贪婪",
-        speechStyle: "蛮横",
-        voiceSamples: ["交钱！"],
-        currentGoal: "无",
-        inventory: [],
-        knownFacts: [],
-        relationships: {},
-        lastAppearedChapter: 6,
-      },
-    ];
-
-    const gateSchema = buildOutlinerGateSchema({
-      cooldownLockedResolutionTypes: locked,
-      characters,
-      ledgerResources: [
-        {
-          key: "yise_essence",
-          label: "太初源质",
-          owner: "伊瑟",
-          unit: "缕",
-          max: 16,
-          occupied: 3,
-          current: 13,
-          aliases: [],
-          lastUpdatedChapter: 18,
-        },
-      ],
-      hasDirectorOverride: false,
-    });
-
-    // 1. Direct cooldown violation -> rejected!
-    const directCooldownFail = gateSchema.safeParse(
-      makeBaseBeats({ resolutionType: "evidence_rule_check" }),
-    );
-    expect(directCooldownFail.success).toBe(false);
-
-    // 2. Label-spoofing violation (labels `tactical_trap` while still writing ledger/statute filibuster) -> rejected!
-    const spoofFail = gateSchema.safeParse(
-      makeBaseBeats({
-        resolutionType: "tactical_trap",
-        coreConflict: "卢卡在门口翻开账册与差役对峙",
-        payoffPoint: "当众念账并引教典第三序附则，让录事照录在案，封炉令暂缓执行",
-      }),
-    );
-    expect(spoofFail.success).toBe(false);
-
-    // 3. Featuring already-retired villain `char_hadar` -> rejected!
-    const retiredVillainFail = gateSchema.safeParse(
-      makeBaseBeats({
-        featuredCharacters: ["char_luka", "char_hadar"],
-      }),
-    );
-    expect(retiredVillainFail.success).toBe(false);
-
-    // 4. Featuring `must_retire` villain `哈尔兰` with another rubber-band retreat -> rejected!
-    const rubberBandVillainFail = gateSchema.safeParse(
-      makeBaseBeats({
-        featuredCharacters: ["char_luka", "char_harlan"],
-        coreConflict: "哈尔兰再次带队来封炉",
-        payoffPoint: "哈尔兰被迫退半步，丢下一句待大执事回执再定",
-      }),
-    );
-    expect(rubberBandVillainFail.success).toBe(false);
-
-    // 5. Featuring `哈尔兰` WITH permanent retirement/liquidation (`retiredAntagonistIds` + permanent exit) -> PASSES!
-    const cleanLiquidationPass = gateSchema.safeParse(
-      makeBaseBeats({
-        resolutionType: "faction_leverage",
-        featuredCharacters: ["char_luka", "char_harlan"],
-        retiredAntagonistIds: ["char_harlan"],
-        coreConflict: "大执事抵达镇口当场追责火刑失职与私提圣水，卢卡借势反戈一击",
-        payoffPoint: "大执事当众剥夺哈尔兰圣徽将其废黜收押押回圣辉城，灰炉镇驻点彻底易主",
-        beats: [
-          {
-            order: 1,
-            sceneLocation: "镇口大路",
-            characters: ["卢卡", "哈尔兰"],
-            action: "大执事仪仗当街拦停哈尔兰",
-            turn: "圣铸院外炉内应递出实证",
-            delta: "哈尔兰配额亏空与失职彻底败露",
-          },
-          {
-            order: 2,
-            sceneLocation: "镇口大路",
-            characters: ["卢卡", "哈尔兰"],
-            action: "银甲骑士反手卸下哈尔兰圣徽",
-            turn: "哈尔兰试图动用圣辉却被当场锁拿",
-            delta: "哈尔兰被正式免职收押入囚车",
-          },
-          {
-            order: 3,
-            sceneLocation: "铁匠铺",
-            characters: ["卢卡"],
-            action: "接收圣铸院外包试铸令",
-            delta: "拿到进军圣辉城外炉的正式通行凭证",
-          },
-        ],
-      }),
-    );
-    expect(cleanLiquidationPass.success).toBe(true);
-
-    // 5b. Prompt-suggested exit words (溃败 / 逐出 / 撤换 / 斩杀 / 落幕) & action-level exit all PASS!
-    for (const exitPhrase of [
-      "哈尔兰全线溃败",
-      "哈尔兰被逐出灰炉镇",
-      "哈尔兰被大执事当场撤换",
-      "卢卡正面斩杀哈尔兰",
-      "哈尔兰彻底落幕",
-    ]) {
-      const promptWordPass = gateSchema.safeParse(
-        makeBaseBeats({
-          resolutionType: "force_suppression",
-          featuredCharacters: ["char_luka", "char_harlan"],
-          retiredAntagonistIds: ["char_harlan"],
-          payoffPoint: exitPhrase,
-        }),
-      );
-      expect(promptWordPass.success, `should pass for "${exitPhrase}"`).toBe(true);
-    }
-
-    // 5c. Removing `must_retire` villain from featuredCharacters & beats[].characters passes even if mentioned as background context in coreConflict/action!
-    const offstageMentionPass = gateSchema.safeParse(
-      makeBaseBeats({
-        resolutionType: "tactical_trap",
-        featuredCharacters: ["char_luka"],
-        coreConflict: "卢卡绕开哈尔兰留下的旧部眼线，直取城东新据点",
-        beats: [
-          {
-            order: 1,
-            sceneLocation: "城东旧巷",
-            characters: ["卢卡"],
-            action: "清点哈尔兰此前留下的暗哨布防图并转向新目标",
-            delta: "拿到进入王都商会的线索",
-          },
-          {
-            order: 2,
-            sceneLocation: "商会外院",
-            characters: ["卢卡"],
-            action: "设局截停新任管事的马车",
-            delta: "切入更高层级的新矛盾",
-          },
-          {
-            order: 3,
-            sceneLocation: "夜巷",
-            characters: ["卢卡"],
-            action: "与线人汇合确认下一步路线",
-            delta: "据点转移完成",
-          },
-        ],
-      }),
-    );
-    expect(offstageMentionPass.success).toBe(true);
-
-    // 5d. Villain still listed in beats[].characters without retiredAntagonistIds -> rejected with pinpointed message!
-    const beatCharLeakFail = gateSchema.safeParse(
-      makeBaseBeats({
-        resolutionType: "force_suppression",
-        featuredCharacters: ["char_luka"],
-        beats: [
-          {
-            order: 1,
-            sceneLocation: "镇口大路",
-            characters: ["卢卡", "哈尔兰"],
-            action: "双方在镇口当街正面交锋",
-            delta: "逼退对方夺回主动权",
-          },
-          {
-            order: 2,
-            sceneLocation: "镇口大路",
-            characters: ["卢卡"],
-            action: "迅速清扫战场并回收铁炉",
-            delta: "夺回铁炉并稳住局势",
-          },
-          {
-            order: 3,
-            sceneLocation: "铁匠铺内",
-            characters: ["卢卡"],
-            action: "清点伤员并加固铁匠铺防线",
-            delta: "稳住铁匠铺外围防线",
-          },
-        ],
-      }),
-    );
-    expect(beatCharLeakFail.success).toBe(false);
-    if (!beatCharLeakFail.success) {
-      expect(beatCharLeakFail.error.issues[0]?.message).toContain("beats[].characters");
-    }
-
-    // 6. Explicit user DirectorNote override unlocks cooldown & villain retirement gate cleanly
-    const overrideSchema = buildOutlinerGateSchema({
-      cooldownLockedResolutionTypes: locked,
-      characters,
-      ledgerResources: [],
-      hasDirectorOverride: true,
-    });
-    expect(
-      overrideSchema.safeParse(makeBaseBeats({ resolutionType: "evidence_rule_check" })).success,
-    ).toBe(true);
   });
 
   it("normalizes drifted Architect volume chapterRanges to targetTotalChapters and archives VolumeSummary immediately upon volume-end COMMIT", async () => {
@@ -714,7 +389,6 @@ describe("Hard Fact & State-Machine Gates", () => {
     });
     cfg.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
     cfg.style.antiDryness.minWordsPerBeat = 200;
-    cfg.style.antiRepetition.lineEditorMode = "off";
     await repo.writeConfig(cfg);
     await repo.writeWorldBible("# 世界观\n双城争锋，超凡晋升。");
     await repo.writeStyleGuide("# 文风\n明快利落，直给冲突。");
@@ -770,7 +444,6 @@ describe("Hard Fact & State-Machine Gates", () => {
       currentChapter: 1,
       currentStage: "OUTLINE",
       completedChapters: 0,
-      rewriteAttempt: 0,
       usage: { totalPromptTokens: 0, totalCacheHitTokens: 0, totalCompletionTokens: 0, estimatedCostUsd: 0 },
       updatedAt: new Date().toISOString(),
     });
@@ -798,7 +471,6 @@ describe("Hard Fact & State-Machine Gates", () => {
               title: `第${ch}章走向${n}`,
               summary: `罗兰第${ch}章展开第${n}路突围。`,
               offstage: "",
-              offPlan: n === 4,
               cast: ["罗兰"],
               place: `北门山道${ch}`,
               conflict: (["追逐", "对峙", "潜入", "谈判", "欺骗", "抉择", "发现", "失去"] as const)[
@@ -821,7 +493,9 @@ describe("Hard Fact & State-Machine Gates", () => {
             start: "罗兰站在北门阴影下准备行动",
             endLocation: "北门山道",
             end: "罗兰冲出边城防线踏上官道",
-            mustHappen: ["突围出城"],
+            outlineStep: "往本卷目标推进一步",
+              beats: [1, 2, 3].map((n) => ({ place: "北门山道", who: ["罗兰"], action: `罗兰做第${n}件事`, obstacle: "有人阻拦", result: `第${n}件事办成` })),
+              mustHappen: ["突围出城"],
             facts: [],
             secrets: [],
           });
@@ -889,6 +563,10 @@ describe("Hard Fact & State-Machine Gates", () => {
     for (let ch = 1; ch <= 3; ch++) {
       await orchestrator.runChapters({ chapters: 1, resume: true });
       await answerPick(repo, ch, { kind: "directions", indexes: [1], note: "", acceptFarPoints: false });
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+      const outlined = await readPendingPick(repo);
+      if (outlined?.kind !== "beats") throw new Error(`expected beats, got ${outlined?.kind}`);
+      await answerPick(repo, ch, { kind: "beats", beats: outlined.beats });
       await orchestrator.runChapters({ chapters: 1, resume: true });
       await answerPick(repo, ch, { kind: "drafts", index: 1 });
       await orchestrator.runChapters({ chapters: 1, resume: true });

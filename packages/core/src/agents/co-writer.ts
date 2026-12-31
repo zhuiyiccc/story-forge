@@ -32,7 +32,6 @@ import {
   selectSummariesWithPins,
 } from "../core/context-composer.js";
 import { selectRelevantForeshadowing } from "../core/memory-selector.js";
-import { formatNarrativeModeRoleDirective } from "../core/narrative-mode.js";
 
 export const ContinueWritingModeSchema = z.enum(["paragraph", "scene", "finish_chapter"]);
 export type ContinueWritingMode = z.infer<typeof ContinueWritingModeSchema>;
@@ -57,7 +56,7 @@ const CONTINUE_MODE_GUIDE: Record<
     label: "续写至本章收尾",
     wordRange: [1200, 2400],
     instruction:
-      "紧接当前正文推进完剩余剧情并自然收束本章（约 1200–2400 字），落实爽点/阶段性结果并在末尾留下吸引追读的钩子。",
+      "紧接当前正文推进完剩余剧情并自然收束本章（约 1200–2400 字），落实细纲里还没写到的结果。",
   },
 };
 
@@ -229,7 +228,6 @@ export async function continueWritingWithContext(
     input.writerIntent?.trim()
       ? `作家本段剧情意图（最高优先级，必须落实）：${input.writerIntent.trim()}`
       : "作家未指定额外细节，请顺着当前正文与既有世界状态自然推进剧情。",
-    formatNarrativeModeRoleDirective(input.narrativeMode, "writer"),
     "",
     "请直接输出新增的续写正文（不要重复已有文字，不要加章节标题或说明）：",
   ].join("\n");

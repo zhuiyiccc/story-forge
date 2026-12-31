@@ -45,11 +45,6 @@ export function DirectionPickCard({ pick, busy, onAnswer }: DirectionPickCardPro
             >
               <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-stone-900">
                 {d.title}
-                {d.offPlan && (
-                  <span className="rounded-md bg-stone-200 px-1.5 py-0.5 text-[11px] font-medium text-stone-700">
-                    跳出原方向
-                  </span>
-                )}
               </span>
               <span className="mt-1.5 block text-sm leading-6 text-stone-800">{d.summary}</span>
               {d.offstage && (

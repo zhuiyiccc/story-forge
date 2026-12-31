@@ -113,7 +113,7 @@ export function StyleReferencePanel({ slug, onSaved }: StyleReferencePanelProps)
     try {
       const res = await api.saveStyleReference(slug, profile);
       setProfile(res.profile);
-      setMsg({ ok: true, text: "已保存样章文风克隆配置并自动纳入 Writer / Critic / LineEditor 静态前缀缓存。" });
+      setMsg({ ok: true, text: "已保存样章文风克隆配置并会在写稿和精修时带上。" });
       onSaved?.();
     } catch (err) {
       setMsg({ ok: false, text: err instanceof Error ? err.message : String(err) });
@@ -166,7 +166,7 @@ export function StyleReferencePanel({ slug, onSaved }: StyleReferencePanelProps)
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-stone-500">
               导入 1–3 段你喜欢的参考样文，系统自动提取句式长短、对白占比、段落呼吸与叙事质感指纹，并以静态前缀注入
-              Writer / Critic / LineEditor（不破坏前缀缓存，严禁抄袭样文人名与剧情）。
+              写稿和精修（不破坏前缀缓存，严禁抄袭样文人名与剧情）。
             </p>
           </div>
 

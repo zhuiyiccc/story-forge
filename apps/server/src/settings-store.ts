@@ -1,7 +1,13 @@
 import { existsSync, promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { NovelConfig, ProviderConfig } from "@story-forge/core";
+import {
+  DEEPSEEK_WRITER_MODEL,
+  defaultWriterModel,
+  isThinkingModel,
+  type NovelConfig,
+  type ProviderConfig,
+} from "@story-forge/core";
 import {
   BUILTIN_IMAGE_PRESETS,
   ImageSettingsSchema,
@@ -37,7 +43,7 @@ export const BUILTIN_PROVIDER_PRESETS: ProviderPreset[] = [
     label: "DeepSeek 官方",
     baseURL: "https://api.deepseek.com",
     apiKeyEnv: "DEEPSEEK_API_KEY",
-    suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+    suggestedModels: ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-pro"],
     pricingPer1M: { inputCacheHit: 0.028, inputCacheMiss: 0.27, output: 1.1 },
     docUrl: "https://platform.deepseek.com/api_keys",
   },
@@ -230,9 +236,9 @@ export function normalizeDefaultModelProfile(
   const fastModel = raw?.fastModel || "deepseek-chat";
   const fastThinking = raw?.fastThinking ?? false;
   const writerProvider = raw?.writerProvider || fastProvider;
-  const writerModel = raw?.writerModel || fastModel;
+  const writerModel = raw?.writerModel || (writerProvider === "deepseek" ? defaultWriterModel(fastModel) : fastModel);
   const writerThinking =
-    raw?.writerThinking !== undefined ? raw.writerThinking : fastThinking;
+    raw?.writerThinking ?? (isThinkingModel(writerModel) || fastThinking);
   const proProvider = raw?.proProvider || "deepseek";
   const proModel = raw?.proModel || "deepseek-reasoner";
   const proThinking = raw?.proThinking ?? true;
@@ -256,8 +262,8 @@ export const GlobalSettingsFileSchema = z.object({
     fastModel: "deepseek-chat",
     fastThinking: false,
     writerProvider: "deepseek",
-    writerModel: "deepseek-chat",
-    writerThinking: false,
+    writerModel: DEEPSEEK_WRITER_MODEL,
+    writerThinking: true,
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
@@ -977,7 +983,7 @@ export class GlobalSettingsStore {
     }
 
     const fastRoles = ["outliner", "lineEditor", "archivist"] as const;
-    const proRoles = ["architect", "critic", "auditor"] as const;
+    const proRoles = ["architect", "critic"] as const;
 
     const nextModels = { ...config.models };
     for (const role of fastRoles) {
@@ -1015,7 +1021,7 @@ export class GlobalSettingsStore {
         thinking: proThinking,
         temperature: proThinking ? undefined : existing.temperature,
         maxTokens: proThinking
-          ? Math.max(existing.maxTokens, role === "auditor" ? 16384 : 24576)
+          ? Math.max(existing.maxTokens, 24576)
           : Math.min(existing.maxTokens, 8192),
       };
     }

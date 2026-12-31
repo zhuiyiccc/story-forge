@@ -58,11 +58,9 @@ export const NovelConfigSchema = z.object({
     critic: ModelRouteSchema,
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
-    auditor: ModelRouteSchema,
   }),
 
   limits: z.object({
-    maxRewritesPerChapter: z.number().int().min(0).max(4).default(2),
     maxBudgetUsd: z.number().positive().default(10),
     requestTimeoutMs: z.number().int().default(120_000),
     maxApiRetries: z.number().int().default(4),
@@ -77,9 +75,6 @@ export const NovelConfigSchema = z.object({
       max: z.number().int().min(1200).default(3400),
     }),
     antiRepetition: z.object({
-      lineEditorMode: z.enum(["surgical", "always", "off"]).default("surgical"),
-      maxSafeTrimRatio: z.number().default(0.25),
-      maxSafeExpandRatio: z.number().default(0.12),
       rollingBanWindowChapters: z.number().int().default(5),
       rollingBanTopK: z.number().int().default(18),
       intraNgramMaxCount: z.number().int().default(2),
@@ -196,6 +191,7 @@ export const ChapterBeatsSchema = z.object({
   emotionalBeat: EmotionalBeatSchema.default("buildup"),
   resolutionType: ResolutionTypeSchema.optional(),
   conflictPattern: z.string().min(1),
+  outlineStep: z.string().optional(),       // 本章把本卷目标推进到哪一步
   openingBridge: z.string().optional(),     // 上章尾段硬承接
   coreConflict: z.string().optional(),      // 本章核心对抗
   protagonistGoal: z.string().optional(),   // 主角明确目标
@@ -310,7 +306,7 @@ export const ChapterSummarySchema = z.object({
 
 > 另包含扩展配置与协作 Schema（详见 `packages/core/src/schemas/state.ts` 与 `chat.ts`）：`SagaSummarySchema`（大篇章大事纪）、`ContextPinConfigSchema`（作家透明上下文置顶/排除）、`StyleReferenceProfileSchema`（样章文风克隆）、`VoiceCastConfigSchema`（多角色分声线听书）、`ChatSessionSchema / ChatProposalSchema / ChatCheckpointSchema`（Novel IDE 多会话、单/跨章改稿提案与原子回滚检查点）。
 
-### 2.4 质检报告与增量状态抽取（Linter / Critic / Archivist / RunState）
+### 2.4 质检报告与增量状态抽取（文字检查 / 评分 / 归档 / 运行状态）
 
 ```ts
 export const LintIssueSchema = z.object({
@@ -361,63 +357,6 @@ export const StyleLintReportSchema = z.object({
   issues: z.array(LintIssueSchema),
 });
 
-// 正式分数由代码按问题清单推算（packages/core/src/quality/critic-scoring.ts），模型自评分只存入 modelScores 供对照
-export const CriticReviewSchema = z.object({
-  pass: z.boolean(),
-  overallScore: z.number().min(0).max(100),
-  naturalnessScore: z.number().min(0).max(100), // 活人对话与场景呼吸感评分
-  clarityScore: z.number().min(0).max(100).optional(),    // 纯读者叙事清晰度（防谜语人/跳帧）
-  engagementScore: z.number().min(0).max(100).optional(), // 矛盾张力与追读爽感评分
-  continuityErrors: z.array(z.object({
-    severity: z.enum(["critical", "minor"]),
-    paragraphIndex: FlexibleParagraphIndexSchema.optional(), // 兼容 "P3" / "[P3]" 字符串自动转数字
-    description: z.string(),
-    fixSuggestion: z.string(),
-  })).default([]),
-  oocIssues: z.array(z.object({
-    character: z.string(),
-    description: z.string(),
-  })).default([]),
-  bloatIssues: z.array(z.object({
-    paragraphIndex: FlexibleParagraphIndexSchema.default(0),
-    type: z.enum(["recap", "semantic_repeat", "over_explaining", "filler_dialogue", "preachy_ending"]),
-    quote: z.string(),
-    trimAdvice: z.string(),
-  })).default([]),
-  naturalnessIssues: z.array(z.object({
-    paragraphIndex: FlexibleParagraphIndexSchema.default(0),
-    type: z.enum([
-      "robotic_dialogue",       // 对白像 AI 汇报工作/交换提纲，缺乏活人语气与潜台词
-      "telegraphic_summary",    // 描写过度省字数，退化为干瘪流水账/提纲腔
-      "same_voice_characters",  // 不同角色说话腔调趋同，背离 speechStyle
-      "missing_sensory_anchor", // 关键场面缺少具象画面感或节奏停顿（爽文模式下自动剥离）
-    ]),
-    quote: z.string(),
-    polishAdvice: z.string(),
-  })).default([]),
-  engagementIssues: z.array(z.object({
-    paragraphIndex: FlexibleParagraphIndexSchema.optional(),
-    type: z.enum([
-      "unclear_plot",
-      "unexplained_jump",
-      "riddle_speak",
-      "sensory_bloat",
-      "passive_protagonist",
-      "weak_conflict",
-      "missing_payoff",
-      "broken_opening_seam",
-      "late_payoff_drag",
-    ]),
-    quote: z.string().optional(),
-    fixAdvice: z.string(),
-  })).default([]),
-  beatCoverage: z.object({
-    coveredCount: z.number().int().nonnegative(),
-    missingBeats: z.array(z.string()).default([]),
-  }),
-  revisionInstructions: z.string().default(""),
-});
-
 // 注：StateExtractionDiffSchema 在 v0.13.1 中内置超限自动裁剪（summary<=600、keyEvents<=8、
 // newForeshadowing<=2、canonicalFactsAdd<=4）及新配角空字段安全兜底，同时支持 worldUpdates /
 // ledgerUpdates / canonicalFactsAdd / canonicalFactsSupersede / clashOutcome 等增量字段。
@@ -462,12 +401,8 @@ export const StateExtractionDiffSchema = z.object({
 });
 
 export const RunStageSchema = z.enum([
-  "AUDIT",
   "OUTLINE",
   "DRAFT",
-  "LINT",
-  "CRITIC",
-  "POLISH",
   "EXTRACT",
   "COMMIT",
 ]);
@@ -476,7 +411,6 @@ export const RunStateSchema = z.object({
   currentChapter: z.number().int().positive(),
   currentStage: RunStageSchema,
   completedChapters: z.number().int().nonnegative(),
-  rewriteAttempt: z.number().int().nonnegative(),
   usage: z.object({
     totalPromptTokens: z.number().int().nonnegative(),
     totalCacheHitTokens: z.number().int().nonnegative(),
@@ -491,7 +425,7 @@ export const RunStateSchema = z.object({
 
 ## 3. DeepSeek 前缀缓存友好型上下文拼装规范
 
-为了最大化 DeepSeek 自动前缀缓存命中率，所有主流程节点（Outliner / Writer / Critic）共用同一套前缀构建逻辑（`src/core/context-assembler.ts`）：
+为了最大化 DeepSeek 自动前缀缓存命中率，对话续写、修订等长上下文节点共用同一套前缀构建逻辑（`src/core/context-assembler.ts`）：
 
 ```text
 Message 0 [system] — 绝对静态前缀（全书生命周期基本不变，高缓存命中）
@@ -501,7 +435,7 @@ Message 0 [system] — 绝对静态前缀（全书生命周期基本不变，高
   ├── bible/style-reference.json（若启用样章文风克隆，注入抽象文风指纹）
   └── bible/book-outline.json（L1 精简总纲与结局锚点）
 
-Message 1 [user] — 半静态卷级上下文（仅每卷切换或 Arc Audit 后变化）
+Message 1 [user] — 半静态卷级上下文（仅每卷切换时变化）
   ├── outlines/vol-XX.json（当前卷纲）
   ├── summaries/sagas.json & summaries/volumes.json（大篇章大事纪 + 前卷滚动总结）
   └── state/world-ledger.json（活世界与势力/地域格局）
@@ -522,7 +456,7 @@ Message 2 [user] — 动态章节上下文（每章变化，受 state/context-pi
 
 ## 4. 结构化输出自修复与思考模型兼容封装（`src/llm/structured.ts` & `gateway.ts`）
 
-所有输出 JSON 的节点（Architect / Outliner / Critic / Archivist / Auditor）统一走 `generateStructured<T>()`：
+所有输出 JSON 的节点（建书、走向、细纲、对账、归档）统一走 `generateStructured<T>()`：
 
 1. **自动剥离内联 `<think>...</think>`**：针对 DeepSeek R1 / QwQ / 硅基流动等将思考过程内联在 `content` 中的模型，`stripInlineThinkBlocks()` 先将思考块提取至 `reasoningContent`（落盘 `logs/reasoning/`），绝不污染 JSON 提取与正文定稿。
 2. **智能 JSON 模式与网关降级**：默认传入 `response_format: { type: "json_object" }`；若第三方兼容网关返回 `400/422` 不支持 `response_format`，自动移除该参数无感重试。
@@ -536,20 +470,13 @@ Message 2 [user] — 动态章节上下文（每章变化，受 state/context-pi
 ## 5. 各节点 Prompt 编写要点速查
 
 - **Architect（宏观规划）**：保持全题材中性去偏置（不预设单一交易/悬疑腔），明确世界底层规则与能力边界（防止中后期战力/逻辑崩盘）；使用中性开书状态字段 `initialWorldState`（向后兼容旧键）并给出清晰的 `endingAnchor`（终局目标），避免无限注水。
-- **Outliner（滚动细纲）**：强制输出 3–5 个含实质 `delta` 的节拍；显式输入近 3 章 `openingType / endingType / conflictPattern` 并下达硬禁用令；要求列出 `doNotRecap` 防止 Writer 复读前情。
-- **细纲矛盾检查（`outline-checker.ts`）**：Outliner 在 `propTracks` 中列出可计数道具每拍后的数量与位置，由代码核对总数；随后用 Critic 模型检查道具、位置、时间与认知边界矛盾，发现问题则让 Outliner 修正一次，矛盾多于一处时再复查。仍未解决的写入 `unresolvedConflicts`，发出警告并提示 Writer 如何化解。
-- **边写边选（`draftWorkflow: "pick"`，默认 `classic`）**：没写出来的都可以变，写出来的就是事实。
-  1. **挑走向（`direction-planner.ts`）**：按人物处境给 4 个走向，附上会改变的事实和主角看不到的暗处动作。代码丢掉与账本冲突的走向（死人出场、用了没有的东西），并比对最近几章的冲突、结尾和地点；不合格的补一次。作者可以选一个、合并几个，或只写一句自己的想法。
-  2. **远处**：只有结局和各卷的目标、高潮、转折（`book-outline`），不排各章简纲，也不跑 ArcAudit。每 `auditIntervalChapters` 章附带一次修改建议，作者同意才写入。
-  3. **起终点（`frame-planner.ts`）**：按选定的走向定开场、结尾、必须成真的结果、不能违背的事实和不能揭开的秘密，存为两拍的 `ChapterBeats`。
-  4. **挑稿（`candidate-writer.ts`、`draft-pick-stage.ts`）**：并行写 `draftCandidates` 稿（默认 3 稿），每稿切入方式不同，并避开最近两章用过的方式；温度都用写手的默认值（实测升到 1.25 会写出不通的句子）。不放范文，也不使用样章，以免各章写得雷同。
-  5. **对账（`fact-checker.ts`、`fact-stage.ts`）**：抽取事实的同时核对正文。道具数量和死人复活由代码判断；其余先让模型逐项列出主要人物用了什么、谁知道什么、出处是哪条，代码再查：主要人物的物品既不在账本里、正文也没写怎么得到，就算冲突；其他说法只认正文里真有的原句和账本里真有的记录。“谁不该知道什么”仍可能漏报。初查常有误报，再由 critic 逐条复核，两边能同时成立的丢掉。仍有冲突就不归档，作者逐处选择改正文、改账本，或标为没冲突（两边都不动）。
-  6. **定稿**：对账后一定停下来，显示对账结果和全文。作者可以直接改，或选中一段让 AI 精修，确认后才归档；改过正文会重新抽取事实并再核对一次，没改则不重复花费。`full_auto` 不停。
-  - 人物用 `inner`（此刻怕什么、误会什么、瞒着谁）和 `growth`（哪件事让他变了什么）随剧情变化，`personalityCore` 和 `speechStyle` 跟着更新。
-  - `full_auto` 选第一个走向和问题最少的一稿，冲突自动改一次，仍有疑问就发警告；不会改远处。
-- **道具台账（`prop-ledger.ts`）**：Archivist 用 `propReports` 报告章末每件可数道具在谁手里、有几个；代码与上一章对账，数量不符时写入警告，不阻断写作。两种写法都会对账。道具全部写明在别人手里时，从旧主人的随身清单里去掉。
-- **Writer（正文撰写）**：不塞整本设定集，但必须注入出场角色的 `speechStyle` 与 `voiceSamples`；用三组短小对比范例（太啰嗦 / 太干瘪电报体 / 恰当有画面）校准语感；明示**旁白严控废话与心理翻译，对白允许活人停顿、反问、嘴硬与潜台词**，既不凑字数也不写成提纲。
-- **Critic（逻辑、注水与人味评审）**：扮演挑刺编辑，核对四件事：① 连续性与认知边界（防“开天眼”/瞬移/死人复活）；② 节拍覆盖度；③ `bloatIssues`（真废话：前情复述、车轱辘话、说教尾句）；④ `naturalnessIssues`（防过度省字数：对白是否像 AI 汇报工作、角色是否千人一面、场景是否干瘪成流水账）。
-- **LineEditor（定点手术式精修编辑）**：**仅在存在病灶时触发，且未标出问题的鲜活段落严禁改写**；废除强制压缩字数比例 KPI。对 `bloatIssues / Linter 套话复读` 做精准减法，对 `naturalnessIssues` 做活人化润色（贴合角色 `speechStyle`、补回具体动作/画面停顿），严禁误删自然口语、情绪潜台词、感官细节或 `beats` 核心事实。
+- **大纲段落（`outline-anchor.ts`）**：走向、细纲、写稿都读同一段大纲，内容是主角线、结局、本卷及后两卷的目标与转折、本卷还剩几章。影响情节的只有大纲、作者选的走向和细纲；叙事模式只管文字质地。
+- **挑走向（`direction-planner.ts`）**：按人物处境给 4 个走向，每个都要把本卷目标往前推一步，附上会改变的事实和主角看不到的暗处动作。代码丢掉与账本冲突的走向（死人出场、用了没有的东西），并比对最近几章的冲突、结尾和地点；不合格的补一次。作者可以选一个、合并几个，或只写一句自己的想法。每 `auditIntervalChapters` 章检查一次结局和转折是否还走得通，走不通才提修改建议，作者同意才写入。
+- **定细纲（`frame-planner.ts`、`beats-stage.ts`）**：把选定的走向拆成 3–6 个按顺序的情节点，写明谁做了什么、什么拦着、局面变成什么样；另有起点、终点、本卷推进到哪一步、不能违背的事实和不能揭开的秘密。情节点不超过 90 字、不写台词，否则写手会逐字照抄。写完停下，作者可以改、重写或退回，确认后才写稿。
+- **写稿（`candidate-writer.ts`、`draft-pick-stage.ts`）**：并行写 `draftCandidates` 稿（默认 3 稿）。每稿都照细纲的顺序写完每个情节点，不漏、不改、不另加事件；不同的只是开场角度。温度用写手的默认值（实测升到 1.25 会写出不通的句子）。
+- **对账（`fact-checker.ts`、`fact-stage.ts`）**：抽取事实的同时核对正文。道具数量和死人复活由代码判断；其余先让模型逐项列出主要人物用了什么、谁知道什么、出处是哪条，代码再查。“谁不该知道什么”仍可能漏报。初查常有误报，再逐条复核，两边能同时成立的丢掉。仍有冲突就不归档，作者逐处选择改正文、改账本，或标为没冲突。
+- **定稿（`draft-refiner.ts`）**：对账后一定停下来，显示对账结果和全文。作者可以直接改、对话精修，或选中一段让 AI 精修；改过正文会再核对一次，没改则不重复花费。
+- **修改已归档章节（`revision-service.ts`）**：小改用与定稿相同的对话精修；重写则照该章细纲、旧稿和批注写一稿。没有改动、输出被截断或字数大幅缩水时保留原稿。
+- **人物变化**：人物用 `inner`（此刻怕什么、误会什么、瞒着谁）和 `growth`（哪件事让他变了什么）随剧情变化，`personalityCore` 和 `speechStyle` 跟着更新。
+- **道具台账（`prop-ledger.ts`）**：Archivist 用 `propReports` 报告章末每件可数道具在谁手里、有几个；代码与上一章对账，数量不符时写入警告，不阻断写作。道具全部写明在别人手里时，从旧主人的随身清单里去掉。
 - **Archivist（记忆沉淀）**：要求严格区分“事实已发生”和“角色猜测”；更新 `knownFacts` 时只记录该角色**亲眼所见或亲耳听闻**的新情报；严禁擅自创造未出现在正文里的伏笔。
-- **Arc Auditor（周期校准）**：每 5~10 章触发，审视近 N 章摘要与 `foreshadowing.json`、`VolumeOutline` 的偏差，输出对接下来 5 章卷纲微调建议、必须安排回收的临期伏笔 ID，以及近期重复桥段预警。

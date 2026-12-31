@@ -1,4 +1,6 @@
+import type { ChapterBeats } from "../../schemas/index.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
+import { confirmBeats, isBeatsConfirmed, reopenBeats, requestNewBeats } from "./beats-stage.js";
 import type { ChapterDirection, FarPoints } from "../../agents/direction-planner.js";
 import { formatChange } from "../../agents/direction-planner.js";
 import type { FactConflict } from "../../agents/fact-checker.js";
@@ -37,6 +39,14 @@ export type PendingPick = { chapterNumber: number } & (
       previousPick?: DirectionPick;
     }
   | {
+      kind: "beats";
+      title: string;
+      beats: ChapterBeats;
+      /** Shown beside the chapter outline, so the author can see whether it still heads there */
+      outline: { volumeGoal: string; ending: string };
+      canBackToDirections: boolean;
+    }
+  | {
       kind: "drafts";
       title: string;
       candidates: DraftCandidate[];
@@ -63,6 +73,8 @@ export type PendingPick = { chapterNumber: number } & (
 
 export type PickAnswer =
   | ({ kind: "directions" } & DirectionPick)
+  /** The chapter outline as the author wants it, edited or not */
+  | { kind: "beats"; beats: ChapterBeats }
   | { kind: "drafts"; index: number }
   | { kind: "facts"; decisions: FactDecision[] }
   /** The text to archive, with whatever the author changed in it (edited text triggers a fresh fact check first) */
@@ -70,9 +82,9 @@ export type PickAnswer =
   /** Save refined text and explicitly re-run fact check, pausing back at final (or facts if conflicts found) */
   | { kind: "recheck"; body: string }
   /** Step back to an earlier stage without regenerating existing options */
-  | { kind: "back"; to: "directions" | "drafts" }
-  /** Nothing here is good enough: new directions, or new drafts of the same direction, with optional key guidance */
-  | { kind: "redo"; what: "directions" | "drafts"; guidance?: string };
+  | { kind: "back"; to: "directions" | "beats" | "drafts" }
+  /** Nothing here is good enough: new directions, a new outline of the same direction, or new drafts, with optional key guidance */
+  | { kind: "redo"; what: "directions" | "beats" | "drafts"; guidance?: string };
 
 export async function readPendingPick(repo: NovelRepository): Promise<PendingPick | null> {
   const [config, state] = await Promise.all([repo.readConfig(), repo.readRunState()]);
@@ -95,7 +107,8 @@ export async function readPendingPick(repo: NovelRepository): Promise<PendingPic
   if (state.currentStage !== "DRAFT") return null;
 
   const canBackToDirections = savedDirections.directions.length > 0;
-  const title = (await repo.readChapterBeats(chapterNumber))?.title ?? `第 ${chapterNumber} 章`;
+  const beats = await repo.readChapterBeats(chapterNumber);
+  const title = beats?.title ?? `第 ${chapterNumber} 章`;
   const expectedCount = config.style.craft.draftCandidates;
   const candidates = await readWaitingDrafts(repo, chapterNumber, expectedCount);
   if (candidates) {
@@ -107,6 +120,20 @@ export async function readPendingPick(repo: NovelRepository): Promise<PendingPic
       candidates,
       canBackToDirections,
       ...(redoMeta?.guidance ? { guidance: redoMeta.guidance } : {}),
+    };
+  }
+  if (beats && !(await isBeatsConfirmed(repo, chapterNumber))) {
+    const outline = await repo.readBookOutline();
+    return {
+      kind: "beats",
+      chapterNumber,
+      title,
+      beats,
+      outline: {
+        volumeGoal: outline.volumes.find((v) => v.volumeNumber === beats.volumeNumber)?.goal ?? "",
+        ending: outline.endingAnchor,
+      },
+      canBackToDirections,
     };
   }
   const canBackToDrafts = await hasSavedDraftBatch(repo, chapterNumber, expectedCount);
@@ -147,6 +174,7 @@ export async function answerPick(repo: NovelRepository, chapterNumber: number, a
   }
 
   if (answer.kind === "directions") return pickDirection(repo, chapterNumber, answer);
+  if (answer.kind === "beats") return confirmBeats(repo, chapterNumber, answer.beats);
   if (answer.kind === "drafts") return pickDraft(repo, chapterNumber, answer.index);
   if (answer.kind === "facts") return decideFacts(repo, chapterNumber, answer.decisions);
   if (answer.kind === "final") return confirmFinalDraft(repo, chapterNumber, answer.body);
@@ -164,18 +192,24 @@ export async function answerPick(repo: NovelRepository, chapterNumber: number, a
     if (pending.kind === "directions") {
       throw new Error("当前已在挑走向阶段");
     }
+    if (answer.to === "beats" && pending.kind === "beats") {
+      throw new Error("当前已在定细纲阶段");
+    }
     await clearSavedDrafts(repo, chapterNumber);
+    if (answer.to === "beats") return reopenBeats(repo, chapterNumber);
     await reopenDirections(repo, chapterNumber);
     await repo.writeRunState({ ...(await repo.readRunState()), currentStage: "OUTLINE" });
     return;
   }
 
   if (answer.what === "drafts") {
-    if (pending.kind === "directions") throw new Error("还没有写出稿子");
+    if (pending.kind === "directions" || pending.kind === "beats") throw new Error("还没有写出稿子");
     await prepareRedoDrafts(repo, chapterNumber, answer.guidance);
     return;
   }
+  if (answer.what === "beats" && pending.kind === "directions") throw new Error("还没有细纲");
   await clearSavedDrafts(repo, chapterNumber);
-  await rejectDirections(repo, chapterNumber, answer.guidance);
+  if (answer.what === "beats") await requestNewBeats(repo, chapterNumber, answer.guidance);
+  else await rejectDirections(repo, chapterNumber, answer.guidance);
   await repo.writeRunState({ ...(await repo.readRunState()), currentStage: "OUTLINE" });
 }

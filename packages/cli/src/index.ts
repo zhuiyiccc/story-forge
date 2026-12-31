@@ -26,7 +26,6 @@ import {
   lintChapter,
   readPendingPick,
   resolveConsistencyStateForChapter,
-  type AutonomyMode,
   type CanonicalFact,
   type StoryProposal,
 } from "@story-forge/core";
@@ -63,25 +62,6 @@ export function parseApiKeyEnvArg(raw: unknown, flag = "--api-key-env"): string 
     throw new Error(`参数 ${flag} 必须为以 _API_KEY 结尾的大写环境变量名（收到 "${str}"）`);
   }
   return str;
-}
-
-export function parseAutonomyFlag(raw: unknown, flag = "--autonomy"): AutonomyMode {
-  const normalized = String(raw ?? "").trim().toLowerCase();
-  const aliasMap: Record<string, AutonomyMode> = {
-    l2: "director_every_chapter",
-    director_every_chapter: "director_every_chapter",
-    l3: "director_key_chapters",
-    director_key_chapters: "director_key_chapters",
-    l4: "full_auto",
-    full_auto: "full_auto",
-  };
-  const resolved = aliasMap[normalized];
-  if (!resolved) {
-    throw new Error(
-      `参数 ${flag} 无效（收到 "${raw}"，允许值：L2 | L3 | L4 | director_every_chapter | director_key_chapters | full_auto）`,
-    );
-  }
-  return resolved;
 }
 
 export function formatCanonicalFactLine(f: CanonicalFact): string {
@@ -138,7 +118,7 @@ const program = new Command();
 
 program
   .name("story-forge")
-  .description("本地优先、核壳分离的中长篇中文小说全自动创作 Agent（TypeScript + 多模型路由）")
+  .description("本地优先、核壳分离的中长篇中文小说边写边选创作 Agent（TypeScript + 多模型路由）")
   .version(resolveCliVersion());
 
 program
@@ -223,11 +203,6 @@ program
   .option("--serial <mode>", "连载模式（fixed 固定终卷 | ongoing 开放长连载）", "fixed")
   .option("--pov <pov>", "叙事视角（third_limited | first_person）", "third_limited")
   .option("--mode <mode>", "叙事节奏与爽感模式（engaging_plot | high_payoff | literary_suspense）", "engaging_plot")
-  .option(
-    "--autonomy <mode>",
-    "自动驾驶分级（L2 每章审细纲 | L3 关键章审细纲 [默认] | L4 全自动巡航）",
-    "L3",
-  )
   .option("--proposal <file>", "加载 proposals 命令导出的大纲提案 JSON 文件")
   .option("--proposal-index <number>", "当 --proposal 文件包含多套方案时选择第几套（1 起算）", "1")
   .option("--model-fast <model>", "常规/正文/精修/抽取模型", process.env.STORY_MODEL_FAST ?? "deepseek-chat")
@@ -251,7 +226,6 @@ program
       "high_payoff",
       "literary_suspense",
     ] as const);
-    const autonomyMode = parseAutonomyFlag(opts.autonomy, "--autonomy");
     const apiKeyEnv = parseApiKeyEnvArg(opts.apiKeyEnv, "--api-key-env");
     const maxBudgetUsd = parsePositiveFloatArg(opts.budget, "--budget");
 
@@ -290,13 +264,6 @@ program
     if (config.providers.deepseek) {
       config.providers.deepseek.apiKeyEnv = apiKeyEnv;
     }
-    config.style.craft = {
-      ...(config.style.craft ?? {
-        outlinerBakeoff: "key_chapters",
-        keyChapterWriterUpgrade: "explicit_route",
-      }),
-      autonomyMode,
-    };
 
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
@@ -308,28 +275,15 @@ program
       selectedProposal ? { selectedProposal } : undefined,
     );
     console.log(pc.dim(`\n项目目录：${projectDir}`));
-    if (autonomyMode === "full_auto") {
-      console.log(pc.dim(`下一步全自动连跑：npm run cli -- run "${projectDir}" --chapters 3 --autonomy L4 -v`));
-    } else {
-      console.log(
-        pc.dim(
-          `下一步（当前为 ${autonomyMode === "director_every_chapter" ? "L2 每章" : "L3 关键章"}细纲拍板模式，首章生成细纲后将暂停供审阅；若需无人值守连写可加 --autonomy L4）：\n  npm run cli -- run "${projectDir}" --chapters 3 -v`,
-        ),
-      );
-    }
+    console.log(pc.dim(`下一步：npm run cli -- run "${projectDir}" -v，先挑第 1 章的走向`));
   });
 
 program
   .command("run")
-  .description("自动连续创作指定章数（支持断点续跑与预算熔断）")
+  .description("往下写到需要你决定的地方（支持断点续跑与预算熔断）")
   .argument("<projectDir>", "小说项目目录路径")
   .option("-n, --chapters <number>", "本次运行生成的章数（默认 1）", "1")
-  .option("--resume", "从上次中断的章节原子阶段精确续跑（含审完细纲后继续起草）", false)
-  .option("--outline-only", "二段式共创：仅生成下一章 L3 细纲后暂停等待审阅/修改", false)
-  .option(
-    "--autonomy <mode>",
-    "自动驾驶分级（L2/director_every_chapter 每章审细纲 | L3/director_key_chapters 关键章审细纲 | L4/full_auto 全自动巡航）",
-  )
+  .option("--resume", "从上次中断的章节原子阶段精确续跑", false)
   .option("--note <text>", "临场注入一条单章导演指令（应用于本次下一章）")
   .option("--budget <usd>", "临时覆盖预算熔断上限（USD）")
   .option("-v, --verbose", "打印每次 LLM 调用的 Token、缓存命中率与耗时", false)
@@ -351,9 +305,6 @@ program
     const renderer = createCliEventRenderer(Boolean(opts.verbose));
     const gateway = new OpenAICompatibleGateway(config, process.env, renderer);
     const orchestrator = new StoryOrchestrator(repo, gateway, renderer);
-
-    const autonomyModeOverride =
-      opts.autonomy !== undefined ? parseAutonomyFlag(opts.autonomy, "--autonomy") : undefined;
 
     const gracefulController = new AbortController();
     const forceController = new AbortController();
@@ -380,8 +331,6 @@ program
       summary = await orchestrator.runChapters({
         chapters: chaptersToRun,
         resume: Boolean(opts.resume),
-        outlineOnly: Boolean(opts.outlineOnly),
-        autonomyMode: autonomyModeOverride,
         directorNote: opts.note ? String(opts.note) : undefined,
         onEvent: renderer,
         signal: gracefulController.signal,
@@ -399,17 +348,6 @@ program
 
     if (summary.awaitingPick) {
       console.log(pc.dim(`查看并选择：npm run cli -- pick "${projectDir}"`));
-    } else if (summary.pausedAfterOutline && summary.plannedChapter) {
-      const padded = String(summary.plannedChapter).padStart(3, "0");
-      const reasonSuffix = summary.pauseReason ? `（${summary.pauseReason}）` : "";
-      console.log(
-        pc.bold(
-          pc.yellow(
-            `\n已生成第 ${summary.plannedChapter} 章细纲${reasonSuffix}：${path.join(projectDir, "outlines", "chapters", `ch-${padded}.json`)}`,
-          ),
-        ),
-      );
-      console.log(pc.dim(`审阅/微调细纲后，执行：npm run cli -- run "${projectDir}" --resume -n 1 -v`));
     } else {
       console.log(
         pc.bold(
@@ -436,7 +374,9 @@ program
   .option("--fix", "事实冲突：全部改正文")
   .option("--keep [numbers]", "事实冲突：保留正文、改账本；可写 1,3 只保留这几处，其余改正文")
   .option("--ignore [numbers]", "事实冲突：其实没冲突，正文和账本都不动；可写 1,3")
-  .option("--ok", "定稿：就这样归档")
+  .option("--ok", "细纲：照这个写；定稿：就这样归档")
+  .option("--rebeat", "细纲不要，按同一个走向重新写细纲")
+  .option("--back-beats", "退回到定细纲")
   .option("--body <file>", "定稿：用这个文件里改好的正文归档（或配合 --recheck 重新对账）")
   .option("--recheck", "定稿：保存改好的正文并重新对账，完成后回到定稿页")
   .option("--back-drafts", "退回到挑稿阶段（保留现有候选稿）")
@@ -455,12 +395,12 @@ program
       }
       const indexes = indexArgs.map((a) => parseIntArg(a, "index", 1, 5));
       let answer: PickAnswer | undefined;
-      if (opts.backDrafts || opts.backDirections) {
-        answer = { kind: "back", to: opts.backDrafts ? "drafts" : "directions" };
-      } else if (opts.redirect || opts.redraft) {
+      if (opts.backDrafts || opts.backBeats || opts.backDirections) {
+        answer = { kind: "back", to: opts.backDrafts ? "drafts" : opts.backBeats ? "beats" : "directions" };
+      } else if (opts.redirect || opts.rebeat || opts.redraft) {
         answer = {
           kind: "redo",
-          what: opts.redirect ? "directions" : "drafts",
+          what: opts.redirect ? "directions" : opts.rebeat ? "beats" : "drafts",
           ...(opts.guide ? { guidance: String(opts.guide) } : {}),
         };
       } else if (pending.kind === "directions" && (indexes.length > 0 || opts.note)) {
@@ -470,6 +410,8 @@ program
           note: opts.note ? String(opts.note) : "",
           acceptFarPoints: Boolean(opts.acceptFar),
         };
+      } else if (pending.kind === "beats" && opts.ok) {
+        answer = { kind: "beats", beats: pending.beats };
       } else if (pending.kind === "drafts" && indexes[0] !== undefined) {
         answer = { kind: "drafts", index: indexes[0] };
       } else if (pending.kind === "facts" && (opts.fix || opts.keep || opts.ignore)) {
@@ -505,7 +447,7 @@ program
       const head = (text: string) => console.log(pc.bold(pc.cyan(`\n===== ${text} =====\n`)));
       if (pending.kind === "directions") {
         pending.directions.forEach((d, i) => {
-          head(`走向 ${i + 1}：${d.title}${d.offPlan ? "（跳出原方向）" : ""}`);
+          head(`走向 ${i + 1}：${d.title}`);
           console.log(d.summary);
           if (d.offstage) console.log(`暗处：${d.offstage}`);
           if (d.changes.length) console.log(`会改变：${d.changes.join("；")}`);
@@ -519,6 +461,21 @@ program
           }
           console.log(pc.dim("同意就加 --accept-far"));
         }
+      } else if (pending.kind === "beats") {
+        const b = pending.beats;
+        head(`第 ${pending.chapterNumber} 章细纲《${b.title}》`);
+        console.log(`本卷目标：${pending.outline.volumeGoal}\n全书结局：${pending.outline.ending}`);
+        if (b.outlineStep) console.log(`这一章推进：${b.outlineStep}`);
+        console.log("");
+        for (const x of b.beats) {
+          console.log(`${x.order}.（${x.sceneLocation}｜${x.characters.join("、")}）${x.action}${x.obstacle ? `；阻力：${x.obstacle}` : ""} → ${x.delta}`);
+        }
+        console.log(
+          pc.dim(
+            "\n照这个写用 --ok；要改就编辑下面的文件再加 --ok，重写细纲用 --rebeat --guide \"...\"，退回挑走向用 --back-directions\n" +
+              path.join(projectDir, "outlines", "chapters", `ch-${String(pending.chapterNumber).padStart(3, "0")}.json`),
+          ),
+        );
       } else if (pending.kind === "drafts") {
         if (pending.guidance) console.log(pc.yellow(`本批重写要求：${pending.guidance}`));
         for (const c of pending.candidates) {
@@ -526,7 +483,7 @@ program
           for (const note of c.notes) console.log(pc.yellow(`注意：${note}`));
           console.log(c.body);
         }
-        console.log(pc.dim("\n退回挑走向用 --back-directions，带要求重写用 --redraft --guide \"...\""));
+        console.log(pc.dim("\n退回定细纲用 --back-beats，退回挑走向用 --back-directions，带要求重写用 --redraft --guide \"...\""));
       } else if (pending.kind === "final") {
         head(`第 ${pending.chapterNumber} 章《${pending.title}》定稿前再看一遍`);
         console.log(pending.settled.length > 0 ? `对账：处理了 ${pending.settled.length} 处矛盾` : "对账：没查出矛盾");
@@ -1006,7 +963,7 @@ program
     });
     console.log(
       pc.green(
-        `\n✔ 第 ${res.chapterNumber} 章《${res.title}》修订完成（${res.wordCount} 字，综合分 ${res.finalScore}/100，状态重同步=${res.resynced ? "是" : "否"}）`,
+        `\n✔ 第 ${res.chapterNumber} 章《${res.title}》修订完成（${res.wordCount} 字，文字检查 ${res.finalScore}/100，状态重同步=${res.resynced ? "是" : "否"}）`,
       ),
     );
   });

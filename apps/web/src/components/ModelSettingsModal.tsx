@@ -94,8 +94,8 @@ export function ModelSettingsModal({
     fastModel: "deepseek-chat",
     fastThinking: false,
     writerProvider: "deepseek",
-    writerModel: "deepseek-chat",
-    writerThinking: false,
+    writerModel: "deepseek-v4-pro",
+    writerThinking: true,
     proProvider: "deepseek",
     proModel: "deepseek-reasoner",
     proThinking: true,
@@ -440,14 +440,15 @@ export function ModelSettingsModal({
   const applySingleProviderAsDefault = (p: ProviderPreset) => {
     const fast = p.suggestedModels[0] ?? "deepseek-chat";
     const pro = p.suggestedModels[1] ?? p.suggestedModels[0] ?? fast;
-    const proIsReasoner = /reasoner|r1|o3|o1|thinking/i.test(pro);
+    const proIsReasoner = /reasoner|v4-pro|r1|o3|o1|thinking/i.test(pro);
+    const writer = p.suggestedModels.find((m) => m === "deepseek-v4-pro") ?? fast;
     setDefaults({
       fastProvider: p.id,
       fastModel: fast,
       fastThinking: false,
       writerProvider: p.id,
-      writerModel: fast,
-      writerThinking: false,
+      writerModel: writer,
+      writerThinking: writer === "deepseek-v4-pro",
       proProvider: p.id,
       proModel: pro,
       proThinking: proIsReasoner,

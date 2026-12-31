@@ -884,7 +884,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     const previewCard = page.getByTestId("live-stream-preview");
     await expect(previewCard).toBeVisible();
     await expect(previewCard.getByText("实时写作直播")).toBeVisible();
-    await expect(previewCard.getByText("正文起草 DRAFT")).toBeVisible();
+    await expect(previewCard.getByText("正在写稿")).toBeVisible();
     await expect(previewCard.getByText("49 字")).toBeVisible();
     await expect(previewCard.getByText(/舷窗外漂浮着碎裂的太阳能帆板/)).toBeVisible();
     await expect(previewCard.getByText(/舰长伸手按住颤抖的操舵杆/)).toBeVisible();
@@ -1203,7 +1203,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect(errors).toEqual([]);
   });
 
-  test("局域网 6 位配对码鉴权解锁、二段式细纲拍板编辑与快照安全回滚闭环", async ({
+  test("局域网 6 位配对码鉴权解锁、细纲确认编辑与快照安全回滚闭环", async ({
     page,
     request,
   }) => {
@@ -1259,7 +1259,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
         slug: importSlug,
         title: "拍板与回滚专测",
         genre: "都市悬疑",
-        premise: "测试二段式细纲拍板与分层快照回滚",
+        premise: "测试细纲确认与分层快照回滚",
         targetTotalChapters: 15,
         chaptersPerVolume: 5,
         rawText:
@@ -1310,9 +1310,8 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect(saveBeatsRes.status()).toBe(200);
 
     // 2b. Unified step-by-step workflow: directions, guided draft redo, step-back from final, conversational refine chat, recheck & finalize
-    const way = (title: string, offPlan: boolean) => ({
+    const way = (title: string) => ({
       title,
-      offPlan,
       summary: `${title}：陈砚发现箱单被人换过，林霜却说自己从没碰过。`,
       offstage: "工头正在销毁监控",
       changes: ["陈砚得知箱单被换"],
@@ -1338,13 +1337,39 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
       canBackToDrafts: true,
       canBackToDirections: true,
     };
+    const beatsPickObj = {
+      kind: "beats",
+      chapterNumber: 3,
+      title: "待挑第三章",
+      canBackToDirections: true,
+      outline: { volumeGoal: "查清箱单是谁换的", ending: "抓住船东" },
+      beats: {
+        chapterNumber: 3,
+        volumeNumber: 1,
+        title: "待挑第三章",
+        povCharacter: "陈砚",
+        openingType: "action",
+        endingType: "reveal",
+        emotionalBeat: "buildup",
+        conflictPattern: "对峙",
+        openingBridge: "陈砚发现箱单被换",
+        chapterHook: "林霜承认去过码头",
+        outlineStep: "找到换箱单的人",
+        featuredCharacters: ["陈砚", "林霜"],
+        beats: [
+          { order: 1, sceneLocation: "报亭", characters: ["陈砚"], action: "核对箱单", delta: "发现被换过" },
+          { order: 2, sceneLocation: "码头", characters: ["陈砚", "林霜"], action: "质问林霜", delta: "林霜松口" },
+        ],
+      },
+    };
     const picks: unknown[] = [
       {
         kind: "directions",
         chapterNumber: 3,
-        directions: [way("箱单被换", false), way("林霜失约", true), way("工头招供", false), way("码头起火", false)],
+        directions: [way("箱单被换"), way("林霜失约"), way("工头招供"), way("码头起火")],
         farPoints: { reason: "工头比原先重要", currentEnding: "抓住船东", ending: "工头才是主谋", volumes: [] },
       },
+      beatsPickObj,
       draftsPickObj,
       {
         ...draftsPickObj,
@@ -1407,7 +1432,18 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await ways.getByLabel("同意这样改").check();
     await ways.screenshot({ path: test.info().outputPath("pick-directions.png") });
     await ways.getByRole("button", { name: "合起来写" }).click();
-    await expect(page.getByText("正在按你选的走向写。")).toBeVisible();
+    await expect(page.getByText("正在按你选的走向写细纲。")).toBeVisible();
+
+    // The outline is confirmed, with one edit, before anything is written
+    await openConsole();
+    const outlineCard = page.getByRole("region", { name: "定细纲" });
+    await expect(steps.locator("[aria-current=step]")).toContainText("定细纲");
+    await expect(outlineCard.getByText("抓住船东")).toBeVisible();
+    await outlineCard.getByLabel("谁为了什么做了什么").nth(1).fill("当面拿出旧箱单");
+    await outlineCard.getByRole("button", { name: "情节点 2 上移" }).click();
+    await outlineCard.screenshot({ path: test.info().outputPath("pick-beats.png") });
+    await outlineCard.getByRole("button", { name: "照这个写" }).click();
+    await expect(outlineCard).toBeHidden();
 
     // Guided draft regeneration from DraftPickCard
     await openConsole();
@@ -1525,6 +1561,11 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     expect(sent).toMatchObject([
       { kind: "directions", indexes: [1, 2], note: "让林霜先开口", acceptFarPoints: true },
       { chapters: 1, resume: true },
+      {
+        kind: "beats",
+        beats: { beats: [{ order: 1, action: "当面拿出旧箱单" }, { order: 2, action: "核对箱单" }] },
+      },
+      { chapters: 1, resume: true },
       { kind: "redo", what: "drafts", guidance: "开头直接进入对峙，不要铺垫心理" },
       { chapters: 1, resume: true },
       { kind: "drafts", index: 2 },
@@ -1546,7 +1587,7 @@ test.describe("多标签页切换与移动端响应式抽屉", () => {
     await page.getByRole("button", { name: "总纲与分卷" }).click();
     await expect(page.getByRole("heading", { name: "全书大方向" })).toBeVisible();
     await page.getByRole("button", { name: "文风规范" }).click();
-    await expect(page.getByText(/起草多稿时不直接套用这份文风规范/)).toBeVisible();
+    await expect(page.getByText(/写稿、划词精修和 AI 对话改稿时都会参考这份文风规范/)).toBeVisible();
 
     // 2c. Only the end of the book can be deleted, and it can be put back
     await page.getByRole("button", { name: "阅读写作" }).click();

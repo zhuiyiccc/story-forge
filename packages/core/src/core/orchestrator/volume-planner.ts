@@ -158,7 +158,6 @@ export async function ensureVolumeOutline(
       chaptersPerVolume: config.chaptersPerVolume,
       targetTotalChapters: config.targetTotalChapters,
       serialMode: config.serialMode,
-      narrativeMode: config.style.narrativeMode,
     });
     if (reasoning) {
       await repo.writeReasoningLog(`architect-saga-v${fromVolume}-${toVolume}`, reasoning);
@@ -169,8 +168,6 @@ export async function ensureVolumeOutline(
     }
     bookOutline = {
       ...bookOutline,
-      protagonistArc: extension.updatedProtagonistArc?.trim() || bookOutline.protagonistArc,
-      endingAnchor: extension.updatedEndingAnchor?.trim() || bookOutline.endingAnchor,
       volumes: Array.from(existingVolMap.values()).sort(
         (a, b) => a.volumeNumber - b.volumeNumber,
       ),
@@ -338,7 +335,6 @@ export async function executeExtendNovel(
         targetTotalChapters: updatedConfig.targetTotalChapters,
         serialMode: updatedConfig.serialMode,
         userDirectionHint: options.directionHint,
-        narrativeMode: updatedConfig.style.narrativeMode,
       });
       if (reasoning) {
         await repo.writeReasoningLog(`architect-saga-v${fromVolume}-${toVolume}`, reasoning);
@@ -349,8 +345,6 @@ export async function executeExtendNovel(
       }
       bookOutline = {
         ...bookOutline,
-        protagonistArc: extension.updatedProtagonistArc?.trim() || bookOutline.protagonistArc,
-        endingAnchor: extension.updatedEndingAnchor?.trim() || bookOutline.endingAnchor,
         volumes: Array.from(existingVolMap.values()).sort(
           (a, b) => a.volumeNumber - b.volumeNumber,
         ),

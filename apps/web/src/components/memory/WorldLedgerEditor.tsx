@@ -537,7 +537,7 @@ export function WorldLedgerEditor({
             </button>
           </div>
           <p className="mb-2.5 text-[11px] text-stone-500">
-            追踪读者此刻最挂念的 3–6 个中短期看点，由 Archivist 每章自动维护并联动 Outliner 与周期校准防原地打转；作家可随时增删改或手动标记兑现。
+            追踪读者此刻最挂念的 3–6 个中短期看点，由 Archivist 每章自动维护；作家可随时增删改或手动标记兑现。
           </p>
           {readerPromises.length === 0 ? (
             <div className="rounded-xl bg-stone-50 p-4 text-center text-xs text-stone-400">

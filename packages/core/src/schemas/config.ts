@@ -21,9 +21,6 @@ export const ProviderConfigSchema = z.object({
 });
 
 export const AntiRepetitionConfigSchema = z.object({
-  lineEditorMode: z.enum(["surgical", "always", "off"]).default("surgical"),
-  maxSafeTrimRatio: z.number().min(0.05).max(0.6).default(0.25),
-  maxSafeExpandRatio: z.number().min(0).max(0.5).default(0.12),
   rollingBanWindowChapters: z.number().int().min(1).max(20).default(5),
   rollingBanTopK: z.number().int().min(0).max(50).default(18),
   intraNgramMaxCount: z.number().int().min(2).max(10).default(2),
@@ -50,31 +47,15 @@ export const NarrativeModeSchema = z.enum([
   "literary_suspense",
 ]);
 
-export const OutlinerBakeoffModeSchema = z.enum(["off", "key_chapters", "always"]);
-
 export const KeyChapterWriterUpgradeSchema = z.enum([
   "off",
   "explicit_route",
   "auto_pro",
 ]);
 
-export const AutonomyModeSchema = z.enum([
-  "director_every_chapter", // L2 精雕导演模式：每章细纲后暂停等待拍板
-  "director_key_chapters",  // L3 关键章导演模式（推荐）：开篇/里程碑/卷高潮停在细纲等待拍板，普通章连跑
-  "full_auto",              // L4 全自动巡航模式：连续自动推进（依靠信息隔离与状态契约兜底）
-]);
-
-export const DraftWorkflowSchema = z.enum(["classic", "pick"]);
-
 export const CraftStrategyConfigSchema = z.object({
-  /** Kept for legacy YAML compatibility; chapter creation always runs step-by-step with author checks */
-  autonomyMode: AutonomyModeSchema.default("director_every_chapter"),
-  /** Legacy setting retained for backward-compatible YAML parsing */
-  outlinerBakeoff: OutlinerBakeoffModeSchema.default("key_chapters"),
   /** Model upgrade strategy when drafting/revising key chapters (Golden 3, milestones, volume climax) */
   keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.default("explicit_route"),
-  /** Legacy field accepted on load; unified workflow is always step-by-step pick-and-check */
-  draftWorkflow: DraftWorkflowSchema.default("pick"),
   draftCandidates: z.number().int().min(2).max(5).default(3),
 });
 
@@ -115,12 +96,10 @@ export const NovelConfigSchema = z.object({
     critic: ModelRouteSchema,
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
-    auditor: ModelRouteSchema,
     assistant: ModelRouteSchema.optional(),
   }),
   limits: z
     .object({
-      maxRewritesPerChapter: z.number().int().min(0).max(4).default(2),
       maxBudgetUsd: z.number().positive().default(10),
       requestTimeoutMs: z.number().int().min(10_000).default(120_000),
       maxApiRetries: z.number().int().min(0).max(8).default(4),
@@ -134,9 +113,7 @@ export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 export type AntiRepetitionConfig = z.infer<typeof AntiRepetitionConfigSchema>;
 export type AntiDrynessConfig = z.infer<typeof AntiDrynessConfigSchema>;
 export type NarrativeMode = z.infer<typeof NarrativeModeSchema>;
-export type OutlinerBakeoffMode = z.infer<typeof OutlinerBakeoffModeSchema>;
 export type KeyChapterWriterUpgrade = z.infer<typeof KeyChapterWriterUpgradeSchema>;
-export type AutonomyMode = z.infer<typeof AutonomyModeSchema>;
 export type CraftStrategyConfig = z.infer<typeof CraftStrategyConfigSchema>;
 export type StyleConfig = z.infer<typeof StyleConfigSchema>;
 export type NovelConfig = z.infer<typeof NovelConfigSchema>;
@@ -160,14 +137,26 @@ export interface CreateDefaultConfigOptions {
   maxBudgetUsd?: number;
 }
 
+/** DeepSeek now serves both deepseek-chat and deepseek-reasoner from its Flash model; this is the larger one. */
+export const DEEPSEEK_WRITER_MODEL = "deepseek-v4-pro";
+
+/** Models that think unless told not to: they ignore temperature and need room for the reasoning. */
+export const isThinkingModel = (model: string): boolean => /reasoner|v4-pro/i.test(model);
+
+/** The prose model when none was chosen. Only the stock DeepSeek setup is upgraded. */
+export const defaultWriterModel = (fastModel: string): string =>
+  fastModel === "deepseek-chat" ? DEEPSEEK_WRITER_MODEL : fastModel;
+
 export function createDefaultNovelConfig(
   opts: CreateDefaultConfigOptions,
 ): NovelConfig {
   const fastModel = opts.fastModel ?? "deepseek-chat";
-  const writerModel = opts.writerModel ?? fastModel;
-  const isWriterThinking = opts.writerThinking ?? writerModel.includes("reasoner");
+  const writerModel = opts.writerModel ??
+    // A custom endpoint may not carry the larger model
+    (!opts.baseURL || opts.baseURL.includes("api.deepseek.com") ? defaultWriterModel(fastModel) : fastModel);
+  const isWriterThinking = opts.writerThinking ?? isThinkingModel(writerModel);
   const proModel = opts.proModel ?? "deepseek-reasoner";
-  const isProThinking = proModel.includes("reasoner");
+  const isProThinking = isThinkingModel(proModel);
 
   return NovelConfigSchema.parse({
     slug: opts.slug,
@@ -213,7 +202,7 @@ export function createDefaultNovelConfig(
         model: writerModel,
         thinking: isWriterThinking,
         temperature: isWriterThinking ? undefined : 0.85,
-        maxTokens: isWriterThinking ? 16384 : 8192,
+        maxTokens: isWriterThinking ? 24576 : 8192,
       },
       critic: {
         provider: "deepseek",
@@ -236,16 +225,8 @@ export function createDefaultNovelConfig(
         temperature: 0.2,
         maxTokens: 6144,
       },
-      auditor: {
-        provider: "deepseek",
-        model: proModel,
-        thinking: isProThinking,
-        temperature: isProThinking ? undefined : 0.4,
-        maxTokens: isProThinking ? 16384 : 4096,
-      },
     },
     limits: {
-      maxRewritesPerChapter: 2,
       maxBudgetUsd: opts.maxBudgetUsd ?? 10,
       requestTimeoutMs: 120_000,
       maxApiRetries: 4,
@@ -256,4 +237,3 @@ export function createDefaultNovelConfig(
     },
   });
 }
-export type DraftWorkflow = z.infer<typeof DraftWorkflowSchema>;

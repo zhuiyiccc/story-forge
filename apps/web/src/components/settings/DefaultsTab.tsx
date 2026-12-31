@@ -45,10 +45,10 @@ export function DefaultsTab({
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
         <div className="mb-3">
           <h3 className="text-sm font-bold text-stone-900">
-            深度规划 / 审校档（Architect · Critic · Arc Auditor）
+            规划 / 对账档（设定大纲 · 对账）
           </h3>
           <p className="text-xs text-stone-500">
-            负责全书大纲、连贯性挑刺与防漂移校准，推荐使用强推理模型（如 deepseek-reasoner / gemini-2.5-pro / claude-sonnet-4 / qwen-max）
+            负责全书大纲，以及核对新章和已写内容是否矛盾，推荐使用强推理模型（如 deepseek-reasoner / gemini-2.5-pro / claude-sonnet-4 / qwen-max）
           </p>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
@@ -65,7 +65,7 @@ export function DefaultsTab({
                   ...prev,
                   proProvider: pid,
                   proModel: suggested,
-                  proThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                  proThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(suggested),
                 }));
               }}
               className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
@@ -113,7 +113,7 @@ export function DefaultsTab({
             正文执笔 / 共创续写档（Writer · AI 续写）
           </h3>
           <p className="text-xs text-stone-500">
-            独立控制正文生成与写作台 AI 续写所用模型，不影响状态归档成本；可自由选用中文文笔与张力最契合的模型（如 deepseek-chat / deepseek-reasoner / claude-sonnet-4 / gemini-2.5-pro / kimi-k2）
+            独立控制正文生成与写作台 AI 续写所用模型，不影响状态归档成本；可自由选用中文文笔与张力最契合的模型（如 deepseek-v4-pro / claude-sonnet-4 / gemini-2.5-pro / kimi-k2）
           </p>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
@@ -125,12 +125,15 @@ export function DefaultsTab({
               onChange={(e) => {
                 const pid = e.target.value;
                 const p = providers.find((x) => x.id === pid);
-                const suggested = p?.suggestedModels[0] ?? defaults.writerModel;
+                const suggested =
+                  p?.suggestedModels.find((m) => m === "deepseek-v4-pro") ??
+                  p?.suggestedModels[0] ??
+                  defaults.writerModel;
                 onChangeDefaults((prev) => ({
                   ...prev,
                   writerProvider: pid,
                   writerModel: suggested,
-                  writerThinking: /reasoner|r1|o3|o1|thinking/i.test(suggested),
+                  writerThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(suggested),
                 }));
               }}
               className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
@@ -153,7 +156,7 @@ export function DefaultsTab({
                 onChangeDefaults((prev) => ({
                   ...prev,
                   writerModel: val,
-                  writerThinking: /reasoner|r1|o3|o1|thinking/i.test(val)
+                  writerThinking: /reasoner|v4-pro|r1|o3|o1|thinking/i.test(val)
                     ? true
                     : prev.writerThinking,
                 }));
@@ -185,7 +188,7 @@ export function DefaultsTab({
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
         <div className="mb-3">
           <h3 className="text-sm font-bold text-stone-900">
-            细纲 / 精修 / 归档档（Outliner · LineEditor · Archivist）
+            走向 / 细纲 / 精修 / 归档档
           </h3>
           <p className="text-xs text-stone-500">
             负责单章节拍规划、定点去套话与记忆状态抽取，推荐使用响应快、结构化输出稳定且性价比高的模型（如 deepseek-chat / kimi-k2 / qwen-plus / gpt-4.1-mini）

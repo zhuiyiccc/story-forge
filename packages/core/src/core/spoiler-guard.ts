@@ -1,7 +1,6 @@
 import type {
   BookOutline,
   CanonicalFact,
-  ChapterBeats,
   ChapterSummary,
   VolumeOutline,
 } from "../schemas/index.js";
@@ -269,44 +268,6 @@ export function extractLockedFutureSpoilerTerms(input: {
   }
 
   return Array.from(lockedMap.values()).sort((a, b) => a.unlockChapter - b.unlockChapter);
-}
-
-/**
- * Deterministic check verifying that planned ChapterBeats do not leak any locked
- * future-chapter reveal terms (deliberately ignoring `secretsDoNotRevealYet`).
- */
-export function detectPrematureSpoilerLeak(
-  beats: Pick<
-    ChapterBeats,
-    "title" | "coreConflict" | "payoffPoint" | "chapterHook" | "beats" | "foreshadowingToPlant"
-  >,
-  lockedTerms: LockedSpoilerTerm[],
-): SpoilerLeakHit | null {
-  if (lockedTerms.length === 0) return null;
-
-  const inspectFields: Array<{ location: string; text: string }> = [
-    { location: "title", text: beats.title ?? "" },
-    { location: "coreConflict", text: beats.coreConflict ?? "" },
-    { location: "payoffPoint", text: beats.payoffPoint ?? "" },
-    { location: "chapterHook", text: beats.chapterHook ?? "" },
-    { location: "foreshadowingToPlant", text: (beats.foreshadowingToPlant ?? []).join("；") },
-    ...beats.beats.map((b, idx) => ({
-      location: `beats[${idx}]`,
-      text: `${b.action} ${b.obstacle ?? ""} ${b.turn ?? ""} ${b.delta}`,
-    })),
-  ];
-
-  for (const locked of lockedTerms) {
-    for (const field of inspectFields) {
-      if (field.text.includes(locked.term)) {
-        return {
-          ...locked,
-          location: field.location,
-        };
-      }
-    }
-  }
-  return null;
 }
 
 /**

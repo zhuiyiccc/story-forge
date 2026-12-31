@@ -2,13 +2,6 @@ import { GitCompareArrows, X } from "lucide-react";
 import type { BeatWeight, ChapterDetail, HookType, LintReport } from "../../types";
 import type { ReaderPalette } from "./readerTheme";
 
-const ELEVATION_ISSUE_LABELS: Record<string, string> = {
-  weak_opening_hook: "开篇抓力偏弱",
-  flat_spotlight: "焦点戏写扁",
-  missing_emotional_pulse: "缺少情绪脉冲",
-  weak_chapter_hook: "章末翻页欲偏弱",
-};
-
 const BEAT_WEIGHT_META: Record<BeatWeight, { label: string; badgeClass: string }> = {
   brief: { label: "快切过渡", badgeClass: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
   normal: { label: "常规展开", badgeClass: "bg-stone-500/15 text-stone-700 dark:text-stone-300" },
@@ -64,65 +57,13 @@ export function ReaderInspectorContent({
         <>
           {detail.review ? (
             <div className="space-y-4 text-xs">
-              {detail.review.draftPick ? (
-                <div className={`rounded-xl border p-3 leading-6 ${palette.border} ${palette.bg}`}>
-                  <div className="font-semibold">
-                    {detail.review.draftPick.by === "user" ? "你选了" : "自动选了"} {detail.review.draftPick.candidates}{" "}
-                    稿里的第 {detail.review.draftPick.index} 稿
-                  </div>
-                  <div className={palette.muted}>
-                    文风检查 {activeLint?.score ?? "-"} 分，只看用词和句式，不评好不好看。
-                  </div>
-                </div>
-              ) : (
-                <>
-              <div className="grid grid-cols-3 gap-2 tabular-nums">
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                  <div className={palette.muted}>Linter</div>
-                  <div className="mt-0.5 text-lg font-bold text-emerald-700 dark:text-emerald-300">
-                    {activeLint?.score ?? "-"}
-                  </div>
-                </div>
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                  <div className={palette.muted}>Critic 综合</div>
-                  <div className="mt-0.5 text-lg font-bold">{detail.review.criticReview.overallScore}</div>
-                </div>
-                <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                  <div className={palette.muted}>人味自然度</div>
-                  <div className={`mt-0.5 text-lg font-bold ${palette.accentText}`}>
-                    {detail.review.criticReview.naturalnessScore}
-                  </div>
-                </div>
-              </div>
-
-              {(typeof detail.review.criticReview.clarityScore === "number" ||
-                typeof detail.review.criticReview.engagementScore === "number" ||
-                typeof detail.review.criticReview.hookPullScore === "number") && (
-                <div className="grid grid-cols-3 gap-2 tabular-nums">
-                  <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                    <div className={palette.muted}>剧情清晰度</div>
-                    <div className="mt-0.5 text-lg font-bold text-sky-700 dark:text-sky-300">
-                      {detail.review.criticReview.clarityScore ?? "-"}
-                    </div>
-                  </div>
-                  <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                    <div className={palette.muted}>矛盾 / 爽感</div>
-                    <div className="mt-0.5 text-lg font-bold text-rose-700 dark:text-rose-300">
-                      {detail.review.criticReview.engagementScore ?? "-"}
-                    </div>
-                  </div>
-                  <div className={`rounded-xl border p-2.5 text-center ${palette.border} ${palette.bg}`}>
-                    <div className={palette.muted}>追读拉力</div>
-                    <div className="mt-0.5 text-lg font-bold text-violet-700 dark:text-violet-300">
-                      {detail.review.criticReview.hookPullScore ?? "-"}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-semibold">LineEditor 定点精修</span>
+              <div className={`rounded-xl border p-3 leading-6 ${palette.border} ${palette.bg}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    {detail.review.draftPick
+                      ? `你选了 ${detail.review.draftPick.candidates} 稿里的第 ${detail.review.draftPick.index} 稿`
+                      : "本章正文"}
+                  </span>
                   {detail.hasDiff && (
                     <button
                       type="button"
@@ -130,17 +71,14 @@ export function ReaderInspectorContent({
                       className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
                     >
                       <GitCompareArrows className="h-3 w-3" aria-hidden="true" />
-                      查看 Diff
+                      查看改动
                     </button>
                   )}
                 </div>
-                <div className={`tabular-nums ${palette.muted}`}>
-                  状态：<strong>{detail.review.lineEditorDecision}</strong> · 字数：
-                  {detail.review.wordCountBeforePolish} → {detail.review.wordCountAfterPolish}
+                <div className={palette.muted}>
+                  文字检查 {activeLint?.score ?? "-"} 分，只看用词和句式，不评好不好看。
                 </div>
               </div>
-                </>
-              )}
 
               {activeLint && (
                 <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
@@ -164,81 +102,9 @@ export function ReaderInspectorContent({
                   )}
                 </div>
               )}
-
-              {(detail.review.criticReview.engagementIssues?.length ?? 0) > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的清晰度 / 张力 / 追读升华点</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.engagementIssues!.map((eng, i) => {
-                      const elevationLabel = ELEVATION_ISSUE_LABELS[eng.type];
-                      return (
-                        <li key={i} className="leading-relaxed">
-                          <span
-                            className={`font-medium ${
-                              elevationLabel
-                                ? "text-violet-700 dark:text-violet-300"
-                                : "text-sky-700 dark:text-sky-300"
-                            }`}
-                          >
-                            [{eng.paragraphIndex !== undefined ? `P${eng.paragraphIndex}/` : ""}
-                            {elevationLabel ? `追读升华·${elevationLabel}` : eng.type}]
-                          </span>{" "}
-                          {eng.fixAdvice}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.oocIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的声线/OOC 修正点</div>
-                  <ul className="space-y-1.5">
-                    {detail.review.criticReview.oocIssues.map((o, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-purple-700 dark:text-purple-300">[{o.character}]</span>{" "}
-                        {o.description}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.naturalnessIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的人味润色点</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.naturalnessIssues.map((n, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-amber-800 dark:text-amber-300">
-                          [P{n.paragraphIndex}/{n.type}]
-                        </span>{" "}
-                        {n.polishAdvice}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.review.criticReview.bloatIssues.length > 0 && (
-                <div className={`rounded-xl border p-3 ${palette.border} ${palette.bg}`}>
-                  <div className="mb-1.5 font-semibold">Critic 标出的废话删减点</div>
-                  <ul className="space-y-2">
-                    {detail.review.criticReview.bloatIssues.map((b, i) => (
-                      <li key={i} className="leading-relaxed">
-                        <span className="font-medium text-rose-700 dark:text-rose-300">
-                          [P{b.paragraphIndex}/{b.type}]
-                        </span>{" "}
-                        {b.trimAdvice}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
           ) : (
-            <p className={`text-xs ${palette.muted}`}>本章暂无审校日志。</p>
+            <p className={`text-xs ${palette.muted}`}>本章暂无检查记录。</p>
           )}
 
           {detail.beats && detail.review?.draftPick && (

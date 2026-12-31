@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, BookOpen, Coins, Flame, Sparkles, TrendingUp } from "lucide-react";
+import { Activity, BookOpen, Coins, Flame, TrendingUp } from "lucide-react";
 import type { ChapterListItem, MemoryPayload, NovelOverview } from "../types";
 
 interface AnalyticsDashboardProps {
@@ -40,25 +40,14 @@ export function AnalyticsDashboard({
 
   const {
     scoredChapters,
-    hookPullChapters,
     avgFinal,
-    avgLint,
-    avgNat,
-    avgHookPull,
   } = useMemo(() => {
     const scored = chapters.filter((c) => typeof c.finalScore === "number");
-    const lint = chapters.filter((c) => typeof c.linterScore === "number");
-    const nat = chapters.filter((c) => typeof c.naturalnessScore === "number");
-    const hookPull = chapters.filter((c) => typeof c.hookPullScore === "number");
     const mean = (list: ChapterListItem[], pick: (c: ChapterListItem) => number) =>
       list.length > 0 ? (list.reduce((sum, c) => sum + pick(c), 0) / list.length).toFixed(1) : "—";
     return {
       scoredChapters: scored,
-      hookPullChapters: hookPull,
       avgFinal: mean(scored, (c) => c.finalScore ?? 0),
-      avgLint: mean(lint, (c) => c.linterScore ?? 0),
-      avgNat: mean(nat, (c) => c.naturalnessScore ?? 0),
-      avgHookPull: mean(hookPull, (c) => c.hookPullScore ?? 0),
     };
   }, [chapters]);
 
@@ -111,14 +100,11 @@ export function AnalyticsDashboard({
             : `第${first.chapterNumber}–${last.chapterNumber}章均值（末章：${last.title}）`,
         wordCount: Math.round(slice.reduce((s, c) => s + c.wordCount, 0) / slice.length),
         finalScore: avgNullable(slice, (c) => c.finalScore),
-        linterScore: avgNullable(slice, (c) => c.linterScore),
-        naturalnessScore: avgNullable(slice, (c) => c.naturalnessScore),
-        hookPullScore: avgNullable(slice, (c) => c.hookPullScore) ?? undefined,
       };
     });
   }, [chartChapters]);
 
-  const { lintPath, natPath, hookPath, finalPath } = useMemo(() => {
+  const { finalPath } = useMemo(() => {
     const buildPath = (getter: (c: ChapterListItem) => number | null) => {
       const pts: string[] = [];
       lineChapters.forEach((c, idx) => {
@@ -131,9 +117,6 @@ export function AnalyticsDashboard({
       return pts.join(" ");
     };
     return {
-      lintPath: buildPath((c) => c.linterScore),
-      natPath: buildPath((c) => c.naturalnessScore),
-      hookPath: buildPath((c) => c.hookPullScore ?? null),
       finalPath: buildPath((c) => c.finalScore),
     };
   }, [lineChapters]);
@@ -179,7 +162,7 @@ export function AnalyticsDashboard({
   return (
     <div className="space-y-5">
       {/* KPI Grid */}
-      <div className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 lg:grid-cols-5">
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
             <BookOpen className="h-3.5 w-3.5 text-amber-600" />
@@ -196,23 +179,10 @@ export function AnalyticsDashboard({
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
             <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
-            均章综合分
+            文字检查均分
           </div>
           <div className="mt-1 text-lg font-bold text-stone-900">{avgFinal}</div>
-          <div className="text-[11px] text-stone-400">Linter 均值 {avgLint}</div>
-        </div>
-
-        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-stone-500">
-            <Sparkles className="h-3.5 w-3.5 text-violet-600" />
-            人味 / 追读拉力
-          </div>
-          <div className="mt-1 text-lg font-bold text-stone-900">{avgNat}</div>
-          <div className="text-[11px] text-stone-400">
-            {hookPullChapters.length > 0
-              ? `追读拉力均值 ${avgHookPull}`
-              : "Critic 声线/活人感均值"}
-          </div>
+          <div className="text-[11px] text-stone-400">只看用词和句式</div>
         </div>
 
         <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
@@ -248,7 +218,7 @@ export function AnalyticsDashboard({
             {overview.stats.characterCount} 人
           </div>
           <div className="text-[11px] text-stone-400">
-            硬事实 {overview.stats.canonicalFactCount ?? 0} 条 · 审计 {memory.audits.length} 次
+            硬事实 {overview.stats.canonicalFactCount ?? 0} 条
           </div>
         </div>
       </div>
@@ -257,11 +227,11 @@ export function AnalyticsDashboard({
       <div className="rounded-2xl border border-stone-200 bg-white p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-stone-900">每章质量得分走势（点击节点直达阅读）</h3>
+            <h3 className="text-sm font-bold text-stone-900">每章文字检查得分（点击节点直达阅读）</h3>
             <p className="text-[11px] text-stone-500">
               {hoveredCh
-                ? `第 ${hoveredCh.chapterNumber} 章《${hoveredCh.title}》 · 综合 ${hoveredCh.finalScore ?? "—"} / Linter ${hoveredCh.linterScore ?? "—"} / 自然度 ${hoveredCh.naturalnessScore ?? "—"}${typeof hoveredCh.hookPullScore === "number" ? ` / 追读拉力 ${hoveredCh.hookPullScore}` : ""} · ${hoveredCh.wordCount} 字`
-                : "对比全书综合分、0-Token 文风 Linter、人味自然度与普适追读拉力波动"}
+                ? `第 ${hoveredCh.chapterNumber} 章《${hoveredCh.title}》 · ${hoveredCh.finalScore ?? "—"} 分 · ${hoveredCh.wordCount} 字`
+                : "自动检查套话、复读和句式，不评好不好看"}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-600">
@@ -284,42 +254,16 @@ export function AnalyticsDashboard({
                 ))}
               </select>
             )}
-            <span className="inline-flex items-center gap-1.5">
-              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-                <line x1="1" y1="4" x2="17" y2="4" stroke="var(--sf-text)" strokeWidth="2.4" strokeLinecap="round" />
-              </svg>
-              综合分
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-                <line x1="1" y1="4" x2="17" y2="4" stroke="#10b981" strokeWidth="2" strokeDasharray="6 3" />
-              </svg>
-              Linter
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-                <line x1="1" y1="4" x2="17" y2="4" stroke="#f59e0b" strokeWidth="2" strokeDasharray="2.5 2.5" />
-              </svg>
-              自然度
-            </span>
-            {hookPullChapters.length > 0 && (
-              <span className="inline-flex items-center gap-1.5">
-                <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-                  <line x1="1" y1="4" x2="17" y2="4" stroke="#8b5cf6" strokeWidth="2" strokeDasharray="8 3 2 3" />
-                </svg>
-                追读拉力
-              </span>
-            )}
           </div>
         </div>
 
         {scoredChapters.length === 0 ? (
-          <div className="py-10 text-center text-xs text-stone-400">暂无章节审校得分数据</div>
+          <div className="py-10 text-center text-xs text-stone-400">暂无章节得分数据</div>
         ) : (
           <svg
             viewBox={`0 0 ${W} ${H}`}
             role="group"
-            aria-label="每章质量得分走势折线图"
+            aria-label="每章文字检查得分折线图"
             data-testid="quality-trend-chart"
             className="h-auto w-full"
           >
@@ -347,32 +291,6 @@ export function AnalyticsDashboard({
               </g>
             ))}
 
-            <path
-              d={lintPath}
-              fill="none"
-              stroke="#10b981"
-              strokeWidth={1.8}
-              strokeOpacity={0.85}
-              strokeDasharray="6 3"
-            />
-            <path
-              d={natPath}
-              fill="none"
-              stroke="#f59e0b"
-              strokeWidth={1.8}
-              strokeOpacity={0.9}
-              strokeDasharray="2.5 2.5"
-            />
-            {hookPullChapters.length > 0 && (
-              <path
-                d={hookPath}
-                fill="none"
-                stroke="#8b5cf6"
-                strokeWidth={1.8}
-                strokeOpacity={0.9}
-                strokeDasharray="8 3 2 3"
-              />
-            )}
             <path d={finalPath} fill="none" stroke="var(--sf-text)" strokeWidth={2.4} />
 
             {lineChapters.map((c, idx) => {
@@ -410,7 +328,7 @@ export function AnalyticsDashboard({
                       strokeWidth={lineChapters.length > 80 ? 0.9 : 1.5}
                       tabIndex={0}
                       role="button"
-                      aria-label={`第 ${c.chapterNumber} 章《${c.title}》，综合 ${c.finalScore} 分，点击跳转阅读`}
+                      aria-label={`第 ${c.chapterNumber} 章《${c.title}》，文字检查 ${c.finalScore} 分，点击跳转阅读`}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredCh(c)}
                       onMouseLeave={() => setHoveredCh(null)}

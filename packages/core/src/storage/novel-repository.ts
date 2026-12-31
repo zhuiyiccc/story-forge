@@ -2,7 +2,6 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import {
-  ArcAuditReportSchema,
   BookOutlineSchema,
   CanonicalFactSchema,
   ChapterBeatsSchema,
@@ -23,7 +22,6 @@ import {
   VolumeOutlineSchema,
   VolumeSummarySchema,
   WorldLedgerSchema,
-  type ArcAuditReport,
   type BookOutline,
   type CanonicalFact,
   type ChapterBeats,
@@ -79,7 +77,7 @@ export interface ChapterDiffRecord {
   chapterNumber: number;
   beforeBody: string;
   afterBody: string;
-  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
+  source: "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
   beforeScore?: number;
   afterScore?: number;
   note?: string;
@@ -97,7 +95,6 @@ export interface ChapterTempWorkspace {
   beats?: ChapterBeats;
   draft?: string;
   polished?: string;
-  rewriteAttempt?: number;
 }
 
 export interface SnapshotState {
@@ -191,8 +188,6 @@ export interface NovelRepository {
   deleteAssetFile(fileName: string): Promise<void>;
   listVolumeNumbers(): Promise<number[]>;
 
-  writeAuditReport(report: ArcAuditReport): Promise<void>;
-  listAuditReports(): Promise<ArcAuditReport[]>;
   writeReasoningLog(label: string, content: string): Promise<void>;
   appendWarning(message: string): Promise<void>;
   readWarnings(): Promise<string[]>;
@@ -415,7 +410,6 @@ export class FileSystemNovelRepository implements NovelRepository {
       this.p("chapters"),
       this.p("logs", "reviews"),
       this.p("logs", "diffs"),
-      this.p("logs", "audits"),
       this.p("logs", "reasoning"),
       this.p("assets"),
       this.p(".tmp"),
@@ -822,32 +816,6 @@ export class FileSystemNovelRepository implements NovelRepository {
     return ChapterReviewLogSchema.parse(JSON.parse(raw));
   }
 
-  async writeAuditReport(report: ArcAuditReport): Promise<void> {
-    const validated = ArcAuditReportSchema.parse(report);
-    await atomicWrite(
-      this.p("logs", "audits", `audit-ch-${pad3(report.auditedAtChapter)}.json`),
-      JSON.stringify(validated, null, 2) + "\n",
-    );
-  }
-
-  async listAuditReports(): Promise<ArcAuditReport[]> {
-    const dir = this.p("logs", "audits");
-    if (!(await fileExists(dir))) return [];
-    const entries = (await fs.readdir(dir))
-      .filter((f) => /^audit-ch-\d+\.json$/.test(f))
-      .sort((a, b) => {
-        const na = Number.parseInt(a.match(/\d+/)?.[0] ?? "0", 10);
-        const nb = Number.parseInt(b.match(/\d+/)?.[0] ?? "0", 10);
-        return na - nb;
-      });
-    const reports: ArcAuditReport[] = [];
-    for (const file of entries) {
-      const raw = await fs.readFile(path.join(dir, file), "utf8");
-      reports.push(ArcAuditReportSchema.parse(JSON.parse(raw)));
-    }
-    return reports;
-  }
-
   async writeReasoningLog(label: string, content: string): Promise<void> {
     const safeLabel = label.replace(/[^a-zA-Z0-9._-]/g, "_");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -1203,7 +1171,6 @@ export class FileSystemNovelRepository implements NovelRepository {
       removeEntriesAfter(this.p("outlines"), /^vol-(\d+)\.json$/, maxKeepVolume),
       removeEntriesAfter(this.p("logs", "reviews"), /^ch-(\d+)\.json$/, targetChapter),
       removeEntriesAfter(this.p("logs", "diffs"), /^ch-(\d+)\.json$/, targetChapter),
-      removeEntriesAfter(this.p("logs", "audits"), /^audit-ch-(\d+)\.json$/, targetChapter),
       removeEntriesAfter(this.p("state", "snapshots"), /^ch-(\d+)$/, targetChapter, true),
     ]);
 
@@ -1290,7 +1257,6 @@ export class FileSystemNovelRepository implements NovelRepository {
       currentChapter: targetChapter + 1,
       currentStage: "OUTLINE",
       completedChapters: targetChapter,
-      rewriteAttempt: 0,
       usage: prevRunState.usage,
       updatedAt: new Date().toISOString(),
     });

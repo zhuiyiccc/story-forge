@@ -8,17 +8,16 @@ export * from "./quality/banlist-tracker.js";
 export * from "./quality/dialogue-splitter.js";
 export * from "./quality/novel-evaluator.js";
 export * from "./quality/consistency-checker.js";
-export * from "./quality/critic-scoring.js";
-export * from "./agents/outline-checker.js";
+export * from "./quality/money-focus.js";
 export * from "./agents/frame-planner.js";
 export { DRAFT_ANGLES, buildCandidateMessages, chooseAngles, type CandidatePromptInput } from "./agents/candidate-writer.js";
 export * from "./quality/style-linter.js";
 export * from "./core/context-assembler.js";
 export * from "./core/context-composer.js";
 export * from "./core/chapter-tier.js";
-export * from "./core/chapter-contract.js";
 export * from "./core/spoiler-guard.js";
 export * from "./core/closing-mode.js";
+export * from "./core/outline-anchor.js";
 export * from "./core/narrative-mode.js";
 export * from "./core/style-reference.js";
 export * from "./core/numeric-ledger.js";
@@ -56,18 +55,6 @@ export {
   type GenerateProposalsInput,
   type ReshapeStyleGuideInput,
 } from "./agents/architect.js";
-export {
-  buildOutlinerGateSchema,
-  buildPacingAndContinuityDirectives,
-  buildSketchAndMilestoneGuard,
-  computeCooldownLockedResolutionTypes,
-  detectTitleBeatsNumericConflict,
-  formatSelectedBakeoffDirective,
-  generateChapterBeats,
-  inferResolutionTypeFromSummary,
-  type GenerateBeatsInput,
-  type OutlinerGateOptions,
-} from "./agents/outliner.js";
 export {
   INLINE_REWRITE_PRESETS,
   InlineRewriteActionSchema,

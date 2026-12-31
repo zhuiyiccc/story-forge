@@ -21,7 +21,7 @@ export const IDE_SLASH_COMMANDS: SlashCommandDef[] = [
     name: "eval",
     usage: "/eval",
     label: "全书质量回归评估",
-    description: "生成全书 Linter / Critic / 人味均分与一致性健康度简报（0 费用）",
+    description: "生成全书文字检查得分与一致性健康度简报（0 费用）",
     badge: "0-Token",
   },
   {
@@ -34,8 +34,8 @@ export const IDE_SLASH_COMMANDS: SlashCommandDef[] = [
   {
     name: "outline",
     usage: "/outline [单章指令]",
-    label: "规划下一章 L3 细纲",
-    description: "启动二段式细纲生成（Outline-Gate），生成后可审阅修改再起草",
+    label: "构思下一章走向",
+    description: "为下一章想几个走向，挑完后定细纲，再写稿",
     badge: "Pipeline",
   },
   {
@@ -49,7 +49,7 @@ export const IDE_SLASH_COMMANDS: SlashCommandDef[] = [
     name: "revise",
     usage: "/revise <修改意见>",
     label: "导演批注定点精修",
-    description: "触发 LineEditor 对当前章执行带批注的手术式精修任务",
+    description: "按你的批注修改当前章，只动相关段落",
     badge: "Pipeline",
     needsArg: true,
   },

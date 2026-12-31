@@ -1,14 +1,12 @@
 import type {
   ChapterReviewLog,
-  CriticReview,
   EngineEvent,
   NovelConfig,
   StyleLintReport,
 } from "../../schemas/index.js";
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
-import { buildCandidateMessages, chooseAngles, type CandidatePromptInput } from "../../agents/candidate-writer.js";
-import { cleanChapterOutput } from "../../agents/writer.js";
+import { buildCandidateMessages, chooseAngles, cleanChapterOutput, type CandidatePromptInput } from "../../agents/candidate-writer.js";
 import { countChineseWords } from "../../quality/text-utils.js";
 import { clearFactState } from "./fact-stage.js";
 import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
@@ -140,7 +138,6 @@ export type DraftPickResult =
       status: "picked";
       body: string;
       lint: StyleLintReport;
-      review: CriticReview;
       notes: string[];
       draftPick: NonNullable<ChapterReviewLog["draftPick"]>;
     };
@@ -232,25 +229,10 @@ export async function runDraftPickStage(params: {
 
   const chosen = candidates.find((c) => c.index === pick.index);
   if (!chosen) throw new Error(`第 ${chapterNumber} 章选中的第 ${pick.index} 稿不存在`);
-  const report = lint(chosen.body);
   return {
     status: "picked",
     body: chosen.body,
-    lint: report,
-    // No model judged this chapter; the log keeps its format with the text-check score.
-    review: {
-      pass: true,
-      scoreBasis: "fallback",
-      overallScore: report.score,
-      naturalnessScore: report.score,
-      continuityErrors: [],
-      oocIssues: [],
-      bloatIssues: [],
-      naturalnessIssues: [],
-      engagementIssues: [],
-      beatCoverage: { coveredCount: params.prompt.beats.beats.length, missingBeats: [] },
-      revisionInstructions: "",
-    },
+    lint: lint(chosen.body),
     notes: chosen.notes,
     draftPick: { by: pick.by, index: chosen.index, candidates: candidates.length, angle: chosen.angle },
   };

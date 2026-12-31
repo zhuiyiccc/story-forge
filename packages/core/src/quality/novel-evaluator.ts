@@ -1,5 +1,3 @@
-import { computeCompositeScore } from "../core/orchestrator/helpers.js";
-import { rescoreLegacyReview } from "./critic-scoring.js";
 import { buildDynamicRollingBanlist } from "./banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "./default-cliches.js";
 import {
@@ -22,12 +20,6 @@ export interface ChapterEvalRow {
   title: string;
   wordCount: number;
   freshLintScore: number;
-  recordedFinalScore: number | null;
-  criticOverallScore: number | null;
-  naturalnessScore: number | null;
-  clarityScore: number | null;
-  engagementScore: number | null;
-  hookPullScore: number | null;
   tier1Count: number;
   tier2Count: number;
   microTicCount: number;
@@ -37,7 +29,6 @@ export interface ChapterEvalRow {
   telegraphicRuns: number;
   lectureDialogueCount: number;
   emotionalBeat: string;
-  lineEditorApplied: boolean;
 }
 
 export interface CharacterVoiceEval {
@@ -78,14 +69,6 @@ export interface NovelEvalReport {
   quality: {
     avgFreshLintScore: number;
     minFreshLintScore: number;
-    avgFinalScore: number | null;
-    avgCriticOverall: number | null;
-    avgNaturalness: number | null;
-    avgClarity: number | null;
-    avgEngagement: number | null;
-    avgHookPull: number | null;
-    lineEditorAppliedRate: number;
-    avgLineEditorLintGain: number | null;
     per10kWords: {
       tier1Cliches: number;
       tier2Cliches: number;
@@ -113,7 +96,6 @@ export interface NovelEvalReport {
     sagaSummariesCount: number;
     worldLedgerFactions: number;
     worldLedgerRegions: number;
-    auditReportsCount: number;
     styleReferenceEnabled: boolean;
   };
   pacing: {
@@ -151,11 +133,6 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function avgOrNull(values: number[]): number | null {
-  if (values.length === 0) return null;
-  return round1(values.reduce((a, b) => a + b, 0) / values.length);
-}
-
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -186,7 +163,6 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     volumeSummaries,
     sagaSummaries,
     worldLedger,
-    audits,
     styleReference,
     chapterNums,
   ] = await Promise.all([
@@ -200,7 +176,6 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     repo.readVolumeSummaries(),
     repo.readSagaSummaries(),
     repo.readWorldLedger(),
-    repo.listAuditReports(),
     repo.readStyleReference(),
     repo.listChapterNumbers(),
   ]);
@@ -235,15 +210,6 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
   let totalTelegraphic = 0;
   let totalLecture = 0;
 
-  const finalScores: number[] = [];
-  const criticOveralls: number[] = [];
-  const naturalnessScores: number[] = [];
-  const clarityScores: number[] = [];
-  const engagementScores: number[] = [];
-  const hookPullScores: number[] = [];
-  const polishGains: number[] = [];
-  let lineEditorAppliedCount = 0;
-  let reviewLogCount = 0;
 
   // Eval 2.0 accumulators: dialogue voice distinctiveness & character screen-time
   const speechHints: SpeechCharacterHint[] = characters.map((c) => ({
@@ -320,47 +286,12 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     totalTelegraphic += freshLint.metrics.telegraphicRuns;
     totalLecture += freshLint.metrics.lectureDialogueCount;
 
-    const critic = review ? rescoreLegacyReview(review) : null;
-    const finalScore =
-      review && critic
-        ? critic === review.criticReview
-          ? review.finalScore
-          : computeCompositeScore(review.postPolishLint ?? review.prePolishLint, critic)
-        : null;
-    if (review && critic && finalScore !== null) {
-      reviewLogCount += 1;
-      finalScores.push(finalScore);
-      criticOveralls.push(critic.overallScore);
-      naturalnessScores.push(critic.naturalnessScore);
-      if (typeof critic.clarityScore === "number") {
-        clarityScores.push(critic.clarityScore);
-      }
-      if (typeof critic.engagementScore === "number") {
-        engagementScores.push(critic.engagementScore);
-      }
-      if (typeof critic.hookPullScore === "number") {
-        hookPullScores.push(critic.hookPullScore);
-      }
-      if (review.lineEditorApplied) {
-        lineEditorAppliedCount += 1;
-        if (review.postPolishLint) {
-          polishGains.push(review.postPolishLint.score - review.prePolishLint.score);
-        }
-      }
-    }
-
     const title = summary?.title ?? review?.title ?? beats?.title ?? `第${chNum}章`;
     chapterRows.push({
       chapterNumber: chNum,
       title,
       wordCount: words,
       freshLintScore: freshLint.score,
-      recordedFinalScore: finalScore,
-      criticOverallScore: critic?.overallScore ?? null,
-      naturalnessScore: critic?.naturalnessScore ?? null,
-      clarityScore: critic?.clarityScore ?? null,
-      engagementScore: critic?.engagementScore ?? null,
-      hookPullScore: critic?.hookPullScore ?? null,
       tier1Count: freshLint.metrics.tier1Count,
       tier2Count: freshLint.metrics.tier2Count,
       microTicCount: freshLint.metrics.microTicCount ?? 0,
@@ -370,13 +301,12 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       telegraphicRuns: freshLint.metrics.telegraphicRuns,
       lectureDialogueCount: freshLint.metrics.lectureDialogueCount,
       emotionalBeat: summary?.emotionalBeat ?? beats?.emotionalBeat ?? "unknown",
-      lineEditorApplied: Boolean(review?.lineEditorApplied),
     });
 
     weakestCandidates.push({
       chapterNumber: chNum,
       title,
-      score: review?.finalScore ?? freshLint.score,
+      score: freshLint.score,
       topIssue: freshLint.issues[0]?.detail ?? "无明显 Linter 硬伤",
     });
 
@@ -577,7 +507,7 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     findings.push("当前项目尚未生成任何章节。");
   } else {
     if (totalTier1 > 0) {
-      findings.push(`检测到 ${totalTier1} 处 Tier-1 禁用 AI 套话，建议检查 Writer/LineEditor 路由或运行返工清理。`);
+      findings.push(`检测到 ${totalTier1} 处 Tier-1 禁用 AI 套话，建议换写稿模型，或对相应章节带批注精修。`);
     }
     if (round2(totalMicroTics * per10kScale) > 6) {
       findings.push(
@@ -629,15 +559,6 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
     quality: {
       avgFreshLintScore: avgFreshLint,
       minFreshLintScore: minFreshLint,
-      avgFinalScore: avgOrNull(finalScores),
-      avgCriticOverall: avgOrNull(criticOveralls),
-      avgNaturalness: avgOrNull(naturalnessScores),
-      avgClarity: avgOrNull(clarityScores),
-      avgEngagement: avgOrNull(engagementScores),
-      avgHookPull: avgOrNull(hookPullScores),
-      lineEditorAppliedRate:
-        reviewLogCount > 0 ? round2(lineEditorAppliedCount / reviewLogCount) : 0,
-      avgLineEditorLintGain: avgOrNull(polishGains),
       per10kWords: {
         tier1Cliches: round2(totalTier1 * per10kScale),
         tier2Cliches: round2(totalTier2 * per10kScale),
@@ -667,7 +588,6 @@ export async function evaluateNovelRepository(repo: NovelRepository): Promise<No
       sagaSummariesCount: sagaSummaries.length,
       worldLedgerFactions: worldLedger.factions.length,
       worldLedgerRegions: worldLedger.regions.length,
-      auditReportsCount: audits.length,
       styleReferenceEnabled: Boolean(styleReference.enabled && styleReference.samples.length > 0),
     },
     pacing: {
@@ -714,13 +634,9 @@ export function formatNovelEvalMarkdown(report: NovelEvalReport): string {
     "| 指标 | 数值 |",
     "| --- | --- |",
     `| 实时 Linter 均分 / 最低 | ${report.quality.avgFreshLintScore} / ${report.quality.minFreshLintScore} |`,
-    `| 综合得分均分 | ${report.quality.avgFinalScore ?? "-"} |`,
-    `| Critic 综合 / 人味 | ${report.quality.avgCriticOverall ?? "-"} / ${report.quality.avgNaturalness ?? "-"} |`,
-    `| 叙事清晰度 / 矛盾爽感 | ${report.quality.avgClarity ?? "-"} / ${report.quality.avgEngagement ?? "-"} |`,
     `| Tier-1 / Tier-2 套话 (每万字) | ${p10.tier1Cliches} / ${p10.tier2Cliches} |`,
     `| 微动作癖 / 跨章回声 / 章末复读 (每万字) | ${p10.microTics} / ${p10.crossChapterEchoes} / ${p10.endingMotifEchoes} |`,
     `| 解释墙 / 电报体 / 汇报对白 (每万字) | ${p10.expositionWalls} / ${p10.telegraphicRuns} / ${p10.lectureDialogues} |`,
-    `| LineEditor 介入率 / 均增分 | ${Math.round(report.quality.lineEditorAppliedRate * 100)}% / ${report.quality.avgLineEditorLintGain ?? "-"} |`,
     "",
     "## 2. 长程记忆、节奏与成本",
     "",
@@ -786,12 +702,12 @@ export function formatMultiNovelComparisonMarkdown(reports: NovelEvalReport[]): 
   const lines: string[] = [
     "# 墨工坊多书横向质量评测对比",
     "",
-    "| 书名 (`slug`) | 章数 | 总字数 | Linter均分 | 综合分 | 人味 | 清晰/爽感 | Tier1(/万字) | 微动作(/万字) | 连续buildup | 缓存命中 | 单章成本 |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |",
+    "| 书名 (`slug`) | 章数 | 总字数 | Linter均分 | Tier1(/万字) | 微动作(/万字) | 连续buildup | 缓存命中 | 单章成本 |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
   for (const r of reports) {
     lines.push(
-      `| 《${r.title}》(\`${r.slug}\`) | ${r.chaptersEvaluated} | ${r.totalWords.toLocaleString()} | ${r.quality.avgFreshLintScore} | ${r.quality.avgFinalScore ?? "-"} | ${r.quality.avgNaturalness ?? "-"} | ${r.quality.avgClarity ?? "-"}/${r.quality.avgEngagement ?? "-"} | ${r.quality.per10kWords.tier1Cliches} | ${r.quality.per10kWords.microTics} | ${r.pacing.maxConsecutiveBuildup} | ${Math.round(r.cost.promptCacheHitRate * 100)}% | $${r.cost.costPerChapterUsd.toFixed(2)} |`,
+      `| 《${r.title}》(\`${r.slug}\`) | ${r.chaptersEvaluated} | ${r.totalWords.toLocaleString()} | ${r.quality.avgFreshLintScore} | ${r.quality.per10kWords.tier1Cliches} | ${r.quality.per10kWords.microTics} | ${r.pacing.maxConsecutiveBuildup} | ${Math.round(r.cost.promptCacheHitRate * 100)}% | $${r.cost.costPerChapterUsd.toFixed(2)} |`,
     );
   }
   return lines.join("\n") + "\n";

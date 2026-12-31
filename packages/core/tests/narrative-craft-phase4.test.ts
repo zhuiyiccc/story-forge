@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   StateExtractionDiffSchema,
   WorldLedgerSchema,
-  analyzeReaderPromiseHealth,
   applyContextPinToWorldLedger,
   createDefaultContextPinConfig,
   createEmptyWorldLedger,
@@ -11,18 +10,11 @@ import {
   mergeChapterStateDiff,
   mergeReaderPromises,
   mergeWorldLedgerUpdate,
-  type BookOutline,
   type ChapterBeats,
   type CharacterState,
-  type LLMCallRequest,
-  type LLMCallResult,
-  type LLMGateway,
   type StateExtractionDiff,
   type TimelineState,
-  type VolumeOutline,
-  type WorldLedger,
 } from "../src/index.js";
-import { auditStoryArc } from "../src/agents/auditor.js";
 
 describe("Narrative Craft Phase 4: Dynamic Reader Promises & Long-Serial Anti-Stagnation", () => {
   it("merges, deduplicates, advances, fulfills, and bounds active reader promises deterministically", () => {
@@ -72,29 +64,6 @@ describe("Narrative Craft Phase 4: Dynamic Reader Promises & Long-Serial Anti-St
     });
     expect(afterBurst.filter((p) => p.status === "active")).toHaveLength(4);
     expect(afterBurst.find((p) => p.id === "rp_001")?.status).toBe("retired");
-  });
-
-  it("detects overdue reader promises and emits anti-stagnation warnings when fulfillment stalls", () => {
-    const promises = mergeReaderPromises({
-      existing: [],
-      chapterNumber: 1,
-      added: [
-        { category: "mystery", promise: "揭开旧船坞暗门后的真相", targetWithinChapters: 4 },
-        { category: "confrontation", promise: "彻底击溃堵门的巡防头目", targetWithinChapters: 4 },
-      ],
-    });
-
-    // At ch 3: healthy, not overdue
-    const ch3Health = analyzeReaderPromiseHealth(promises, 3);
-    expect(ch3Health.overdue).toHaveLength(0);
-    expect(ch3Health.stagnationWarning).toBeUndefined();
-
-    // At ch 7 (silent since ch 1, past due ch 5): both overdue -> stagnationWarning triggered
-    const ch7Health = analyzeReaderPromiseHealth(promises, 7);
-    expect(ch7Health.overdue).toHaveLength(2);
-    expect(ch7Health.chaptersSinceLastFulfillment).toBe(6);
-    expect(ch7Health.stagnationWarning).toContain("逾期未兑现");
-    expect(ch7Health.stagnationWarning).toContain("rp_001");
   });
 
   it("integrates readerPromises into mergeChapterStateDiff, preserves across WorldLedger/ContextPin updates, and keeps Writer prompt clean", () => {
@@ -199,100 +168,6 @@ describe("Narrative Craft Phase 4: Dynamic Reader Promises & Long-Serial Anti-St
     expect(writerWorldPrompt).not.toContain("读者核心期待");
     expect(writerWorldPrompt).not.toContain("rp_001");
 
-    // Outliner & Archivist get dedicated role-tailored views
-    expect(formatReaderPromisesForPrompt(updatedLedger.readerPromises, 3, "outliner")).toContain(
-      "当前读者核心期待清单",
-    );
-    expect(formatReaderPromisesForPrompt(updatedLedger.readerPromises, 3, "archivist")).toContain(
-      "rp_001",
-    );
-  });
-
-  it("injects reader-promise stagnation diagnostics into ArcAuditor prompt", async () => {
-    let capturedPrompt = "";
-    const mockGateway: LLMGateway = {
-      complete: async (req: LLMCallRequest): Promise<LLMCallResult> => {
-        capturedPrompt = req.messages.map((m) => m.content).join("\n\n");
-        return {
-          content: JSON.stringify({
-            auditedAtChapter: 8,
-            driftAssessment: "minor_drift",
-            summary: "剧情在旧船坞停留偏久，需尽快兑现出海期待并切换至新舞台。",
-            overdueForeshadowingIds: [],
-            foreshadowingIdsToClose: [],
-            repeatedPatternsWarning: [],
-            bannedConflictPatterns: [],
-            pacingAdjustments: ["第8-9章内兑现 rp_001 并正式进入外海阶段"],
-            updatedUpcomingSketches: [],
-          }),
-          model: "mock-reasoner",
-          promptTokens: 500,
-          completionTokens: 200,
-          cacheHitTokens: 0,
-          cacheMissTokens: 500,
-          costUsd: 0.0005,
-          latencyMs: 5,
-        };
-      },
-      getUsage: () => ({
-        totalPromptTokens: 500,
-        totalCacheHitTokens: 0,
-        totalCompletionTokens: 200,
-        estimatedCostUsd: 0.0005,
-      }),
-      loadUsage: () => {},
-      setEventListener: () => {},
-    };
-
-    const bookOutline: BookOutline = {
-      premise: "远洋大副寻找失踪船员与返航坐标",
-      theme: "信念",
-      protagonistArc: "突破迷雾",
-      endingAnchor: "抵达风暴眼真相",
-      volumes: [
-        {
-          volumeNumber: 1,
-          title: "潮汐迷航",
-          chapterRange: [1, 20],
-          goal: "查清海图源头并驶向外海",
-          climax: "冲破封锁出海",
-          keyTurningPoint: "揭开港务内幕",
-        },
-      ],
-    };
-    const volumeOutline: VolumeOutline = {
-      volumeNumber: 1,
-      title: "潮汐迷航",
-      mainConflict: "林深冲破港务封锁寻找外海线索",
-      milestones: [{ targetChapter: 10, event: "正式启航进入外海", mustResolveForeshadowing: [] }],
-      chapterSketches: [
-        { chapterNumber: 8, workingTitle: "码头僵局", summary: "继续排查码头", conflictPattern: "盘查" },
-      ],
-    };
-    const worldLedger: WorldLedger = {
-      ...createEmptyWorldLedger(),
-      readerPromises: mergeReaderPromises({
-        existing: [],
-        chapterNumber: 1,
-        added: [
-          { category: "milestone", promise: "冲破封锁正式进入外海新舞台", targetWithinChapters: 5 },
-          { category: "mystery", promise: "查清海图夹层铜扣的真正主人", targetWithinChapters: 5 },
-        ],
-      }),
-    };
-
-    await auditStoryArc({
-      gateway: mockGateway,
-      upcomingChapter: 8,
-      bookOutline,
-      volumeOutline,
-      recentSummaries: [],
-      foreshadowing: [],
-      worldLedger,
-    });
-
-    expect(capturedPrompt).toContain("读者期待感与格局推进体检");
-    expect(capturedPrompt).toContain("⚠已逾期");
-    expect(capturedPrompt).toContain("停滞预警");
+    expect(formatReaderPromisesForPrompt(updatedLedger.readerPromises)).toContain("rp_001");
   });
 });

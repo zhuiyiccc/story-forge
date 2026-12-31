@@ -1,8 +1,7 @@
 import type { AgentRole } from "./config.js";
-import type { CriticReview, StyleLintReport } from "./quality.js";
 import type { RunStage, UsageStats } from "./run-state.js";
 
-export type PickKind = "directions" | "drafts" | "facts" | "final";
+export type PickKind = "directions" | "beats" | "drafts" | "facts" | "final";
 
 export type EngineEvent =
   | { type: "init_started"; title: string; genre: string }
@@ -13,37 +12,22 @@ export type EngineEvent =
   | {
       type: "text_stream_start";
       chapterNumber: number;
-      stage: "DRAFT" | "POLISH";
+      stage: "DRAFT";
       attempt?: number;
       label?: string;
     }
   | {
       type: "text_stream_delta";
       chapterNumber: number;
-      stage: "DRAFT" | "POLISH";
+      stage: "DRAFT";
       delta: string;
       accumulatedChars: number;
     }
   | {
       type: "text_stream_end";
       chapterNumber: number;
-      stage: "DRAFT" | "POLISH";
+      stage: "DRAFT";
       totalChars: number;
-    }
-  | {
-      type: "lint_completed";
-      chapterNumber: number;
-      phase: "draft" | "post_polish";
-      report: StyleLintReport;
-    }
-  | { type: "critic_completed"; chapterNumber: number; review: CriticReview }
-  | {
-      type: "polish_decision";
-      chapterNumber: number;
-      decision: "applied" | "skipped_clean" | "skipped_off" | "reverted_guard";
-      beforeWords: number;
-      afterWords: number;
-      reason: string;
     }
   | {
       type: "llm_call_completed";
@@ -62,12 +46,6 @@ export type EngineEvent =
       title: string;
       wordCount: number;
       finalScore: number;
-    }
-  | {
-      type: "outline_awaiting_approval";
-      chapterNumber: number;
-      title: string;
-      reason?: string;
     }
   | {
       type: "awaiting_pick";

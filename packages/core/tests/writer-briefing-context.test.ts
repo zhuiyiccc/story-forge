@@ -7,7 +7,6 @@ import {
   StoryOrchestrator,
   assembleTransparentContextPreview,
   buildItemCustodyLedger,
-  buildOutlinerGateSchema,
   buildStaticSystemPrefix,
   buildVolumeContextMessage,
   buildWriterBriefingMarkdown,
@@ -17,7 +16,6 @@ import {
   createDefaultContextPinConfig,
   createDefaultNovelConfig,
   formatClosingModeDirective,
-  formatNarrativeModeRoleDirective,
   formatNarrativeModeSystemDirective,
   mergeChapterStateDiff,
   type BookOutline,
@@ -36,12 +34,7 @@ import {
 import {
   ARCHIVIST_SYSTEM_PROMPT,
   ARCHITECT_SYSTEM_PROMPT,
-  AUDITOR_SYSTEM_PROMPT,
-  CRITIC_SYSTEM_PROMPT,
-  LINE_EDITOR_SYSTEM_PROMPT,
-  OUTLINER_SYSTEM_PROMPT,
   PROPOSAL_SYSTEM_PROMPT,
-  WRITER_SYSTEM_PROMPT,
 } from "../src/prompts/role-prompts.js";
 import {
   INITIAL_BUNDLE_HINT,
@@ -548,7 +541,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       currentChapter: 3,
       currentStage: "OUTLINE",
       completedChapters: 2,
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 0,
         totalCacheHitTokens: 0,
@@ -812,28 +804,13 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
   it("keeps LLM-facing story prompts free of ledger/accounting & single-genre/old-book priming terms", () => {
     const fx = makeFixtureData();
     const modes = ["engaging_plot", "high_payoff", "literary_suspense"] as const;
-    const roles = [
-      "proposal",
-      "architect",
-      "style_guide_reshape",
-      "outliner",
-      "writer",
-      "critic",
-      "lineEditor",
-    ] as const;
-
     const biasRegex =
       /(?:Ledger|ledger|账本|账目|暗账|算账|查账|对账|念账|报账|收获结算|到账|总清算|高潮清算|隐藏代价|信息\/代价|yise_essence|几缕源质|光点|细线|岔线|怪物|物证|办公室撕单|车内收短信|下水道|煤灰|发针|烛火|泥水|边陲裂地|乱世权谋西幻|幕后流|造神流|迪化|金手指|数字密码|暗码|具体利益|隐藏利益|利益纠葛|输赢赌注|赌注|直白利害|利害权衡|利害判断|实质筹码|收获落袋|进展落袋|超凡武力|异象威慑)/;
 
     for (const rolePrompt of [
       PROPOSAL_SYSTEM_PROMPT,
       ARCHITECT_SYSTEM_PROMPT,
-      OUTLINER_SYSTEM_PROMPT,
-      WRITER_SYSTEM_PROMPT,
-      CRITIC_SYSTEM_PROMPT,
-      LINE_EDITOR_SYSTEM_PROMPT,
       ARCHIVIST_SYSTEM_PROMPT,
-      AUDITOR_SYSTEM_PROMPT,
       PROPOSAL_BATCH_HINT,
       INITIAL_BUNDLE_HINT,
       formatSelectedProposalDirective({
@@ -857,9 +834,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
 
     for (const mode of modes) {
       expect(formatNarrativeModeSystemDirective(mode)).not.toMatch(biasRegex);
-      for (const role of roles) {
-        expect(formatNarrativeModeRoleDirective(mode, role)).not.toMatch(biasRegex);
-      }
       const prefix = buildStaticSystemPrefix({
         roleInstruction: "请自然推进剧情。",
         worldBible: "# 世界观\n双城争锋。",
@@ -873,7 +847,7 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       expect(prefix).not.toMatch(biasRegex);
     }
 
-    for (const closingRole of ["outliner", "writer", "critic", "archivist"] as const) {
+    for (const closingRole of ["writer", "archivist"] as const) {
       const volClose = formatClosingModeDirective(
         {
           mode: "volume_closing",
@@ -907,68 +881,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     });
     expect(volMsg).toContain("当前世界局势与势力格局");
     expect(volMsg).not.toContain("账本");
-
-    // Verify non-violent permanent exit ("破产出局") & genre-neutral ResolutionTypes pass Outliner gate
-    const gateSchema = buildOutlinerGateSchema({
-      cooldownLockedResolutionTypes: [],
-      characters: [
-        {
-          ...fx.characters[1]!,
-          antagonistLifecycle: "must_retire",
-          defeatCount: 2,
-        },
-      ],
-      ledgerResources: [],
-      hasDirectorOverride: false,
-    });
-    const nonViolentExit = gateSchema.safeParse({
-      chapterNumber: 4,
-      volumeNumber: 1,
-      title: "竞标翻盘",
-      povCharacter: "陈砚",
-      openingType: "dialogue",
-      endingType: "reveal",
-      emotionalBeat: "payoff",
-      resolutionType: "negotiation_deal",
-      conflictPattern: "联合竞标破局",
-      coreConflict: "邵家栋联合资本压价逼宫",
-      protagonistGoal: "签下新合作伙伴逆转竞标",
-      payoffPoint: "新方案当场中标，邵家栋资金链断裂宣布破产彻底出局",
-      featuredCharacters: ["char_chen", "char_shao"],
-      retiredAntagonistIds: ["char_shao"],
-      beats: [
-        {
-          order: 1,
-          sceneLocation: "会议厅",
-          characters: ["陈砚", "邵家栋"],
-          action: "邵家栋抛出低价条款试图逼陈砚退场",
-          obstacle: "评标组暂时倾向低价方案",
-          turn: "陈砚亮出联合供应保障协议",
-          delta: "评标组重新审视履约风险",
-        },
-        {
-          order: 2,
-          sceneLocation: "会议厅",
-          characters: ["陈砚", "邵家栋"],
-          action: "陈砚当场完成谈判签约锁定核心份额",
-          turn: "邵家栋合作银行撤资",
-          delta: "邵家栋竞标惨败破产彻底出局",
-        },
-        {
-          order: 3,
-          sceneLocation: "走廊",
-          characters: ["陈砚"],
-          action: "陈砚收好签约文件望向窗外新航道",
-          delta: "新阶段合作正式启动",
-        },
-      ],
-      doNotRecap: ["不重复前文背景"],
-      secretsDoNotRevealYet: [],
-      foreshadowingToPlant: [],
-      foreshadowingToAdvanceOrResolve: [],
-      targetWordRange: [2000, 3200],
-    });
-    expect(nonViolentExit.success).toBe(true);
   });
 
   it("keeps the unified step-by-step workflow prompts (directions/frame/candidate/fact-check/refine-chat) free of ledger bias and checklist priming", async () => {
@@ -1052,7 +964,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
                   title: "雪线寻犬",
                   summary: "林野和阿莎顶着渐起的风雪冲出哨站寻回雪橇犬，在松林边撞见失踪商队的翻车残骸。",
                   offstage: "",
-                  offPlan: false,
                   cast: ["林野", "阿莎"],
                   place: "北坡松林",
                   conflict: "救援",
@@ -1063,7 +974,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
                   title: "狼群围屋",
                   summary: "暴雪提前降临，饿狼趁夜撞门，林野与阿莎联手守住火塘并意外逼退头狼。",
                   offstage: "",
-                  offPlan: false,
                   cast: ["林野", "阿莎"],
                   place: "风雪哨站木屋",
                   conflict: "交手",
@@ -1074,7 +984,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
                   title: "陌生来客",
                   summary: "一名满身冰霜的伤员砸开哨站木门求助，他怀里护着半截冻裂的铜管。",
                   offstage: "",
-                  offPlan: true,
                   cast: ["林野", "阿莎"],
                   place: "风雪哨站木屋",
                   conflict: "意外",
@@ -1085,7 +994,6 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
                   title: "抢修雪橇",
                   summary: "两人争分夺秒抢修破损雪橇试图趁封山前突围，却在山口听见远处的号角声。",
                   offstage: "",
-                  offPlan: false,
                   cast: ["林野", "阿莎"],
                   place: "北山口",
                   conflict: "突围",
@@ -1112,6 +1020,8 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
               endLocation: "北坡松林",
               end: "两人在倾覆的雪橇旁发现带箭痕的木箱，四周林影开始晃动。",
               mustHappen: ["林野和阿莎在北坡松林找到翻倒的商队雪橇", "两人察觉商队遭遇人为伏击"],
+              outlineStep: "往本卷目标推进一步",
+              beats: [1, 2, 3].map((n) => ({ place: "北坡松林", who: ["林野"], action: `林野做第${n}件事`, obstacle: "有人阻拦", result: `第${n}件事办成` })),
               facts: [],
               secrets: ["星图背后的古老遗址"],
             }),
@@ -1172,12 +1082,15 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
       recentSummaries: [],
       recentBeats: [],
       worldBible: cleanWorld,
-      narrativeMode: "engaging_plot",
       rejected: [],
       reviewFarPoints: false,
     });
     expect(capturedPrompts[0]).toContain("北境雪原");
-    expect(capturedPrompts[0]).toContain("engaging_plot");
+    // The outline decides the plot; a genre preset has no say in it.
+    for (const text of [cleanOutline.endingAnchor, cleanOutline.volumes[0]!.goal]) {
+      expect(capturedPrompts[0]).toContain(text);
+    }
+    expect(capturedPrompts[0]).not.toMatch(/engaging_plot|叙事模式/);
     expect(capturedPrompts[0]).not.toMatch(biasRegex);
 
     // 2. Frame planner warns against copying inventories into facts or system-log labels into mustHappen
@@ -1201,6 +1114,8 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     });
     const framePrompt = capturedPrompts[1]!;
     expect(framePrompt).toContain("严禁把人物身上的随身物品清单照抄进来");
+    expect(framePrompt).toContain(cleanOutline.endingAnchor);
+    expect(framePrompt).not.toMatch(/叙事模式/);
     expect(framePrompt).not.toMatch(biasRegex);
 
     // 3. Candidate writer includes styleGuide, narrativeMode, POV, and explicit anti-copy / anti-checklist rules
@@ -1219,9 +1134,15 @@ describe("Writer Briefing, Per-Chapter World Updates & Transparent Context Compo
     );
     const candTextThird = candMsgsThird.map((m) => m.content).join("\n");
     expect(candTextThird).toContain("画面清冽");
+    // Every planned event, in order, plus where the book is heading
+    const at = frameRes.beats.beats.map((b) => candTextThird.indexOf(b.action));
+    expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
+    for (const text of [cleanOutline.endingAnchor, cleanOutline.volumes[0]!.goal, frameRes.beats.outlineStep!]) {
+      expect(candTextThird).toContain(text);
+    }
     expect(candTextThird).toContain("high_payoff");
     expect(candTextThird).toContain("第三人称限知视角");
-    expect(candTextThird).toContain("严禁一字不差照抄进正文");
+    for (const c of cleanChars) expect(candTextThird).not.toContain(c.voiceSamples[0]);
     expect(candTextThird).toContain("用不到的不必");
     expect(candTextThird).not.toMatch(biasRegex);
 

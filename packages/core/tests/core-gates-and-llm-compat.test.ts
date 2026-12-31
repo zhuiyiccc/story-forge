@@ -12,10 +12,7 @@ import {
   closeAllNovelRepositories,
   createDefaultNovelConfig,
   createEmptyWorldLedger,
-  detectDraftQuantifiedDeliverableMismatch,
-  evaluateLineEditorGuard,
   extractJsonText,
-  formatChineseNumeralVariants,
   formatFeaturedCharacters,
   generateStructured,
   lintChapter,
@@ -23,20 +20,15 @@ import {
   resolveConsistencyStateForChapter,
   runNovelChatTurn,
   selectRelevantCanonicalFacts,
-  validateChapterContractGate,
   type BookOutline,
   type CanonicalFact,
-  type ChapterBeats,
   type CharacterState,
   type ChatMessage,
   type ChatSession,
   type LLMCallRequest,
   type LLMCallResult,
   type LLMGateway,
-  type StyleLintReport,
-  type VolumeOutline,
 } from "../src/index.js";
-import { shouldRunPolishLintCleanup } from "../src/core/orchestrator/polish-stage.js";
 
 const tempDirs: string[] = [];
 
@@ -130,7 +122,6 @@ describe("Core gates, numerals, consistency & multi-model LLM compatibility", ()
       completedChapters: 1,
       currentChapter: 2,
       currentStage: "OUTLINE",
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 0,
         totalCacheHitTokens: 0,
@@ -167,7 +158,6 @@ describe("Core gates, numerals, consistency & multi-model LLM compatibility", ()
       completedChapters: 2,
       currentChapter: 3,
       currentStage: "OUTLINE",
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 0,
         totalCacheHitTokens: 0,
@@ -207,90 +197,6 @@ describe("Core gates, numerals, consistency & multi-model LLM compatibility", ()
       beatCount: 2,
     });
     expect(lint.issues.some((i) => i.code === "truncated_ending")).toBe(false);
-  });
-
-  it("supports 11..99 Chinese numerals, classifier synonyms, and cross-genre urban port handoff contracts", () => {
-    expect(formatChineseNumeralVariants(12)).toContain("十二");
-    expect(formatChineseNumeralVariants(23)).toContain("二十三");
-
-    const mismatches = detectDraftQuantifiedDeliverableMismatch(
-      "剑气纵横之间，石壁上赫然留下十二道剑痕，掌心只剩两片残玉仍在发烫。",
-      {
-        title: "十二道剑痕与两块残玉",
-        chapterContract: {
-          endLocation: "石室",
-          allowsSceneJump: false,
-          nextChapterHandoffStatus: "aligned",
-          handoffNote: "原地调息",
-          requiredDeliverables: ["石壁刻下十二道剑痕"],
-        },
-      },
-    );
-    expect(mismatches).toEqual([]);
-
-    // Modern urban port volume outline (no rural "镇/铁匠铺" terms)
-    const urbanVolume: VolumeOutline = {
-      volumeNumber: 1,
-      title: "雾港暗流",
-      mainConflict: "查清冷链走私账册",
-      milestones: [],
-      chapterSketches: [
-        {
-          chapterNumber: 1,
-          workingTitle: "三号冷链仓",
-          summary: "陈砚在雾港冷链仓查获异常封条。",
-          conflictPattern: "现场勘查",
-        },
-        {
-          chapterNumber: 2,
-          workingTitle: "档案室夜查",
-          summary: "陈砚去局里档案室核对近三年雾港报关底单。",
-          conflictPattern: "线索追查",
-        },
-      ],
-    };
-
-    const collidingBeats: ChapterBeats = {
-      chapterNumber: 1,
-      volumeNumber: 1,
-      title: "三号冷链仓",
-      povCharacter: "陈砚",
-      openingType: "action",
-      endingType: "cliffhanger",
-      emotionalBeat: "buildup",
-      conflictPattern: "现场勘查",
-      chapterHook: "陈砚决定今晚就走，连夜登船撤离雾港远走高飞。",
-      forbiddenClosingMotifs: [],
-      featuredCharacters: ["陈砚"],
-      beats: [
-        {
-          order: 1,
-          sceneLocation: "雾港三号冷链仓",
-          characters: ["陈砚"],
-          action: "查获封条后连夜离港",
-          delta: "离开雾港",
-        },
-      ],
-      doNotRecap: [],
-      secretsDoNotRevealYet: [],
-      foreshadowingToPlant: [],
-      foreshadowingToAdvanceOrResolve: [],
-      targetWordRange: [2000, 3400],
-      chapterContract: {
-        endLocation: "外海货轮",
-        allowsSceneJump: true,
-        nextChapterHandoffStatus: "aligned",
-        handoffNote: "连夜离港",
-        requiredDeliverables: [],
-      },
-    };
-    const errs = validateChapterContractGate({
-      beats: collidingBeats,
-      volumeOutline: urbanVolume,
-      chapterNumber: 1,
-    });
-    expect(errs.length).toBeGreaterThan(0);
-    expect(errs[0]).toContain("章间接口冲突");
   });
 
   it("prevents pinned canonical facts from starving Writer matched facts, resolves relationship IDs to names, and keeps final-volume static prefixes identical", () => {
@@ -408,70 +314,6 @@ describe("Core gates, numerals, consistency & multi-model LLM compatibility", ()
       currentVolumeNumber: 1,
     });
     expect(outlinerPfx.split(marker)[0]).toBe(writerPfx.split(marker)[0]);
-  });
-
-  it("triggers polish cleanup on tier2_cliche_over_budget/ending_motif_repeat and blocks LineEditor hard-gate regressions", () => {
-    const baseMetrics: StyleLintReport["metrics"] = {
-      tier1Count: 0,
-      tier2Count: 0,
-      rollingBanHits: 0,
-      intraRepeatPhrases: 0,
-      crossChapterEchoCount: 0,
-      tellingPer1kChars: 0,
-      expositionWallCount: 0,
-      telegraphicRuns: 0,
-      lectureDialogueCount: 0,
-      avgWordsPerBeat: 500,
-      microTicCount: 0,
-      endingMotifEchoCount: 0,
-      sensoryWallCount: 0,
-      ledgerMismatchCount: 0,
-    };
-    const beforeLint: StyleLintReport = {
-      wordCount: 2500,
-      score: 94,
-      verdict: "CLEAN",
-      metrics: baseMetrics,
-      issues: [],
-    };
-    const candidateLint: StyleLintReport = {
-      wordCount: 2500,
-      score: 89,
-      verdict: "WARN",
-      metrics: { ...baseMetrics, tier2Count: 4, endingMotifEchoCount: 1 },
-      issues: [
-        {
-          code: "tier2_cliche_over_budget",
-          severity: "soft",
-          channel: "lexical",
-          snippet: "空气仿佛凝固",
-          detail: "Tier-2 套话超预算",
-        },
-        {
-          code: "ending_motif_repeat",
-          severity: "soft",
-          channel: "structural",
-          snippet: "夜色如墨",
-          detail: "章末意象复读",
-        },
-      ],
-    };
-    expect(shouldRunPolishLintCleanup(beforeLint, candidateLint)).toBe(true);
-
-    const guard = evaluateLineEditorGuard({
-      beforeLint,
-      candidateLint: { ...beforeLint, score: 95 },
-      wordCountBefore: 2500,
-      wordCountAfter: 2480,
-      maxSafeTrimRatio: 0.2,
-      maxSafeExpandRatio: 0.15,
-      maxScoreDrop: 8,
-      beforeHardGateViolations: 0,
-      candidateHardGateViolations: 1,
-      candidateHardGateReason: "正文交付物数量被精修删漏",
-    });
-    expect(guard.allow).toBe(false);
-    expect(guard.reason).toContain("硬门禁");
   });
 
   it("handles inline/prefilled <think> streaming, balanced JSON extraction, length-truncation token bump, and DeepSeek-Reasoner tool loops", async () => {

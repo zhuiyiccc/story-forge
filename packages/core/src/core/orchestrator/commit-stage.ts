@@ -1,11 +1,9 @@
 import {
   StateExtractionDiffSchema,
-  type ArcAuditReport,
   type CanonicalFact,
   type ChapterBeats,
   type ChapterReviewLog,
   type CharacterState,
-  type CriticReview,
   type DirectorNote,
   type EngineEvent,
   type ForeshadowingItem,
@@ -24,8 +22,6 @@ import type { VolumeClosingContext } from "../closing-mode.js";
 import { mergeChapterStateDiff } from "../state-merger.js";
 import {
   STAGE_ORDER,
-  applyAuditForeshadowingClosures,
-  computeCompositeScore,
 } from "./helpers.js";
 import { archiveCompletedVolumeIfNeeded } from "./volume-planner.js";
 
@@ -37,7 +33,6 @@ export async function runExtractAndCommitStage(params: {
     chapterNumber: number,
     stage: RunStage,
     completedChapters: number,
-    rewriteAttempt?: number,
   ) => Promise<void>;
   config: NovelConfig;
   chapterNumber: number;
@@ -52,17 +47,9 @@ export async function runExtractAndCommitStage(params: {
   timeline: TimelineState;
   worldLedger: WorldLedger | null | undefined;
   closingContext: VolumeClosingContext;
-  shouldAudit: boolean;
-  latestAudit?: ArcAuditReport;
   directorNotes: DirectorNote[];
   appliedChapterNoteIds: string[];
-  attemptsUsed: number;
   lintReport: StyleLintReport;
-  postPolishLint?: StyleLintReport;
-  criticReview: CriticReview;
-  lineEditorApplied: boolean;
-  lineEditorDecision: ChapterReviewLog["lineEditorDecision"];
-  wordCountBeforePolish: number;
   chapterWarnings: string[];
   draftPick?: ChapterReviewLog["draftPick"];
   /** Already read out of the final text by the fact check */
@@ -86,17 +73,8 @@ export async function runExtractAndCommitStage(params: {
     timeline,
     worldLedger,
     closingContext,
-    shouldAudit,
-    latestAudit,
-    directorNotes,
     appliedChapterNoteIds,
-    attemptsUsed,
     lintReport,
-    postPolishLint,
-    criticReview,
-    lineEditorApplied,
-    lineEditorDecision,
-    wordCountBeforePolish,
     chapterWarnings,
   } = params;
 
@@ -140,13 +118,7 @@ export async function runExtractAndCommitStage(params: {
 
   const commitBaseSnapshot = await repo.readSnapshotState(chapterNumber - 1);
   const baseCharacters = commitBaseSnapshot?.characters ?? characters;
-  const baseForeshadowing = commitBaseSnapshot
-    ? applyAuditForeshadowingClosures(
-        commitBaseSnapshot.foreshadowing,
-        shouldAudit ? latestAudit : undefined,
-        chapterNumber,
-      )
-    : foreshadowing;
+  const baseForeshadowing = commitBaseSnapshot?.foreshadowing ?? foreshadowing;
   const baseCanonicalFacts = commitBaseSnapshot?.canonicalFacts ?? canonicalFacts;
   const baseTimeline = commitBaseSnapshot?.timeline ?? timeline;
   const snapLedger = commitBaseSnapshot?.worldLedger;
@@ -178,9 +150,6 @@ export async function runExtractAndCommitStage(params: {
     dormancyWindowChapters: Math.max(30, config.chaptersPerVolume * 2),
   });
   chapterWarnings.push(...merged.warnings);
-
-  const activeLint = postPolishLint ?? lintReport;
-  const finalScore = computeCompositeScore(activeLint, criticReview);
 
   await repo.writeChapterText(chapterNumber, beats.title, finalBody);
   await repo.writeCharacters(merged.characters);
@@ -215,15 +184,8 @@ export async function runExtractAndCommitStage(params: {
   const reviewLog: ChapterReviewLog = {
     chapterNumber,
     title: beats.title,
-    attempts: attemptsUsed,
-    prePolishLint: lintReport,
-    criticReview,
-    lineEditorApplied,
-    lineEditorDecision,
-    postPolishLint,
-    wordCountBeforePolish,
-    wordCountAfterPolish: finalWordCount,
-    finalScore,
+    attempts: 1,
+    lint: lintReport,
     ...(params.draftPick ? { draftPick: params.draftPick } : {}),
     warnings: chapterWarnings,
     recordedAt: new Date().toISOString(),
@@ -244,7 +206,6 @@ export async function runExtractAndCommitStage(params: {
     currentChapter: chapterNumber + 1,
     currentStage: "OUTLINE",
     completedChapters: chapterNumber,
-    rewriteAttempt: 0,
     usage: gateway.getUsage(),
     updatedAt: new Date().toISOString(),
   });
@@ -261,6 +222,6 @@ export async function runExtractAndCommitStage(params: {
     chapterNumber,
     title: beats.title,
     wordCount: finalWordCount,
-    finalScore,
+    finalScore: lintReport.score,
   });
 }

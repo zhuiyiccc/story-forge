@@ -318,7 +318,7 @@ export function App() {
         if (t === "text_stream_start") {
           setLiveStreamPreview({
             chapterNumber: Number(item.event.chapterNumber ?? 0),
-            stage: item.event.stage === "POLISH" ? "POLISH" : "DRAFT",
+            stage: "DRAFT",
             attempt: typeof item.event.attempt === "number" ? item.event.attempt : undefined,
             label: typeof item.event.label === "string" ? item.event.label : undefined,
             text: "",
@@ -331,7 +331,7 @@ export function App() {
         if (t === "text_stream_delta") {
           const delta = typeof item.event.delta === "string" ? item.event.delta : "";
           const chNum = Number(item.event.chapterNumber ?? 0);
-          const stage = item.event.stage === "POLISH" ? "POLISH" : "DRAFT";
+          const stage = "DRAFT";
           const accumulatedChars = Number(item.event.accumulatedChars ?? 0);
           appendLiveStreamDelta({
             chapterNumber: chNum,
@@ -391,7 +391,6 @@ export function App() {
           t === "job_stop_requested" ||
           t === "init_completed" ||
           t === "chapter_committed" ||
-          t === "outline_awaiting_approval" ||
           t === "awaiting_pick" ||
           t === "chapter_revised" ||
           t === "chapter_resynced" ||

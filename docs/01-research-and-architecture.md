@@ -10,7 +10,7 @@
 1. **本地文件优先 + 核壳分离跨端**：
    - 每部小说是一个独立目录，设定、大纲、动态记忆、正文、审校日志均为可读的 Markdown / JSON / YAML（SQLite FTS5 仅作可重建的派生索引），天然适配 Git / iCloud / OneDrive 同步。
    - 全部核心逻辑沉淀在纯 TypeScript 包 `packages/core` 中，对外通过**结构化事件流（`EngineEvent`）**和**存储接口（`NovelRepository`）**解耦，不直接依赖 `console.log` 或特定 UI，支持平滑叠加 **CLI → 本地 Server + 响应式 Web/PWA（PC/手机/平板全端追更与遥控） → Electron 桌面客户端（Win/Mac/Linux）**。
-2. **中长篇高自治跑通**：给定创意种子与配置后，能够无人值守连续完成「建库 → 分卷规划 → 逐章细纲 → 撰写 → 双向质检 → 审校重写 → 定点精修 → 记忆沉淀 → 周期防漂移校准」闭环，遇到网络/限流中断支持 `resume` 精准续跑。
+2. **边写边选，始终朝结局走**：建书时定下全书大纲、结局和各卷目标；之后每章依次「挑走向 → 定细纲 → 挑稿 → 对账 → 定稿」，作者在每一步拍板。遇到网络/限流中断支持 `resume` 从断点续跑。
 3. **双向解决“重复啰嗦”与“机械干瘪”**：将反重复、去注水、保人味提升为一级双向文风子系统（详见 [02-anti-repetition-and-style.md](./02-anti-repetition-and-style.md)），既砍掉车轱辘话与 AI 套话，又防止过度省字数变成电报体和“AI 汇报式对话”。
 4. **低成本且可扩展**：深度适配 DeepSeek 自动前缀缓存与模型分层，同时在 Provider 层解耦，随时可切换或混用其他 OpenAI 兼容模型。
 
@@ -51,14 +51,14 @@
 
 2. **三档模型分层路由（Role-Based Model Routing）**
    所有角色通过 `novel.config.yaml` 独立绑定模型，全局默认按职责拆分为**三档**（向后兼容旧 2 档配置）：
-   - **深度规划 / 审校档（Pro）**（`architect` / `auditor` / `critic`）：优先使用高推理能力档位（或开启思考模式），负责全局逻辑、伏笔布局与挑刺。
+   - **深度规划 / 审校档（Pro）**（`architect` / `critic`）：优先使用高推理能力档位（或开启思考模式），负责全局逻辑、伏笔布局与挑刺。
    - **正文执笔 / 共创续写档（Writer）**（`writer` 及 IDE 共创续写）：独立配置文笔最强、叙事最流畅的主力模型，兼顾正文质感与流式体验。
    - **高频结构化 / 精修档（Fast）**（`outliner` / `lineEditor` / `archivist`）：优先使用高性价比快速模型，承接高频细纲、手术精修与增量档案抽取。
    - **多模型推理兼容**：自动剥离 DeepSeek R1 / QwQ / 硅基流动等模型输出中的内联 `<think>...</think>` 思考块（转存至 `logs/reasoning/`），对官方 OpenAI `o1/o3/o4` 自动切换 `max_completion_tokens`，思考模式下自动剥离 `temperature`，并在部分第三方网关不支持 `response_format: { type: "json_object" }` 时自动无感降级重试。
    - **两段式 `AbortSignal` 停止**：首次请求停止在当前章节原子提交边界安全暂停；再次点击（或桌面端退出确认）通过 `AbortSignal` 立即中断运行中的长耗时推理请求并保留已完成阶段检查点。
 
 3. **JSON Output + `null` 清洗 + 语法/语义分流自修复管道（Hybrid Repair）**
-   所有结构化节点（Architect / Outliner / Critic / Archivist / Auditor / StyleReference）统一开启 `response_format: { type: "json_object" }` 并在 Prompt 中附简明字段示例。返回后依次执行 `extractJsonText()`（剥离 `<think>` 与代码围栏）→ `JSON.parse()` → `stripNullObjectProperties()`（自动剔除兼容模型习惯输出的 `null` 可选字段）→ `zod.safeParse()`：
+   所有结构化节点（Architect / 走向 / 细纲 / 对账 / Archivist / StyleReference）统一开启 `response_format: { type: "json_object" }` 并在 Prompt 中附简明字段示例。返回后依次执行 `extractJsonText()`（剥离 `<think>` 与代码围栏）→ `JSON.parse()` → `stripNullObjectProperties()`（自动剔除兼容模型习惯输出的 `null` 可选字段）→ `zod.safeParse()`：
    - **纯 JSON 语法 / 普通类型错（`syntax` 分流）**：送入轻量无上下文的 2 消息 JSON 修复器（快且省 Token，不稀释注意力）；
    - **业务状态机语义门禁错（`semantic` 分流，`superRefine` 自定义错误）**：复用原始 `messages` 前缀（命中 Prompt 前缀缓存）仅追加最新失败输出与精准报错明细，让模型结合完整人物表/卷纲/前情直接修正（最多重试 2–3 次且不堆叠历史草稿）。
 
@@ -67,52 +67,45 @@
 
 ---
 
-## 4. 系统核心架构与全自动状态机
+## 4. 系统核心架构与单章流程
 
-### 4.1 角色分工（7 个聚焦 LLM 节点 + 1 个纯代码检测器，无闲聊开销）
+### 4.1 每一步由谁做、依据什么
 
-| 角色 | 触发时机 | 核心输入 | 唯一职责与产出 |
+| 步骤 | 代码 | 依据 | 产出 |
 | :--- | :--- | :--- | :--- |
-| **Architect** | 项目初始化 & 每卷开篇 | 创意种子 / 前卷总结 | 生成全书总纲（L1）、世界观 Bible、初始人物卡、分卷大纲（L2） |
-| **Outliner** | 滚动规划（每次 3~5 章，写前微调） | L2 卷纲 + 动态状态 + 伏笔追踪 + 近 4 章破局模式 | 生成高信息密度的单章细纲（L3 Beats），明确冲突增量、冷却锁与禁复述清单 |
-| **Writer** | 每章初稿 | 静态前缀 + 最小必要上下文 + L3 细纲 + 动态禁用词 | 专注把场景、冲突与对话写活，支持实时 SSE 流式产出完整初稿 |
-| **Style Linter**（纯代码） | 初稿/修改稿后 | 正文 + 静态套话库 + 近 5 章正文 + 专有名词白名单 + 数值真值 | 0 Token 双向检测（旁白/对白分治）：套话、N-gram/跨章查重、解释墙、景物墙、数值守恒，以及电报体/宣读式对白预警 |
-| **Critic** | Linter 后 | 初稿 + Linter 报告 + L3 细纲 + 角色当前状态/声线/认知 + 上章尾段 | 结构化评审连续性、人物 OOC、叙事清晰度、爽感推进度、注水段落，以及**对白与描写的人味自然度** |
-| **LineEditor**（定点精修） | 存在冗余/套话/人味/局部硬伤病灶时触发 | 稿件 + Linter/Critic 病灶清单 + 出场角色声线 | **手术式定点精修**：不设强制压字 KPI，只砍真废话、顺机械句、保原稿活人对话与感官细节 |
-| **Archivist** | 本章定稿后 | 终稿 + 当前状态档案 | 抽取结构化状态 Diff（角色位置/状态/认知/关系、势力地域变动、伏笔新增与回收、硬事实、时间线、摘要） |
-| **Arc Auditor** | 每 5~10 章周期触发 | L2 卷纲 + 近期摘要 + 伏笔追踪 + 近期桥段统计 | 防漂移纠偏：对齐卷纲进度、催收临期伏笔、强制打断桥段同质化 |
+| 建书、开新卷 | `architect.ts`、`volume-planner.ts` | 作者的创意；开新卷时加上前卷总结 | 全书大纲、结局、各卷目标、人物。开新卷不改结局和主角线 |
+| 挑走向 | `direction-planner.ts` | **大纲**、人物处境、前情 | 4 个走向，每个都把本卷目标往前推一步 |
+| 定细纲 | `frame-planner.ts`、`beats-stage.ts` | **大纲**、选定的走向、前情 | 3–6 个按顺序排列的情节点，作者可改，确认后才写稿 |
+| 写稿 | `candidate-writer.ts`、`draft-pick-stage.ts` | **细纲和大纲**、人物、上一章结尾、文风 | 2–5 稿，情节相同，开场角度不同 |
+| 对账 | `fact-checker.ts`、`fact-stage.ts` | 选中的稿和已有设定 | 矛盾清单，作者逐处决定改哪边 |
+| 定稿 | `draft-refiner.ts`、`inline-editor.ts` | 正文和作者的要求 | 归档正文 |
+| 归档 | `archivist.ts`、`commit-stage.ts` | 定稿正文 | 人物、伏笔、时间线、摘要 |
 
-### 4.2 单章全自动执行流水线
+大纲部分由 `outline-anchor.ts` 统一生成，走向、细纲、写稿读到的是同一段文字：主角线、结局、本卷及后两卷的目标与转折、本卷还剩几章。
+
+叙事模式、文风规范和样章**只管文字怎么写**，不参与决定情节。
+
+### 4.2 单章流程
 
 ```mermaid
 flowchart TD
-    Start["章节启动 (Chapter N)"] --> CheckAudit{"N % auditInterval == 0?"}
-    CheckAudit -- 是 --> Auditor["Arc Auditor: 防漂移校准 & 催收伏笔"]
-    Auditor --> Plan
-    CheckAudit -- 否 --> Plan["Outliner: 生成/微调 L3 细纲 + 信息增量门禁"]
-
-    Plan --> Assemble["Context Assembler: 前缀稳定拼装 + 动态禁用词抽取"]
-    Assemble --> Draft["Writer: 生成章节初稿"]
-    Draft --> Linter["Style Linter (0 Token): 双向扫描 (套话/查重/注水 + 电报体/说教对白)"]
-
-    Linter --> HardFail{"严重硬伤? (截断/超短/极高复读)"}
-    HardFail -- 是 & 重试<2 --> Rewrite["Writer: 带硬伤清单定点重写"]
-    Rewrite --> Linter
-
-    HardFail -- 否 --> Critic["Critic: 连续性 / OOC / 推进度 / 人味自然度评审"]
-    Critic --> LogicFail{"存在严重逻辑/OOC错误?"}
-    LogicFail -- 是 & 重试<2 --> RewriteLogic["Writer: 按 Critic 修改指令返工"]
-    RewriteLogic --> Linter
-
-    LogicFail -- 否 --> NeedPolish{"存在冗余/套话/人味病灶?"}
-    NeedPolish -- 是 --> LineEditor["LineEditor: 定点手术式精修 (砍真废话 + 顺机械句，不动无病灶段落)"]
-    LineEditor --> PostLint["Style Linter 复检 (防过度缩水成提纲 / 防新增套话)"]
-    NeedPolish -- 否 --> Finalize
-    PostLint --> Finalize["选优定稿 (超重试上限则择优入库并记 warning)"]
-
-    Finalize --> Archivist["Archivist: Zod 抽取状态 Diff + 章节摘要"]
-    Archivist --> Commit["事务性原子提交: 写正文 -> 写状态快照 -> 建 FTS 索引 -> 更新断点"]
-    Commit --> Done["章节完成 (进入 N+1)"]
+    Start["第 N 章"] --> Dir["想 4 个走向"]
+    Dir --> PickDir{"作者挑走向"}
+    PickDir -- 换一批 --> Dir
+    PickDir --> Beats["写细纲"]
+    Beats --> PickBeats{"作者确认或修改细纲"}
+    PickBeats -- 重写细纲 --> Beats
+    PickBeats -- 退回 --> PickDir
+    PickBeats --> Draft["照细纲写多稿"]
+    Draft --> PickDraft{"作者挑稿"}
+    PickDraft -- 重写新稿 --> Draft
+    PickDraft -- 退回 --> PickBeats
+    PickDraft --> Check["对账"]
+    Check --> Facts{"有矛盾？"}
+    Facts -- 作者逐处决定 --> Check
+    Facts -- 没有 --> Final{"作者定稿"}
+    Final -- 改过正文 --> Check
+    Final --> Commit["归档，进入第 N+1 章"]
 ```
 
 ### 4.3 记忆架构：四层滚动记忆 + 硬事实 / 活世界 / 伏笔档案
@@ -127,12 +120,12 @@ flowchart TD
    - `context-pin.json`：作家透明上下文工作台的模块开关与实体/章节三态置顶排除配置。
    - `timeline.json`：故事内时间流逝（含跨午夜自动进位保护）与大事件锚点。
 3. **L3 四层摘要 + O(1) 增量混合检索（`summaries/` + SQLite FTS5）**：
-   - 常驻注入：历史大篇章压缩大事纪（`sagas.json`，每 4 卷自动归档）+ 近期卷级总结（`volumes.json`）+ 最近 5–6 章结构化摘要（含 `endingState` 章末现场锚点）+ 上一章末尾原文（同时注入 `Writer` 与 `Critic` 校验章间硬衔接）。
-   - 混合召回：采用 **O(1) 单章增量 SQLite FTS5 `trigram`（`>=3` 字）+ 参数化 `LIKE` 精确匹配（2 字中文人名/道具）+ 摘要多实体共现加权**，同时向 `Outliner`、`Writer` 与 `Critic` 开放 Top-K 早期关键片段召回。
+   - 常驻注入：历史大篇章压缩大事纪（`sagas.json`，每 4 卷自动归档）+ 近期卷级总结（`volumes.json`）+ 最近 5–6 章结构化摘要（含 `endingState` 章末现场锚点）+ 上一章末尾原文（写细纲和写稿时用来衔接）。
+   - 混合召回：采用 **O(1) 单章增量 SQLite FTS5 `trigram`（`>=3` 字）+ 参数化 `LIKE` 精确匹配（2 字中文人名/道具）+ 摘要多实体共现加权**，召回早期关键片段。
 
 ### 4.4 崩溃恢复、跨卷快照与原子性保障
 
-- 每章内部细分为原子阶段：`AUDIT → OUTLINE → DRAFT → LINT → CRITIC → POLISH → EXTRACT → COMMIT`（支持 `outlineOnly` 二段式细纲闸门暂停）。
+- 每章依次经过 `OUTLINE`（走向、写细纲）→ `DRAFT`（确认细纲、写稿、挑稿、对账、定稿）→ `EXTRACT` → `COMMIT`，每次等作者选择都会停下并存盘。
 - 每阶段产物先写入 `.tmp/ch-XXX/` 暂存目录（进入 `COMMIT` 前持久化 `pre-commit.json` 基线状态，确保即使在 `COMMIT` 中途断电重启也能 100% 幂等恢复，绝不重复累加天数或翻倍伏笔）。
 - **分层全量快照与跨卷回滚**：`state/snapshots/ch-XXX/` 保留最近 25 章逐章快照 + 每卷卷末里程碑快照 + 第 0 章初始快照，完整备份 `book-outline`、卷纲、角色、伏笔、硬事实、活世界格局、时间线及全部摘要，支持跨卷安全回滚并自动清理未来孤儿卷纲。
 - API 遇到瞬态 `429 / 5xx / timeout` 自动指数退避重试（识别 `insufficient_quota` 余额耗尽错误立即快速失败）；中断后执行 `--resume` 精确从断点阶段继续。
@@ -151,9 +144,10 @@ my_gen_story/
 │   │   ├── src/
 │   │   │   ├── core/
 │   │   │   │   ├── orchestrator.ts        # 主状态机入口（委托 orchestrator/ 子模块发射 EngineEvent）
-│   │   │   │   ├── orchestrator/          # 模块化编排子服务（draft-critic / polish / volume / revision / ingest）
+│   │   │   │   ├── orchestrator/          # 模块化编排子服务（direction / beats / draft-pick / fact / commit / volume / revision / ingest）
 │   │   │   │   ├── context-assembler.ts   # 前缀缓存友好型上下文拼装器
 │   │   │   │   ├── context-composer.ts    # 作家透明上下文工作台预览与三态置顶/排除计算
+│   │   │   │   ├── outline-anchor.ts      # 走向、细纲、写稿共用的大纲段落
 │   │   │   │   ├── numeric-ledger.ts      # 确定性数值资源守恒计算与 0-Token 正文算术校验
 │   │   │   │   ├── style-reference.ts     # 样章文风克隆（0-Token 指标 + LLM 抽象指纹提炼）
 │   │   │   │   └── state-merger.ts        # 增量 StateExtractionDiff 确定性合并器
@@ -164,12 +158,12 @@ my_gen_story/
 │   │   │   │   └── structured.ts          # json_object + null 清洗 + Zod 语法/语义分流自修复封装
 │   │   │   ├── agents/
 │   │   │   │   ├── architect.ts           # L1/L2 宏观规划、多类别提案与文风手册重塑
-│   │   │   │   ├── outliner.ts            # L3 滚动细纲、冷却锁、超限反派退场与数值门禁
-│   │   │   │   ├── writer.ts              # 正文流式撰写与返工
-│   │   │   │   ├── critic.ts              # 6 维评审（一致性/OOC/清晰度/爽感/注水/人味）
-│   │   │   │   ├── line-editor.ts         # 定点手术式精修（去重去脂 + 保人味）
+│   │   │   │   ├── direction-planner.ts   # 每章 4 个走向
+│   │   │   │   ├── frame-planner.ts       # 按选定走向写细纲
+│   │   │   │   ├── candidate-writer.ts    # 照细纲和大纲写稿
+│   │   │   │   ├── fact-checker.ts        # 正文与设定对账
+│   │   │   │   ├── draft-refiner.ts       # 定稿对话精修
 │   │   │   │   ├── archivist.ts           # 增量状态 Diff 抽取与卷/篇章摘要沉淀
-│   │   │   │   ├── auditor.ts             # 周期性防漂移复盘
 │   │   │   │   ├── co-writer.ts           # 作家双栏写作台 AI 带上下文续写
 │   │   │   │   ├── inline-editor.ts       # 阅读器划词 / ⌘K 行内局部精修
 │   │   │   │   ├── novel-chat-agent.ts    # Novel IDE 流式 Tool Calling 对话副驾驶
@@ -211,7 +205,7 @@ novels/<book-slug>/
 │   └── book-outline.json          # L1 全书总纲与结局锚点（支持滚动篇章扩展）
 ├── outlines/
 │   ├── vol-01.json                # L2 分卷大纲
-│   └── chapters/ch-001.json       # L3 单章结构化细纲（含承上衔接/核心对抗/中段转折/爽点）
+│   └── chapters/ch-001.json       # L3 单章结构化细纲（作者确认过的情节点）
 ├── state/
 │   ├── characters.json            # 角色动态档案（含声线、生命周期、coreFacts 与归档物品）
 │   ├── canonical-facts.json       # 不可变硬事实档案（支持 pinned 永驻铁律）
@@ -236,9 +230,8 @@ novels/<book-slug>/
 │   ├── ch-001.md
 │   └── ch-002.md
 └── logs/
-    ├── reviews/ch-001.json        # Linter + Critic + LineEditor 质检报告
+    ├── reviews/ch-001.json        # 文字检查、选稿与对账记录
     ├── diffs/ch-001.json          # 精修 / 返工 / 手改前后正文对比快照
-    ├── audits/audit-ch-005.json   # Arc Auditor 周期防漂移校准报告
     ├── reasoning/                 # 思考模型 reasoning_content 与剥离的 <think> 日志
     └── warnings.log               # 降级放行与自动纠偏告警
 ```

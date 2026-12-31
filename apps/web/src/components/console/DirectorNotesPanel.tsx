@@ -9,7 +9,6 @@ export interface DirectorNotesPanelProps {
   currentVolNum: number;
   busy: boolean;
   /** The pick workflow has its own stages, so the notes reach different places */
-  picking?: boolean;
   onChangeScope: (scope: "chapter" | "volume" | "global") => void;
   onChangeContent: (val: string) => void;
   onSubmit: (e: React.FormEvent) => void;
@@ -23,7 +22,6 @@ export function DirectorNotesPanel({
   nextChapterNum,
   currentVolNum,
   busy,
-  picking,
   onChangeScope,
   onChangeContent,
   onSubmit,
@@ -35,11 +33,10 @@ export function DirectorNotesPanel({
         <div>
           <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
             <Megaphone className="h-4 w-4 text-amber-600" />
-            {picking ? "对后面章节的要求" : "导演指令台（贯穿注入 Outliner → Writer → Critic → LineEditor）"}
+            对后面章节的要求
           </h3>
           <p className="mt-0.5 text-xs text-stone-500">
-            {picking && "想走向和写稿时都会照办。"}
-            单章指令仅对第 {nextChapterNum} 章生效并在提交后自动归档；分卷/全局指令持续生效。
+            想走向、写细纲和写稿时都会照办。单章指令仅对第 {nextChapterNum} 章生效并在提交后自动归档；分卷/全局指令持续生效。
           </p>
         </div>
         <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-600">

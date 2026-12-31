@@ -1,10 +1,6 @@
 export const STAGES = [
-  "AUDIT",
   "OUTLINE",
   "DRAFT",
-  "LINT",
-  "CRITIC",
-  "POLISH",
   "EXTRACT",
   "COMMIT",
 ] as const;
@@ -18,7 +14,7 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
     case "job_started": {
       const kindMap: Record<string, string> = {
         init: "初始化蓝本",
-        plan: "规划单章细纲（二段式共创）",
+        plan: "构思下一章",
         revise: "导演批注返工修订",
         resync: "记忆档案重同步",
         ingest: "汇总已有正文现状（势力/人物/物品/前情）",
@@ -60,35 +56,6 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
         label: `第 ${ev.chapterNumber} 章 · [${ev.stage}] 完成${ev.detail ? `：${ev.detail}` : ""}`,
         tone: "success",
       };
-    case "lint_completed": {
-      const r = ev.report as { verdict: string; score: number; wordCount: number };
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [LINT/${ev.phase === "draft" ? "初稿" : "精修"}] ${r.verdict} ${r.score}/100（${r.wordCount} 字）`,
-        tone: r.verdict === "HARD_FAIL" ? "error" : r.verdict === "CLEAN" ? "success" : "warn",
-      };
-    }
-    case "critic_completed": {
-      const rev = ev.review as {
-        pass: boolean;
-        overallScore: number;
-        naturalnessScore: number;
-        clarityScore?: number;
-        engagementScore?: number;
-      };
-      const extra =
-        typeof rev.clarityScore === "number" && typeof rev.engagementScore === "number"
-          ? ` / 清晰 ${rev.clarityScore} / 爽感 ${rev.engagementScore}`
-          : "";
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [CRITIC] ${rev.pass ? "PASS" : "REWRITE"}（综合 ${rev.overallScore} / 人味 ${rev.naturalnessScore}${extra}）`,
-        tone: rev.pass ? "success" : "warn",
-      };
-    }
-    case "polish_decision":
-      return {
-        label: `第 ${ev.chapterNumber} 章 · [POLISH/${ev.decision}] ${ev.beforeWords} → ${ev.afterWords} 字 · ${ev.reason}`,
-        tone: ev.decision === "reverted_guard" ? "warn" : "success",
-      };
     case "llm_call_completed": {
       const pt = Number(ev.promptTokens ?? 0);
       const ch = Number(ev.cacheHitTokens ?? 0);
@@ -100,7 +67,7 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
     }
     case "chapter_committed":
       return {
-        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已原子提交（${ev.wordCount} 字，综合 ${ev.finalScore}/100）`,
+        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已原子提交（${ev.wordCount} 字，文字检查 ${ev.finalScore}/100）`,
         tone: "success",
         chapterLink: Number(ev.chapterNumber),
       };
@@ -109,7 +76,9 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
         label: `⏸ 第 ${ev.chapterNumber} 章${
           ev.kind === "directions"
             ? `想好了 ${ev.count} 个走向，等你挑`
-            : ev.kind === "drafts"
+            : ev.kind === "beats"
+              ? `的细纲写好了（${ev.count} 个情节点），等你确认`
+              : ev.kind === "drafts"
               ? `写好了 ${ev.count} 稿，等你挑`
               : ev.kind === "final"
                 ? "对完账了，等你定稿"
@@ -117,14 +86,9 @@ export function renderEventSummary(ev: Record<string, unknown> & { type: string 
         }`,
         tone: "warn",
       };
-    case "outline_awaiting_approval":
-      return {
-        label: `⏸ 第 ${ev.chapterNumber} 章《${ev.title}》细纲已生成${ev.reason ? `（${String(ev.reason)}）` : ""}，等待导演审阅/微调后起草正文`,
-        tone: "warn",
-      };
     case "chapter_revised":
       return {
-        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已按导演批注完成${ev.mode === "polish" ? "定点精修" : "重写"}（${ev.wordCount} 字，综合 ${ev.finalScore}/100）`,
+        label: `✔ 第 ${ev.chapterNumber} 章《${ev.title}》已按导演批注完成${ev.mode === "polish" ? "定点精修" : "重写"}（${ev.wordCount} 字，文字检查 ${ev.finalScore}/100）`,
         tone: "success",
         chapterLink: Number(ev.chapterNumber),
       };

@@ -2,7 +2,6 @@ import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
-  AutonomyModeSchema,
   CanonicalFactSchema,
   ChapterBeatsSchema,
   CharacterStateSchema,
@@ -31,8 +30,6 @@ import { mergeIncrementalUsage, validateSlug, type ServerRouteContext } from "./
 const RunNovelBodySchema = z.object({
   chapters: z.number().int().min(1).max(200).default(1),
   resume: z.boolean().default(true),
-  outlineOnly: z.boolean().default(false),
-  autonomyMode: AutonomyModeSchema.optional(),
   directorNote: z.string().max(1500).optional(),
   maxBudgetUsd: z.number().positive().max(1000).optional(),
 });
@@ -46,14 +43,15 @@ const AnswerPickBodySchema = z.object({
       note: z.string().max(1500).default(""),
       acceptFarPoints: z.boolean().default(false),
     }),
+    z.object({ kind: z.literal("beats"), beats: ChapterBeatsSchema }),
     z.object({ kind: z.literal("drafts"), index: z.number().int().positive() }),
     z.object({ kind: z.literal("facts"), decisions: z.array(z.enum(["fix", "keep", "ignore"])).min(1) }),
     z.object({ kind: z.literal("final"), body: z.string().min(1).max(120_000) }),
     z.object({ kind: z.literal("recheck"), body: z.string().min(1).max(120_000) }),
-    z.object({ kind: z.literal("back"), to: z.enum(["directions", "drafts"]) }),
+    z.object({ kind: z.literal("back"), to: z.enum(["directions", "beats", "drafts"]) }),
     z.object({
       kind: z.literal("redo"),
-      what: z.enum(["directions", "drafts"]),
+      what: z.enum(["directions", "beats", "drafts"]),
       guidance: z.string().max(1500).optional(),
     }),
   ]),
@@ -80,6 +78,7 @@ const RefineDraftChatBodySchema = z.object({
 
 const PICK_MESSAGES = {
   directions: "想好了几个走向，等你挑",
+  beats: "细纲写好了，等你确认",
   drafts: "写好了几稿，等你挑",
   facts: "有几处和已写的事实对不上，等你决定",
   final: "对完账了，等你定稿",
@@ -126,7 +125,7 @@ const ConsistencyCheckBodySchema = z.object({
 export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): void {
   const { jobs, makeGateway, extendingSlugs } = ctx;
 
-  // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Audits, Volume/Saga Summaries, World Ledger)
+  // 9. Read Memory Ledger (Characters, Foreshadowing, Canonical Facts, Director Notes, Timeline, Volume/Saga Summaries, World Ledger)
   app.get("/api/novels/:slug/memory", async (c) => {
     const slug = c.req.param("slug");
     const repo = ctx.getRepo(slug);
@@ -138,7 +137,6 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       canonicalFacts,
       directorNotes,
       timeline,
-      audits,
       chapterSummaries,
       volumeSummaries,
       sagaSummaries,
@@ -151,7 +149,6 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       repo.readCanonicalFacts(),
       repo.readDirectorNotes(),
       repo.readTimeline(),
-      repo.listAuditReports(),
       repo.readChapterSummaries(),
       repo.readVolumeSummaries(),
       repo.readSagaSummaries(),
@@ -166,7 +163,6 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       canonicalFacts,
       directorNotes,
       timeline,
-      audits,
       chapterSummaries,
       volumeSummaries,
       sagaSummaries,
@@ -687,7 +683,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     });
   });
 
-  // 9d. Read & Edit Chapter L3 Beats (for Outline-Gate human co-creation)
+  // 9d. Read & Edit Chapter L3 Beats (chapter outline editor)
   app.get("/api/novels/:slug/chapters/:num/beats", async (c) => {
     const slug = c.req.param("slug");
     const num = Number.parseInt(c.req.param("num"), 10);
@@ -726,13 +722,6 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
       const repo = ctx.getRepo(slug);
       if (!(await repo.exists())) return c.json({ error: "小说不存在" }, 404);
       const normalized = { ...parsed.data, chapterNumber: num };
-      const existing = await repo.readChapterBeats(num);
-      if (existing && JSON.stringify(existing.beats) !== JSON.stringify(normalized.beats)) {
-        // Notes derived from the old beats would mislead the Writer once a human edits the beats.
-        for (const key of ["propTracks", "unresolvedConflicts"] as const) {
-          if (JSON.stringify(existing[key]) === JSON.stringify(normalized[key])) delete normalized[key];
-        }
-      }
       await repo.writeChapterBeats(normalized);
       await repo.writeTempFile(num, "beats.json", JSON.stringify(normalized, null, 2));
       return c.json({ ok: true, beats: normalized });
@@ -788,7 +777,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
 
     const snapshot = jobs.startJob(
       slug,
-      parsed.data.outlineOnly ? "plan" : "run",
+      "run",
       async ({ signal, forceSignal, emit }) => {
         const gateway = makeGateway(config);
         gateway.setAbortSignal?.(forceSignal);
@@ -796,19 +785,10 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         const summary = await orchestrator.runChapters({
           chapters: parsed.data.chapters,
           resume: parsed.data.resume,
-          outlineOnly: parsed.data.outlineOnly,
-          autonomyMode: parsed.data.autonomyMode,
           directorNote: parsed.data.directorNote,
           onEvent: emit,
           signal,
         });
-        if (summary.pausedAfterOutline && summary.plannedChapter) {
-          return {
-            message: summary.pauseReason
-              ? `第 ${summary.plannedChapter} 章细纲已生成（${summary.pauseReason}），等待审阅确认后起草正文`
-              : `第 ${summary.plannedChapter} 章细纲已生成，等待导演审阅确认后起草正文`,
-          };
-        }
         if (summary.awaitingPick) {
           return { message: `第 ${summary.plannedChapter} 章${PICK_MESSAGES[summary.awaitingPick]}` };
         }
@@ -817,7 +797,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
           message: `完成 ${summary.chaptersCompletedThisRun} 章，总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters}`,
         };
       },
-      parsed.data.outlineOnly ? 1 : parsed.data.chapters,
+      parsed.data.chapters,
     );
 
     return c.json({ job: snapshot }, 202);
@@ -962,7 +942,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
     }
   });
 
-  // 11b. Two-stage co-creation: plan next chapter outline only
+  // 11b. Run the next chapter up to the first choice the author has to make
   app.post("/api/novels/:slug/plan", async (c) => {
     const slug = c.req.param("slug");
     const repo = ctx.getRepo(slug);
@@ -985,8 +965,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         const orchestrator = new StoryOrchestrator(repo, gateway, emit);
         const summary = await orchestrator.runChapters({
           chapters: 1,
-          resume: false,
-          outlineOnly: true,
+          resume: true,
           directorNote,
           onEvent: emit,
           signal,
@@ -994,7 +973,7 @@ export function registerMemoryAndJobRoutes(app: Hono, ctx: ServerRouteContext): 
         return {
           message: summary.awaitingPick
             ? `第 ${summary.plannedChapter} 章${PICK_MESSAGES[summary.awaitingPick]}`
-            : `第 ${summary.plannedChapter ?? summary.lastCompletedChapter + 1} 章细纲已规划完成`,
+            : `总进度 ${summary.totalCompletedChapters}/${config.targetTotalChapters}`,
         };
       },
       1,

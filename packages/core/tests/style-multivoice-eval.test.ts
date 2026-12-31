@@ -243,7 +243,6 @@ describe("Automated Quality Eval Harness", () => {
       currentChapter: 3,
       currentStage: "OUTLINE",
       completedChapters: 2,
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 20000,
         totalCacheHitTokens: 12000,

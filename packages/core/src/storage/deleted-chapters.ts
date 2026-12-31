@@ -38,7 +38,6 @@ const WHOLE = [
 const PER_CHAPTER: Array<[string, RegExp]> = [
   ["logs/reviews", /^ch-(\d+)\.json$/],
   ["logs/diffs", /^ch-(\d+)\.json$/],
-  ["logs/audits", /^audit-ch-(\d+)\.json$/],
   ["state/snapshots", /^ch-(\d+)$/],
   // Last, so an interrupted restore still counts as not restored and can be run again
   ["chapters", /^ch-(\d+)\.md$/],

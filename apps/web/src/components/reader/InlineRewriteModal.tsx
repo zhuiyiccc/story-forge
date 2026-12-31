@@ -234,7 +234,7 @@ export function InlineRewriteModal({
           {generating && (
             <div className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50/60 py-8 text-xs font-medium text-amber-900">
               <Loader2 className="h-4 w-4 animate-spin text-amber-600" />
-              LineEditor 正在结合前后文与角色声线局部精修…
+              AI 正在结合前后文与角色声线局部精修…
             </div>
           )}
 

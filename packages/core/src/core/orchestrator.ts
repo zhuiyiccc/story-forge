@@ -17,7 +17,7 @@ import { planChapterFrame } from "../agents/frame-planner.js";
 import { buildDynamicRollingBanlist } from "../quality/banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "../quality/default-cliches.js";
 import { lintChapter } from "../quality/style-linter.js";
-import { countChineseWords, extractEntityWhitelist } from "../quality/text-utils.js";
+import { extractEntityWhitelist } from "../quality/text-utils.js";
 import { formatClosingModeDirective, resolveVolumeClosingContext } from "./closing-mode.js";
 import { classifyChapterTier } from "./chapter-tier.js";
 import { resolveActiveDirectorNotes } from "./director-notes.js";
@@ -34,14 +34,9 @@ import {
 import { applyLedgerDeltas } from "./numeric-ledger.js";
 import {
   STAGE_ORDER,
-  computeCompositeScore,
-  evaluateLineEditorGuard,
-  resolveEffectiveMaxExpandRatio,
   syncRunStateUsageOnly,
   type ExtendNovelOptions,
   type ExtendNovelResult,
-  type LineEditorGuardInput,
-  type LineEditorGuardResult,
   type ResyncChapterStateResult,
   type ReviseCommittedChapterOptions,
   type ReviseCommittedChapterResult,
@@ -61,23 +56,17 @@ import {
   type IngestExistingChaptersOptions,
   type IngestExistingChaptersResult,
 } from "./orchestrator/ingest-service.js";
+import { clearBeatsRedo, isBeatsConfirmed, readBeatsRedo, reopenBeats, saveBeats } from "./orchestrator/beats-stage.js";
 import { clearSavedDrafts, runDraftPickStage } from "./orchestrator/draft-pick-stage.js";
 import { runDirectionStage } from "./orchestrator/direction-stage.js";
 import { readFactState, runFactStage } from "./orchestrator/fact-stage.js";
-import { shouldRunPolishLintCleanup } from "./orchestrator/polish-stage.js";
 import { runExtractAndCommitStage } from "./orchestrator/commit-stage.js";
 
 export {
-  computeCompositeScore,
-  evaluateLineEditorGuard,
-  resolveEffectiveMaxExpandRatio,
-  shouldRunPolishLintCleanup,
   type ExtendNovelOptions,
   type ExtendNovelResult,
   type IngestExistingChaptersOptions,
   type IngestExistingChaptersResult,
-  type LineEditorGuardInput,
-  type LineEditorGuardResult,
   type ResyncChapterStateResult,
   type ReviseCommittedChapterOptions,
   type ReviseCommittedChapterResult,
@@ -163,7 +152,6 @@ export class StoryOrchestrator {
       currentChapter: 1,
       currentStage: "OUTLINE",
       completedChapters: 0,
-      rewriteAttempt: 0,
       usage: this.gateway.getUsage(),
       updatedAt: new Date().toISOString(),
     });
@@ -182,13 +170,11 @@ export class StoryOrchestrator {
     chapterNumber: number,
     stage: RunStage,
     completedChapters: number,
-    rewriteAttempt = 0,
   ): Promise<void> {
     const state: RunState = {
       currentChapter: chapterNumber,
       currentStage: stage,
       completedChapters,
-      rewriteAttempt,
       usage: this.gateway.getUsage(),
       updatedAt: new Date().toISOString(),
     };
@@ -345,7 +331,7 @@ export class StoryOrchestrator {
     const styleGuide = await this.repo.readStyleGuide();
     const styleReference = await this.repo.readStyleReference();
     const bookOutline = await this.repo.readBookOutline();
-    // Legacy chapter sketches on disk no longer steer the step-by-step workflow.
+    // The volume goal and the author's picks steer a chapter; the sketches in the volume file do not.
     const far = bookOutline.volumes.find((v) => v.volumeNumber === volumeNumber);
     volumeOutline = {
       ...volumeOutline,
@@ -414,7 +400,7 @@ export class StoryOrchestrator {
         : undefined;
     const pinnedRecentSummaries = selectSummariesWithPins(allSummaries, contextPin, 6);
 
-    // 1. OUTLINE stage: propose directions -> wait for author pick -> plan chapter frame
+    // 1. OUTLINE stage: propose directions -> author picks -> chapter outline -> author confirms
     let beats: ChapterBeats;
     const existingBeats = await this.repo.readChapterBeats(chapterNumber);
     if (existingBeats && minStageOrder > STAGE_ORDER.OUTLINE) {
@@ -442,7 +428,6 @@ export class StoryOrchestrator {
           previousChapterTail,
           worldLedger: effectiveWorldLedger,
           worldBible: contextPin.includeWorldBible ? worldBible : undefined,
-          narrativeMode: config.style.narrativeMode,
           closingContext,
           directorDirectivesText,
           reviewFarPoints: atReviewPoint,
@@ -465,19 +450,30 @@ export class StoryOrchestrator {
         worldLedger: effectiveWorldLedger,
         closingContext,
         directorDirectivesText,
+        redo: await readBeatsRedo(this.repo, chapterNumber),
       });
       if (reasoning) {
         await this.repo.writeReasoningLog(`outliner-ch-${chapterNumber}`, reasoning);
       }
       beats = ChapterBeatsSchema.parse(generatedBeats);
-      await this.repo.writeChapterBeats(beats);
-      await this.repo.writeTempFile(chapterNumber, "beats.json", JSON.stringify(beats, null, 2));
+      await reopenBeats(this.repo, chapterNumber);
+      await saveBeats(this.repo, beats);
+      await clearBeatsRedo(this.repo, chapterNumber);
+      await this.persistStage(chapterNumber, "DRAFT", completedChapters);
       this.emit({
         type: "stage_completed",
         chapterNumber,
         stage: "OUTLINE",
         detail: `《${beats.title}》(${beats.beats.length} beats, ${beats.openingType}→${beats.endingType}, emo=${beats.emotionalBeat}${closingContext.mode !== "normal" ? `, ${closingContext.mode}` : ""})`,
       });
+    }
+
+    if (
+      minStageOrder <= STAGE_ORDER.DRAFT &&
+      !(await isBeatsConfirmed(this.repo, chapterNumber))
+    ) {
+      this.emit({ type: "awaiting_pick", chapterNumber, kind: "beats", count: beats.beats.length });
+      return { awaitingPick: "beats" };
     }
 
     const chapterTier = classifyChapterTier({
@@ -517,8 +513,7 @@ export class StoryOrchestrator {
       ch: number,
       st: RunStage,
       comp: number,
-      att = 0,
-    ) => this.persistStage(ch, st, comp, att);
+    ) => this.persistStage(ch, st, comp);
 
     const lockedSpoilersForChapter = extractLockedFutureSpoilerTerms({
       bookOutline,
@@ -529,7 +524,7 @@ export class StoryOrchestrator {
       directorDirectivesText,
     });
 
-    // 2. DRAFT PICK -> FACT CHECK -> FINAL AUTHOR CONFIRM -> COMMIT
+    // 2. DRAFTS -> AUTHOR PICK -> FACT CHECK -> FINAL AUTHOR CONFIRM -> COMMIT
     if (minStageOrder < STAGE_ORDER.EXTRACT) {
       await this.persistStage(chapterNumber, "DRAFT", completedChapters);
     }
@@ -609,15 +604,9 @@ export class StoryOrchestrator {
       timeline,
       worldLedger,
       closingContext,
-      shouldAudit: false,
       directorNotes,
       appliedChapterNoteIds,
-      attemptsUsed: 1,
       lintReport: picked.lint,
-      criticReview: picked.review,
-      lineEditorApplied: false,
-      lineEditorDecision: "skipped_off",
-      wordCountBeforePolish: countChineseWords(checked.body),
       chapterWarnings: [
         ...picked.notes.map((n) => `第 ${chapterNumber} 章选中的稿子：${n}`),
         ...checked.warnings,
@@ -651,7 +640,7 @@ export class StoryOrchestrator {
 
   /**
    * Revises an already committed chapter with explicit human director feedback,
-   * either via targeted LineEditor polish ("polish") or Writer rewrite + Critic check ("rewrite").
+   * either as paragraph-level edits ("polish") or a full rewrite along the same outline ("rewrite").
    */
   async reviseCommittedChapter(
     options: ReviseCommittedChapterOptions,

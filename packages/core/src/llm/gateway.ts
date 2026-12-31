@@ -133,6 +133,13 @@ const DEFAULT_REMOTE_PRICING_PER_1M = {
   output: 1.5,
 };
 
+/** Peak rates: a provider has one price in the config, which would undercount this model about 4x. */
+const DEEPSEEK_V4_PRO_PRICING_PER_1M = {
+  inputCacheHit: 0.044,
+  inputCacheMiss: 1.32,
+  output: 3.96,
+};
+
 function isLocalProviderBaseUrl(baseURL: string): boolean {
   try {
     const u = new URL(baseURL);
@@ -540,8 +547,10 @@ export class OpenAICompatibleGateway implements LLMGateway {
     providerOverride?: ProviderConfig,
   ): number {
     const providerCfg = providerOverride ?? this.config.providers[route.provider];
+    const isDeepSeekPro =
+      route.model === "deepseek-v4-pro" && !!providerCfg?.baseURL.includes("api.deepseek.com");
     const pricing =
-      providerCfg?.pricingPer1M ??
+      (isDeepSeekPro ? DEEPSEEK_V4_PRO_PRICING_PER_1M : providerCfg?.pricingPer1M) ??
       (providerCfg && isLocalProviderBaseUrl(providerCfg.baseURL)
         ? undefined
         : DEFAULT_REMOTE_PRICING_PER_1M);

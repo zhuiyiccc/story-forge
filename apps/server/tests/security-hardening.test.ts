@@ -73,7 +73,6 @@ async function seedMinimalNovel(rootDir: string, slug: string): Promise<void> {
     completedChapters: 1,
     currentChapter: 2,
     currentStage: "OUTLINE",
-    rewriteAttempt: 0,
     usage: {
       totalPromptTokens: 0,
       totalCacheHitTokens: 0,

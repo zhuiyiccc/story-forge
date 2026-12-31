@@ -95,7 +95,7 @@ export function registerChatRoutes(app: Hono, ctx: ServerRouteContext): void {
       if (!p.hasKey && !p.isLocal) continue;
       const models = p.suggestedModels?.length ? p.suggestedModels.slice(0, 4) : [];
       for (const modelId of models) {
-        const isThinking = /reasoner|r1|thinking|o1|o3|o4/i.test(modelId);
+        const isThinking = /reasoner|v4-pro|r1|thinking|o1|o3|o4/i.test(modelId);
         addOption({
           id: `provider:${p.id}:${modelId}`,
           label: `${p.label} · ${modelId}`,

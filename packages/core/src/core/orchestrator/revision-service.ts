@@ -1,15 +1,15 @@
 import type {
   ChapterBeats,
-  CriticReview,
+  ChapterSummary,
+  CharacterState,
   EngineEvent,
   NovelConfig,
   VolumeOutline,
 } from "../../schemas/index.js";
 import type { LLMGateway } from "../../llm/gateway.js";
 import type { NovelRepository } from "../../storage/novel-repository.js";
-import { reviseChapter } from "../../agents/writer.js";
-import { reviewChapter } from "../../agents/critic.js";
-import { polishChapter } from "../../agents/line-editor.js";
+import { buildCandidateMessages, cleanChapterOutput } from "../../agents/candidate-writer.js";
+import { refineDraftWithChat } from "../../agents/draft-refiner.js";
 import { extractChapterStateDiff } from "../../agents/archivist.js";
 import { buildDynamicRollingBanlist } from "../../quality/banlist-tracker.js";
 import { DEFAULT_TIER1_CLICHES } from "../../quality/default-cliches.js";
@@ -18,10 +18,8 @@ import { countChineseWords, extractEntityWhitelist } from "../../quality/text-ut
 import { mergeChapterStateDiff } from "../state-merger.js";
 import { applyLedgerDeltas } from "../numeric-ledger.js";
 import { classifyChapterTier, resolveWriterRouteForChapter } from "../chapter-tier.js";
-import { resolveVolumeClosingContext } from "../closing-mode.js";
+import { formatClosingModeDirective, resolveVolumeClosingContext } from "../closing-mode.js";
 import {
-  buildResolvedSearchKeywords,
-  computeCompositeScore,
   syncRunStateUsageOnly,
   type ResyncChapterStateResult,
   type ReviseCommittedChapterOptions,
@@ -33,6 +31,45 @@ export interface RevisionServiceDeps {
   gateway: LLMGateway;
   emit: (event: EngineEvent) => void;
   ensureVolumeOutline: (config: NovelConfig, volumeNumber: number) => Promise<VolumeOutline>;
+}
+
+/** Imported chapters have no outline on file; what they are known to contain stands in for it. */
+function beatsFromSummary(
+  config: NovelConfig,
+  chapterNumber: number,
+  volumeNumber: number,
+  characters: CharacterState[],
+  summary?: ChapterSummary,
+): ChapterBeats {
+  const pov = characters[0]?.name ?? "主角";
+  const events = [...(summary?.keyEvents ?? []), "沿用原稿的情节", "沿用原稿的结尾"].slice(
+    0,
+    Math.max(2, Math.min(6, summary?.keyEvents.length ?? 0)),
+  );
+  return {
+    chapterNumber,
+    volumeNumber,
+    title: summary?.title ?? `第${chapterNumber}章`,
+    povCharacter: pov,
+    openingType: summary?.openingType ?? "detail",
+    endingType: summary?.endingType ?? "reveal",
+    emotionalBeat: summary?.emotionalBeat ?? "buildup",
+    conflictPattern: summary?.conflictPattern ?? "推进",
+    forbiddenClosingMotifs: [],
+    featuredCharacters: characters.length > 0 ? characters.slice(0, 4).map((c) => c.id) : [pov],
+    beats: events.map((action, i) => ({
+      order: i + 1,
+      sceneLocation: "按原稿",
+      characters: [pov],
+      action,
+      delta: "按原稿",
+    })),
+    doNotRecap: [],
+    secretsDoNotRevealYet: [],
+    foreshadowingToPlant: [],
+    foreshadowingToAdvanceOrResolve: [],
+    targetWordRange: [config.style.targetWords.min, config.style.targetWords.max],
+  };
 }
 
 /**
@@ -66,28 +103,9 @@ export async function executeResyncChapterState(
   const summaries = await repo.readChapterSummaries();
   const existingSummary = summaries.find((s) => s.chapterNumber === chapterNumber);
   const existingBeats = await repo.readChapterBeats(chapterNumber);
-  const beats: ChapterBeats = existingBeats ?? {
-    chapterNumber,
-    volumeNumber,
-    title: existingSummary?.title ?? `第${chapterNumber}章`,
-    povCharacter: "主角",
-    openingType: existingSummary?.openingType ?? "detail",
-    endingType: existingSummary?.endingType ?? "reveal",
-    emotionalBeat: existingSummary?.emotionalBeat ?? "buildup",
-    conflictPattern: existingSummary?.conflictPattern ?? "推进",
-    forbiddenClosingMotifs: [],
-    featuredCharacters: (await repo.readCharacters()).slice(0, 4).map((c) => c.id),
-    beats: [
-      { order: 1, sceneLocation: "现场", characters: ["主角"], action: "推进主线", delta: "完成本章剧情推进" },
-      { order: 2, sceneLocation: "现场", characters: ["主角"], action: "冲突交锋", delta: "局势产生新变化" },
-      { order: 3, sceneLocation: "现场", characters: ["主角"], action: "章末落点", delta: "留下后续悬念或结果" },
-    ],
-    doNotRecap: ["无"],
-    secretsDoNotRevealYet: [],
-    foreshadowingToPlant: [],
-    foreshadowingToAdvanceOrResolve: [],
-    targetWordRange: [config.style.targetWords.min, config.style.targetWords.max],
-  };
+  const beats =
+    existingBeats ??
+    beatsFromSummary(config, chapterNumber, volumeNumber, await repo.readCharacters(), existingSummary);
 
   const isLatestChapter = chapterNumber === runState.completedChapters;
   const prevSnapshot = isLatestChapter
@@ -217,7 +235,8 @@ export async function executeResyncChapterState(
 
 /**
  * Revises an already committed chapter with explicit human director feedback,
- * either via targeted LineEditor polish ("polish") or Writer rewrite + Critic check ("rewrite").
+ * with the same two steps the step-by-step flow uses: paragraph edits as in the final-draft chat
+ * ("polish"), or a new draft along the chapter's outline ("rewrite").
  */
 export async function executeReviseCommittedChapter(
   deps: RevisionServiceDeps,
@@ -241,41 +260,18 @@ export async function executeReviseCommittedChapter(
   const styleGuide = await repo.readStyleGuide();
   const styleReference = await repo.readStyleReference();
   const bookOutline = await repo.readBookOutline();
-  const volumeSummaries = await repo.readVolumeSummaries();
-  const sagaSummaries = await repo.readSagaSummaries();
   const prevSnapshot = await repo.readSnapshotState(chapterNumber - 1);
   const worldLedger = prevSnapshot?.worldLedger ?? (await repo.readWorldLedger());
   const characters = prevSnapshot?.characters ?? (await repo.readCharacters());
   const foreshadowing = prevSnapshot?.foreshadowing ?? (await repo.readForeshadowing());
   const canonicalFacts = prevSnapshot?.canonicalFacts ?? (await repo.readCanonicalFacts());
-  const timeline = prevSnapshot?.timeline ?? (await repo.readTimeline());
   const fullSummaries = await repo.readChapterSummaries();
   const allSummaries = fullSummaries.filter((s) => s.chapterNumber < chapterNumber);
   const existingReview = await repo.readReviewLog(chapterNumber);
   const existingSummary = fullSummaries.find((s) => s.chapterNumber === chapterNumber);
   const existingBeats = await repo.readChapterBeats(chapterNumber);
-  const beats: ChapterBeats = existingBeats ?? {
-    chapterNumber,
-    volumeNumber,
-    title: existingSummary?.title ?? `第${chapterNumber}章`,
-    povCharacter: characters[0]?.name ?? "主角",
-    openingType: existingSummary?.openingType ?? "detail",
-    endingType: existingSummary?.endingType ?? "reveal",
-    emotionalBeat: existingSummary?.emotionalBeat ?? "buildup",
-    conflictPattern: existingSummary?.conflictPattern ?? "推进",
-    forbiddenClosingMotifs: [],
-    featuredCharacters: characters.slice(0, 4).map((c) => c.id),
-    beats: [
-      { order: 1, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "推进主线", delta: "落实本章核心剧情" },
-      { order: 2, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "冲突推进", delta: "产生局势变化" },
-      { order: 3, sceneLocation: "现场", characters: [characters[0]?.name ?? "主角"], action: "章末收束", delta: "形成本章落点" },
-    ],
-    doNotRecap: ["无"],
-    secretsDoNotRevealYet: [],
-    foreshadowingToPlant: [],
-    foreshadowingToAdvanceOrResolve: [],
-    targetWordRange: [config.style.targetWords.min, config.style.targetWords.max],
-  };
+  const beats =
+    existingBeats ?? beatsFromSummary(config, chapterNumber, volumeNumber, characters, existingSummary);
 
   const closingContext = resolveVolumeClosingContext({
     config,
@@ -337,124 +333,69 @@ export async function executeReviseCommittedChapter(
 
   const existingWordCount = countChineseWords(existingBody);
   let updatedBody = existingBody;
-  let updatedCritic: CriticReview | undefined = existingReview?.criticReview;
 
   try {
     if (mode === "polish") {
-      emit({ type: "stage_started", chapterNumber, stage: "POLISH" });
-      const baseCritic: CriticReview = existingReview?.criticReview ?? {
-        pass: true,
-        scoreBasis: "fallback",
-        overallScore: 85,
-        naturalnessScore: 85,
-        continuityErrors: [],
-        oocIssues: [],
-        bloatIssues: [],
-        naturalnessIssues: [],
-        engagementIssues: [],
-        beatCoverage: { coveredCount: beats.beats.length, missingBeats: [] },
-        revisionInstructions: "",
-      };
-      let polishStreamChars = 0;
-      emit({
-        type: "text_stream_start",
+      emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
+      const refined = await refineDraftWithChat({
+        gateway,
         chapterNumber,
-        stage: "POLISH",
-        label: `第 ${chapterNumber} 章《${beats.title}》导演定点精修中`,
+        chapterTitle: beats.title,
+        genre: config.genre,
+        pov: config.style.pov,
+        narrativeMode: config.style.narrativeMode,
+        worldBible,
+        styleGuide,
+        styleReference,
+        beats,
+        characters,
+        recentSummaries: allSummaries,
+        worldLedger,
+        body: existingBody,
+        messages: [{ role: "user", content: instruction }],
       });
-      try {
-        const polished = await polishChapter({
-          gateway,
-          beats,
-          characters,
-          draftBody: existingBody,
-          lintReport: preLint,
-          criticReview: baseCritic,
-          rollingBanlist,
-          narrativeMode: config.style.narrativeMode,
-          styleReference,
-          worldLedger,
-          directorInstruction: instruction,
-          onStreamDelta: (delta, accumulated) => {
-            polishStreamChars = accumulated.length;
-            emit({
-              type: "text_stream_delta",
-              chapterNumber,
-              stage: "POLISH",
-              delta,
-              accumulatedChars: accumulated.length,
-            });
-          },
-        });
-        updatedBody = polished.body;
-      } finally {
-        emit({
-          type: "text_stream_end",
-          chapterNumber,
-          stage: "POLISH",
-          totalChars: polishStreamChars,
-        });
+      if (refined.hunks.length === 0) {
+        throw new Error(`第 ${chapterNumber} 章没有改动，AI 的答复：${refined.reply}`);
       }
+      updatedBody = refined.previewBody;
     } else {
       emit({ type: "stage_started", chapterNumber, stage: "DRAFT" });
-      const relevantFs = foreshadowing.filter(
-        (f) =>
-          (f.status === "open" || f.status === "hinted") &&
-          (f.targetResolveVolume === undefined || f.targetResolveVolume <= volumeNumber),
-      );
-      const reviseKeywords = buildResolvedSearchKeywords({
-        featuredCharRefs: beats.featuredCharacters,
-        rawTerms: beats.beats.map((b) => b.sceneLocation),
-        characters,
-        foreshadowing,
-      });
-      const historyHits =
-        chapterNumber > 6
-          ? await repo.searchHistory(reviseKeywords, chapterNumber - 6, 3)
-          : [];
-      const chapterTier = classifyChapterTier({
-        chapterNumber,
-        volumeOutline,
-        closingContext,
-        beats,
-      });
-      const writerRoute = resolveWriterRouteForChapter(config, chapterTier.tier);
-      let rewriteStreamChars = 0;
+      const { tier } = classifyChapterTier({ chapterNumber, volumeOutline, closingContext, beats });
+      const { routeOverride } = resolveWriterRouteForChapter(config, tier);
+      let streamedChars = 0;
       emit({
         type: "text_stream_start",
         chapterNumber,
         stage: "DRAFT",
-        label: `第 ${chapterNumber} 章《${beats.title}》导演批注重写中`,
+        label: `第 ${chapterNumber} 章《${beats.title}》按批注重写中`,
       });
       try {
-        const revised = await reviseChapter({
-          gateway,
-          worldBible,
-          styleGuide,
-          styleReference,
-          bookOutline,
-          volumeOutline,
-          volumeSummaries,
-          sagaSummaries,
-          worldLedger,
-          beats,
-          timeline,
-          characters,
-          relevantForeshadowing: relevantFs,
-          canonicalFacts,
-          recentSummaries: allSummaries.slice(-6),
-          previousChapterTail,
-          historyHits,
-          rollingBanlist,
-          previousDraft: existingBody,
-          lintReport: preLint,
-          criticReview: existingReview?.criticReview,
-          narrativeMode: config.style.narrativeMode,
-          closingContext,
-          customRevisionFeedback: instruction,
-          routeOverride: writerRoute.routeOverride,
-          onStreamDelta: (delta, accumulated) => {
-            rewriteStreamChars = accumulated.length;
+        const result = await gateway.complete({
+          role: "writer",
+          messages: buildCandidateMessages(
+            {
+              beats,
+              worldBible,
+              bookOutline,
+              characters,
+              recentSummaries: allSummaries,
+              previousChapterTail,
+              worldLedger,
+              styleGuide,
+              styleReference,
+              narrativeMode: config.style.narrativeMode,
+              pov: config.style.pov,
+              closingDirective: formatClosingModeDirective(closingContext, "writer"),
+              rewriteGuidance: instruction,
+              previousDraft: existingBody,
+            },
+            0,
+          ),
+          label: `writer:revise:ch-${chapterNumber}`,
+          ...(routeOverride ? { routeOverride } : {}),
+          stream: true,
+          onDelta: (delta, accumulated) => {
+            streamedChars = accumulated.length;
             emit({
               type: "text_stream_delta",
               chapterNumber,
@@ -464,55 +405,13 @@ export async function executeReviseCommittedChapter(
             });
           },
         });
-        updatedBody = revised.body;
+        if (result.finishReason === "length") {
+          throw new Error(`第 ${chapterNumber} 章重写稿达到输出上限，结尾不完整，已保留原稿。`);
+        }
+        updatedBody = cleanChapterOutput(result.content);
       } finally {
-        emit({
-          type: "text_stream_end",
-          chapterNumber,
-          stage: "DRAFT",
-          totalChars: rewriteStreamChars,
-        });
+        emit({ type: "text_stream_end", chapterNumber, stage: "DRAFT", totalChars: streamedChars });
       }
-
-      const draftLint = lintChapter({
-        body: updatedBody,
-        styleConfig: config.style,
-        beatCount: beats.beats.length,
-        beatWeights,
-        whitelistEntities: whitelist,
-        rollingBanlist,
-        recentChapters: recentChapterObjs,
-        recentChapterEndings,
-        ledgerBeforeResources,
-        ledgerAfterResources,
-      });
-      emit({ type: "stage_started", chapterNumber, stage: "CRITIC" });
-      const reviewed = await reviewChapter({
-        gateway,
-        worldBible,
-        styleGuide,
-        styleReference,
-        bookOutline,
-        volumeOutline,
-        volumeSummaries,
-        sagaSummaries,
-        worldLedger,
-        beats,
-        timeline,
-        characters,
-        relevantForeshadowing: relevantFs,
-        canonicalFacts,
-        recentSummaries: allSummaries.slice(-6),
-        previousChapterTail,
-        historyHits,
-        draftBody: updatedBody,
-        lintReport: draftLint,
-        narrativeMode: config.style.narrativeMode,
-        closingContext,
-        directorDirectivesText: instruction,
-      });
-      updatedCritic = reviewed.review;
-      emit({ type: "critic_completed", chapterNumber, review: updatedCritic });
     }
   } finally {
     await syncRunStateUsageOnly(repo, gateway);
@@ -547,8 +446,6 @@ export async function executeReviseCommittedChapter(
     );
   }
 
-  const finalScore = computeCompositeScore(postLint, updatedCritic);
-
   await repo.writeChapterText(chapterNumber, beats.title, updatedBody);
   await repo.writeChapterDiff({
     chapterNumber,
@@ -561,26 +458,18 @@ export async function executeReviseCommittedChapter(
     recordedAt: new Date().toISOString(),
   });
 
-  if (updatedCritic) {
-    await repo.writeReviewLog({
-      chapterNumber,
-      title: beats.title,
-      attempts: (existingReview?.attempts ?? 1) + 1,
-      prePolishLint: preLint,
-      criticReview: updatedCritic,
-      lineEditorApplied: mode === "polish",
-      lineEditorDecision: mode === "polish" ? "applied" : "skipped_clean",
-      postPolishLint: postLint,
-      wordCountBeforePolish: countChineseWords(existingBody),
-      wordCountAfterPolish: finalWordCount,
-      finalScore,
-      warnings:
-        postLint.verdict === "HARD_FAIL"
-          ? [`第 ${chapterNumber} 章返工后 Linter 仍偏低（${postLint.score}/100）`]
-          : [],
-      recordedAt: new Date().toISOString(),
-    });
-  }
+  await repo.writeReviewLog({
+    chapterNumber,
+    title: beats.title,
+    attempts: (existingReview?.attempts ?? 1) + 1,
+    lint: postLint,
+    ...(existingReview?.draftPick ? { draftPick: existingReview.draftPick } : {}),
+    warnings:
+      postLint.verdict === "HARD_FAIL"
+        ? [`第 ${chapterNumber} 章返工后 Linter 仍偏低（${postLint.score}/100）`]
+        : [],
+    recordedAt: new Date().toISOString(),
+  });
 
   await repo.writeRunState({
     ...runState,
@@ -608,7 +497,7 @@ export async function executeReviseCommittedChapter(
     title: beats.title,
     mode,
     wordCount: finalWordCount,
-    finalScore,
+    finalScore: postLint.score,
   });
 
   return {
@@ -616,9 +505,8 @@ export async function executeReviseCommittedChapter(
     title: beats.title,
     mode,
     wordCount: finalWordCount,
-    finalScore,
+    finalScore: postLint.score,
     lintReport: postLint,
-    criticReview: updatedCritic,
     resynced: shouldResync,
   };
 }

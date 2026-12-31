@@ -3,18 +3,12 @@ import {
   NovelConfigSchema,
   classifyChapterTier,
   createDefaultNovelConfig,
-  generateChapterBeats,
   resolveWriterRouteForChapter,
-  shouldRunOutlinerBakeoff,
   type BookOutline,
   type CharacterState,
-  type LLMCallRequest,
-  type LLMCallResult,
-  type LLMGateway,
   type TimelineState,
   type VolumeOutline,
 } from "../src/index.js";
-import { draftChapter } from "../src/agents/writer.js";
 
 function makeFixtures() {
   const bookOutline: BookOutline = {
@@ -124,11 +118,6 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
     });
     expect(ch20.tier).toBe("key");
     expect(ch20.reasons.some((r) => r.includes("高潮收官"))).toBe(true);
-
-    expect(shouldRunOutlinerBakeoff("off", "key")).toBe(false);
-    expect(shouldRunOutlinerBakeoff("key_chapters", "key")).toBe(true);
-    expect(shouldRunOutlinerBakeoff("key_chapters", "standard")).toBe(false);
-    expect(shouldRunOutlinerBakeoff("always", "standard")).toBe(true);
   });
 
   it("resolves key-chapter Writer routing safely across explicit_route, auto_pro, and off modes", () => {
@@ -144,7 +133,6 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
 
     // Legacy config without explicit craft block still parses cleanly with safe defaults
     const reparsed = NovelConfigSchema.parse(baseCfg);
-    expect(reparsed.style.craft.outlinerBakeoff).toBe("key_chapters");
     expect(reparsed.style.craft.keyChapterWriterUpgrade).toBe("explicit_route");
 
     // Default explicit_route without writerKeyChapter -> does NOT silently upgrade budget
@@ -198,276 +186,5 @@ describe("Narrative Craft Phase 3: Chapter Tiering, Outliner Bake-Off & Key-Chap
       },
     };
     expect(resolveWriterRouteForChapter(withOff, "key").upgraded).toBe(false);
-  });
-
-  it("runs two-angle Outliner bake-off on key chapters, injects winning angle, skips standard chapters, and falls back gracefully on bake-off failure", async () => {
-    const fx = makeFixtures();
-    const cfg = createDefaultNovelConfig({
-      slug: "bakeoff-test",
-      title: "潮汐迷航",
-      genre: "悬疑冒险",
-      premise: fx.bookOutline.premise,
-    });
-
-    const validBeatsJson = (ch: number) =>
-      JSON.stringify({
-        chapterNumber: ch,
-        volumeNumber: 1,
-        title: `第${ch}章`,
-        povCharacter: "林深",
-        openingType: "action",
-        endingType: "reveal",
-        emotionalBeat: "buildup",
-        conflictPattern: "正面试探",
-        featuredCharacters: ["char_lin"],
-        beats: [
-          {
-            order: 1,
-            weight: "brief",
-            sceneLocation: "旧船坞",
-            characters: ["林深"],
-            action: "截住陌生来客",
-            delta: "逼对方亮明来意",
-          },
-          {
-            order: 2,
-            weight: "spotlight",
-            sceneLocation: "旧船坞",
-            characters: ["林深"],
-            action: "拆穿破损海图背后的陷阱",
-            delta: "拿到真实潮汐坐标",
-          },
-        ],
-        doNotRecap: [],
-        secretsDoNotRevealYet: [],
-        foreshadowingToPlant: [],
-        foreshadowingToAdvanceOrResolve: [],
-        targetWordRange: [2000, 3200],
-      });
-
-    // 1. Key chapter (ch 1) runs bake-off and injects winning option B into final Outliner prompt
-    const labelsRun: string[] = [];
-    let finalOutlinerPrompt = "";
-    const bakeoffGateway: LLMGateway = {
-      complete: async (req: LLMCallRequest): Promise<LLMCallResult> => {
-        const label = req.label ?? req.role;
-        labelsRun.push(label);
-        if (label.startsWith("outliner:bakeoff:")) {
-          return {
-            content: JSON.stringify({
-              options: [
-                {
-                  angleName: "常规盘问",
-                  coreHook: "直接搜身盘问来客",
-                  spotlightIdea: "船坞口简单对峙",
-                  emotionalShift: "警惕到平静",
-                  endingHookIdea: "来客逃走",
-                  strengthsAndRisks: "稳妥但套路常见",
-                },
-                {
-                  angleName: "借图设局反客为主",
-                  coreHook: "来客以为自己占上风，却不知林深一眼看出海图少了一段暗礁线",
-                  spotlightIdea: "林深不动声色故意报出假潮汐时辰，反把对方底牌炸出来",
-                  emotionalShift: "隐忍防备 → 锋利反制 → 骤见旧物标记的震动",
-                  endingHookIdea: "翻开海图夹层竟露出失踪大副的私章",
-                  strengthsAndRisks: "反差强、记忆点足、追读拉力明显更高",
-                },
-              ],
-              selectedIndex: 1,
-              selectionReason: "方案B人物博弈更有锋芒，焦点戏记忆点与章末反转都远强于常规盘问。",
-            }),
-            model: "mock-chat",
-            promptTokens: 300,
-            completionTokens: 200,
-            cacheHitTokens: 250,
-            cacheMissTokens: 50,
-            costUsd: 0.0003,
-            latencyMs: 5,
-          };
-        }
-        if (!label.startsWith("outline-check:")) {
-          finalOutlinerPrompt = req.messages.map((m) => m.content).join("\n");
-        }
-        return {
-          content: label.startsWith("outline-check:") ? '{"conflicts":[]}' : validBeatsJson(1),
-          model: "mock-chat",
-          promptTokens: 400,
-          completionTokens: 300,
-          cacheHitTokens: 300,
-          cacheMissTokens: 100,
-          costUsd: 0.0004,
-          latencyMs: 5,
-        };
-      },
-      getUsage: () => ({
-        totalPromptTokens: 700,
-        totalCacheHitTokens: 550,
-        totalCompletionTokens: 500,
-        estimatedCostUsd: 0.0007,
-      }),
-      loadUsage: () => {},
-      setEventListener: () => {},
-    };
-
-    const keyRes = await generateChapterBeats({
-      gateway: bakeoffGateway,
-      config: cfg,
-      worldBible: "# 世界观\n雾海孤港。",
-      styleGuide: "# 文风\n干脆有张力。",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      chapterNumber: 1,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      foreshadowing: [],
-      recentSummaries: [],
-    });
-
-    expect(labelsRun).toEqual(["outliner:bakeoff:ch-1", "outliner:ch-1", "outline-check:ch-1"]);
-    expect(keyRes.bakeoff?.selectedIndex).toBe(1);
-    expect(finalOutlinerPrompt).toContain("借图设局反客为主");
-    expect(finalOutlinerPrompt).toContain("失踪大副的私章");
-
-    // 2. Standard chapter (ch 7) under default `key_chapters` skips bake-off completely
-    labelsRun.length = 0;
-    const stdRes = await generateChapterBeats({
-      gateway: bakeoffGateway,
-      config: cfg,
-      worldBible: "# 世界观\n雾海孤港。",
-      styleGuide: "# 文风\n干脆有张力。",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      chapterNumber: 7,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      foreshadowing: [],
-      recentSummaries: [],
-    });
-    expect(labelsRun).toEqual(["outliner:ch-7", "outline-check:ch-7"]);
-    expect(stdRes.bakeoff).toBeUndefined();
-
-    // 3. Failed bake-off falls back cleanly without blocking chapter beats generation
-    const fallbackGateway: LLMGateway = {
-      ...bakeoffGateway,
-      complete: async (req: LLMCallRequest): Promise<LLMCallResult> => {
-        if ((req.label ?? "").startsWith("outliner:bakeoff:")) {
-          return {
-            content: "not-valid-json",
-            model: "mock-chat",
-            promptTokens: 100,
-            completionTokens: 10,
-            cacheHitTokens: 0,
-            cacheMissTokens: 100,
-            costUsd: 0.0001,
-            latencyMs: 2,
-          };
-        }
-        return {
-          content: validBeatsJson(1),
-          model: "mock-chat",
-          promptTokens: 400,
-          completionTokens: 300,
-          cacheHitTokens: 0,
-          cacheMissTokens: 400,
-          costUsd: 0.0004,
-          latencyMs: 5,
-        };
-      },
-    };
-    const fallbackRes = await generateChapterBeats({
-      gateway: fallbackGateway,
-      config: cfg,
-      worldBible: "# 世界观\n雾海孤港。",
-      styleGuide: "# 文风\n干脆有张力。",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      chapterNumber: 1,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      foreshadowing: [],
-      recentSummaries: [],
-    });
-    expect(fallbackRes.beats.chapterNumber).toBe(1);
-    expect(fallbackRes.bakeoff).toBeUndefined();
-  });
-
-  it("forwards routeOverride from draftChapter to LLMGateway.complete", async () => {
-    const fx = makeFixtures();
-    let capturedRouteModel: string | undefined;
-    const mockGateway: LLMGateway = {
-      complete: async (req: LLMCallRequest): Promise<LLMCallResult> => {
-        capturedRouteModel = req.routeOverride?.model;
-        return {
-          content: "林深推开旧船坞铁门，海风卷着咸涩水汽扑面而来。",
-          model: req.routeOverride?.model ?? "deepseek-chat",
-          promptTokens: 200,
-          completionTokens: 40,
-          cacheHitTokens: 0,
-          cacheMissTokens: 200,
-          costUsd: 0.0002,
-          latencyMs: 3,
-        };
-      },
-      getUsage: () => ({
-        totalPromptTokens: 200,
-        totalCacheHitTokens: 0,
-        totalCompletionTokens: 40,
-        estimatedCostUsd: 0.0002,
-      }),
-      loadUsage: () => {},
-      setEventListener: () => {},
-    };
-
-    await draftChapter({
-      gateway: mockGateway,
-      worldBible: "# 世界观\n雾海孤港。",
-      styleGuide: "# 文风\n干脆有张力。",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      beats: {
-        chapterNumber: 1,
-        volumeNumber: 1,
-        title: "雾夜来客",
-        povCharacter: "林深",
-        openingType: "action",
-        endingType: "reveal",
-        emotionalBeat: "buildup",
-        conflictPattern: "登门试探",
-        featuredCharacters: ["char_lin"],
-        forbiddenClosingMotifs: [],
-        beats: [
-          {
-            order: 1,
-            weight: "spotlight",
-            sceneLocation: "旧船坞",
-            characters: ["林深"],
-            action: "截住来客",
-            delta: "拿到破损海图",
-          },
-        ],
-        doNotRecap: [],
-        secretsDoNotRevealYet: [],
-        foreshadowingToPlant: [],
-        foreshadowingToAdvanceOrResolve: [],
-        targetWordRange: [2000, 3200],
-      },
-      timeline: fx.timeline,
-      characters: fx.characters,
-      relevantForeshadowing: [],
-      recentSummaries: [],
-      rollingBanlist: [],
-      routeOverride: {
-        provider: "deepseek",
-        model: "deepseek-reasoner",
-        thinking: true,
-        maxTokens: 16384,
-      },
-    });
-
-    expect(capturedRouteModel).toBe("deepseek-reasoner");
   });
 });

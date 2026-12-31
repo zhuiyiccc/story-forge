@@ -65,11 +65,10 @@ export function createCliEventRenderer(
       case "text_stream_start": {
         streamActive = true;
         lastTtyFlushChars = 0;
-        const stageLabel = event.stage === "POLISH" ? "精修流式输出" : "初稿流式生成";
         if (isTTY) {
-          writeStdout(pc.dim(`    ↳ [${stageLabel}] 0 字...`));
+          writeStdout(pc.dim(`    ↳ [写稿] 0 字...`));
         } else {
-          log(pc.dim(`    ↳ [${stageLabel}] 开始流式生成...`));
+          log(pc.dim(`    ↳ [写稿] 开始流式生成...`));
         }
         break;
       }
@@ -78,70 +77,19 @@ export function createCliEventRenderer(
           const chars = event.accumulatedChars;
           if (chars - lastTtyFlushChars >= 160) {
             lastTtyFlushChars = chars;
-            const stageLabel = event.stage === "POLISH" ? "精修流式输出" : "初稿流式生成";
-            writeStdout(`\r${pc.dim(`    ↳ [${stageLabel}] 已生成 ${chars} 字...`)}`);
+            writeStdout(`\r${pc.dim(`    ↳ [写稿] 已生成 ${chars} 字...`)}`);
           }
         }
         break;
       }
       case "text_stream_end": {
-        const stageLabel = event.stage === "POLISH" ? "精修流式输出" : "初稿流式生成";
         if (isTTY && streamActive) {
-          writeStdout(`\r${pc.dim(`    ↳ [${stageLabel}] 完成（共 ${event.totalChars} 字）`)}\n`);
+          writeStdout(`\r${pc.dim(`    ↳ [写稿] 完成（共 ${event.totalChars} 字）`)}\n`);
         } else {
-          log(pc.dim(`    ↳ [${stageLabel}] 完成（共 ${event.totalChars} 字）`));
+          log(pc.dim(`    ↳ [写稿] 完成（共 ${event.totalChars} 字）`));
         }
         streamActive = false;
         lastTtyFlushChars = 0;
-        break;
-      }
-      case "lint_completed": {
-        const r = event.report;
-        const badge =
-          r.verdict === "CLEAN"
-            ? pc.green(r.verdict)
-            : r.verdict === "NEEDS_POLISH"
-              ? pc.yellow(r.verdict)
-              : pc.red(r.verdict);
-        const phaseLabel = event.phase === "draft" ? "初稿质检" : "精修复检";
-        log(
-          `  • [LINT/${phaseLabel}] ${badge} 得分 ${pc.bold(String(r.score))}/100 | ${r.wordCount} 字 | 套话T1=${r.metrics.tier1Count} T2=${r.metrics.tier2Count} 复读=${r.metrics.intraRepeatPhrases} 回声=${r.metrics.crossChapterEchoCount} 微癖=${r.metrics.microTicCount ?? 0} 尾重=${r.metrics.endingMotifEchoCount ?? 0} 电报体=${r.metrics.telegraphicRuns}`,
-        );
-        if (r.issues.length > 0) {
-          for (const iss of r.issues.slice(0, 5)) {
-            const color = iss.severity === "hard" ? pc.red : pc.yellow;
-            log(color(`      - (${iss.code}/${iss.channel}) ${iss.detail}`));
-          }
-          if (r.issues.length > 5) {
-            log(pc.dim(`      ... 其余 ${r.issues.length - 5} 条已记录到日志`));
-          }
-        }
-        break;
-      }
-      case "critic_completed": {
-        const rev = event.review;
-        const passText = rev.pass ? pc.green("PASS") : pc.red("REWRITE");
-        const clarityPart = typeof rev.clarityScore === "number" ? ` 清晰=${rev.clarityScore}` : "";
-        const engagePart = typeof rev.engagementScore === "number" ? ` 爽感=${rev.engagementScore}` : "";
-        const hookPullPart = typeof rev.hookPullScore === "number" ? ` 追读=${rev.hookPullScore}` : "";
-        const engageIssPart = (rev.engagementIssues?.length ?? 0) > 0 ? ` 节奏/清晰问题=${rev.engagementIssues.length}` : "";
-        log(
-          `  • [CRITIC] ${passText} | 综合=${rev.overallScore} 人味=${rev.naturalnessScore}${clarityPart}${engagePart}${hookPullPart} | 逻辑错=${rev.continuityErrors.length} OOC=${rev.oocIssues.length} 废话点=${rev.bloatIssues.length} 机械点=${rev.naturalnessIssues.length}${engageIssPart}`,
-        );
-        break;
-      }
-      case "polish_decision": {
-        const tag =
-          event.decision === "applied"
-            ? pc.green("APPLIED")
-            : event.decision === "skipped_clean"
-              ? pc.cyan("SKIP_CLEAN")
-              : event.decision === "reverted_guard"
-                ? pc.yellow("REVERTED")
-                : pc.dim("OFF");
-        log(
-          `  • [POLISH] ${tag} (${event.beforeWords} → ${event.afterWords} 字) ${event.reason}`,
-        );
         break;
       }
       case "llm_call_completed": {
@@ -162,7 +110,7 @@ export function createCliEventRenderer(
         log(
           pc.bold(
             pc.green(
-              `✔ 第 ${event.chapterNumber} 章《${event.title}》已原子提交（${event.wordCount} 字，综合分 ${event.finalScore}/100）`,
+              `✔ 第 ${event.chapterNumber} 章《${event.title}》已原子提交（${event.wordCount} 字，文字检查 ${event.finalScore}/100）`,
             ),
           ),
         );
@@ -170,6 +118,7 @@ export function createCliEventRenderer(
       case "awaiting_pick": {
         const what = {
           directions: `想好了 ${event.count} 个走向，等你挑`,
+          beats: `的细纲写好了（${event.count} 个情节点），等你确认`,
           drafts: `写好了 ${event.count} 稿，等你挑`,
           facts: `有 ${event.count} 处和已写的事实对不上，等你决定`,
           final: "对完账了，等你定稿",
@@ -177,20 +126,11 @@ export function createCliEventRenderer(
         log(pc.bold(pc.yellow(`⏸ 第 ${event.chapterNumber} 章${what}。`)));
         break;
       }
-      case "outline_awaiting_approval":
-        log(
-          pc.bold(
-            pc.yellow(
-              `⏸ 第 ${event.chapterNumber} 章《${event.title}》细纲已生成并暂停${event.reason ? `（${event.reason}）` : ""}，审阅/修改后请加 --resume 继续起草正文。`,
-            ),
-          ),
-        );
-        break;
       case "chapter_revised":
         log(
           pc.bold(
             pc.green(
-              `✔ 第 ${event.chapterNumber} 章《${event.title}》已按导演意见完成${event.mode === "polish" ? "定点精修" : "重写"}（${event.wordCount} 字，综合分 ${event.finalScore}/100）`,
+              `✔ 第 ${event.chapterNumber} 章《${event.title}》已按导演意见完成${event.mode === "polish" ? "定点精修" : "重写"}（${event.wordCount} 字，文字检查 ${event.finalScore}/100）`,
             ),
           ),
         );

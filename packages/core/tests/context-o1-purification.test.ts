@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildStaticSystemPrefix,
   buildVolumeContextMessage,
-  checkChapterConsistency,
-  createDefaultNovelConfig,
   formatDynamicChapterContext,
   formatFeaturedCharacters,
   formatWorldLedgerForPrompt,
-  generateChapterBeats,
-  measureRoleContextBudget,
   selectRelevantCanonicalFacts,
   selectRelevantForeshadowing,
   type BookOutline,
@@ -17,17 +13,11 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
-  type LLMCallRequest,
-  type LLMCallResult,
-  type LLMGateway,
   type SagaSummary,
-  type StyleLintReport,
   type TimelineState,
   type VolumeOutline,
   type WorldLedger,
 } from "../src/index.js";
-import { reviewChapter } from "../src/agents/critic.js";
-import { draftChapter } from "../src/agents/writer.js";
 
 function makeLongSerialFixtures() {
   const volumes: BookOutline["volumes"] = Array.from({ length: 40 }, (_, i) => ({
@@ -273,28 +263,6 @@ describe("Writing-first context purification & ultra-long serial O(1) caps", () 
     const ledgerNoRes = formatWorldLedgerForPrompt(fx.worldLedger, { includeResources: false });
     expect(ledgerNoRes).not.toContain("当前已确立的关键资源状态");
 
-    // Role budget diagnostic confirms all 3 roles stay strictly under comfortable token ceilings even at 1000-chapter scale!
-    const budgets = measureRoleContextBudget({
-      chapterNumber: 12,
-      worldBible: "九霄大陆世界观设定。".repeat(40),
-      styleGuide: "第三人称限知视角文风规范。".repeat(30),
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      sagaSummaries: fx.sagaSummaries,
-      worldLedger: fx.worldLedger,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      foreshadowing: fx.foreshadowing,
-      canonicalFacts: fx.canonicalFacts,
-      recentSummaries: fx.recentSummaries,
-      previousChapterTail: "上一章结尾原文现场锚点。".repeat(40),
-      beats: fx.beats,
-      draftChars: 2800,
-    });
-    expect(budgets.writer.withinSoftCeiling).toBe(true);
-    expect(budgets.outliner.withinSoftCeiling).toBe(true);
-    expect(budgets.critic.withinSoftCeiling).toBe(true);
   });
 
   it("removes repeated cognitive boilerplate, deduplicates resources, truncates long clues, and preserves Writer lifeblood", () => {
@@ -311,16 +279,10 @@ describe("Writing-first context purification & ultra-long serial O(1) caps", () 
       previousChapterTail: "石门缝隙透出一线暗红微光。",
       beats: {
         ...fx.beats,
-        propTracks: [
-          { item: "钥匙", unit: "把", states: [{ afterBeat: 0, holdings: [{ place: "怀中", count: 2 }], totalChange: 0 }] },
-        ],
-        unresolvedConflicts: [{ beatOrders: [1], problem: "钥匙去向不明", fix: "写明先交给老槐" }],
       },
       worldLedger: fx.worldLedger,
       audience: "writer",
     });
-    expect(dynWriter).toContain("怀中 2把");
-    expect(dynWriter).toContain("写明先交给老槐");
 
     // Cognitive boundary note appears ONCE at section header, not repeated per character
     expect(dynWriter.match(/未列入「已知近期动态」/g)?.length).toBe(1);
@@ -372,163 +334,5 @@ describe("Writing-first context purification & ultra-long serial O(1) caps", () 
       maxItems: 8,
     });
     expect(recalledFs.some((f) => f.id === "fs_004")).toBe(true);
-  });
-
-  it("wires windowed volumeMsg without duplicate worldLedger across Outliner/Writer/Critic and feeds 0-token consistency cues to Critic", async () => {
-    const fx = makeLongSerialFixtures();
-    const capturedCriticMsgs: string[] = [];
-    const capturedWriterMsgs: string[] = [];
-    const capturedOutlinerMsgs: string[] = [];
-
-    const makeMockGateway = (bucket: string[], content: string): LLMGateway => ({
-      async complete(req: LLMCallRequest): Promise<LLMCallResult> {
-        bucket.push(...req.messages.map((m) => m.content));
-        return {
-          content,
-          usage: { promptTokens: 100, completionTokens: 50, cacheHitTokens: 0, cacheMissTokens: 100 },
-          latencyMs: 5,
-          model: "mock",
-          provider: "deepseek",
-        };
-      },
-      getUsage: () => ({
-        totalPromptTokens: 0,
-        totalCacheHitTokens: 0,
-        totalCompletionTokens: 0,
-        estimatedCostUsd: 0,
-      }),
-      setEventListener: () => {},
-    });
-
-    // 1. Writer omits worldLedger from volumeMsg (message[1]) and renders it once in dynamicCtx (message[2])
-    await draftChapter({
-      gateway: makeMockGateway(capturedWriterMsgs, "正文段落一。\n\n正文段落二。"),
-      worldBible: "世界观",
-      styleGuide: "文风",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      worldLedger: fx.worldLedger,
-      beats: fx.beats,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      relevantForeshadowing: fx.foreshadowing.slice(0, 6),
-      canonicalFacts: fx.canonicalFacts,
-      recentSummaries: fx.recentSummaries,
-      rollingBanlist: [],
-    });
-    expect(capturedWriterMsgs[1]).not.toContain("当前世界局势与势力格局");
-    expect(capturedWriterMsgs[2]).toContain("【当前世界局势与势力格局】");
-
-    // 2. Critic receives windowed volumeMsg (no ch 22 sketch) AND 0-token consistency pre-check cues when issues exist
-    const deadChar: CharacterState = {
-      ...fx.characters[1]!,
-      status: "dead",
-      statusChangedAtChapter: 10,
-    };
-    const bodyWithDeadActing = "石枭冷笑道：“陆沉，今天你跑不掉。”他大步走进石门。";
-    const consistencyReport = checkChapterConsistency({
-      chapterNumber: 12,
-      body: bodyWithDeadActing,
-      characters: [fx.characters[0]!, deadChar],
-      worldLedger: fx.worldLedger,
-      stateAsOfChapter: 11,
-      chapterVolumeNumber: 1,
-      usedHistoricalSnapshot: true,
-    });
-    expect(consistencyReport.issues.length).toBeGreaterThan(0);
-
-    const lintReport: StyleLintReport = {
-      wordCount: 2500,
-      score: 100,
-      verdict: "CLEAN",
-      metrics: {
-        tier1Count: 0,
-        tier2Count: 0,
-        rollingBanHits: 0,
-        intraRepeatPhrases: 0,
-        crossChapterEchoCount: 0,
-        tellingPer1kChars: 0,
-        expositionWallCount: 0,
-        telegraphicRuns: 0,
-        lectureDialogueCount: 0,
-        avgWordsPerBeat: 500,
-        microTicCount: 1,
-        endingMotifEchoCount: 0,
-        sensoryWallCount: 0,
-        ledgerMismatchCount: 0,
-      },
-      issues: [],
-    };
-    const mockCriticJson = JSON.stringify({
-      pass: false,
-      overallScore: 60,
-      naturalnessScore: 80,
-      clarityScore: 80,
-      engagementScore: 80,
-      hookPullScore: 80,
-      continuityErrors: [
-        { severity: "critical", paragraphIndex: 0, description: "石枭已死", fixSuggestion: "删除" },
-      ],
-      oocIssues: [],
-      bloatIssues: [],
-      naturalnessIssues: [],
-      engagementIssues: [],
-      beatCoverage: { coveredCount: 1, missingBeats: [] },
-      revisionInstructions: "修正已故角色出场",
-    });
-
-    await reviewChapter({
-      gateway: makeMockGateway(capturedCriticMsgs, mockCriticJson),
-      worldBible: "世界观",
-      styleGuide: "文风",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      worldLedger: fx.worldLedger,
-      beats: fx.beats,
-      timeline: fx.timeline,
-      characters: [fx.characters[0]!, deadChar],
-      relevantForeshadowing: [],
-      canonicalFacts: [],
-      recentSummaries: fx.recentSummaries,
-      draftBody: bodyWithDeadActing,
-      lintReport,
-      consistencyReport,
-    });
-    expect(capturedCriticMsgs[1]).not.toContain("当前世界局势与势力格局");
-    expect(capturedCriticMsgs[1]).not.toContain("第22章《第22章标题》");
-    expect(capturedCriticMsgs[2]).toContain("0-Token 设定一致性预检线索");
-    expect(capturedCriticMsgs[2]).toContain("石枭");
-
-    // 3. Outliner uses windowed sketches (-1..+3) with all milestones preserved and no worldLedger in volumeMsg
-    const config = createDefaultNovelConfig({
-      slug: "o1-test",
-      title: "归途尽头",
-      genre: "东方仙侠",
-      premise: "回家",
-    });
-    config.style.craft.outlinerBakeoff = "off";
-    await generateChapterBeats({
-      gateway: makeMockGateway(capturedOutlinerMsgs, JSON.stringify(fx.beats)),
-      config,
-      worldBible: "世界观",
-      styleGuide: "文风",
-      bookOutline: fx.bookOutline,
-      volumeOutline: fx.volumeOutline,
-      volumeSummaries: [],
-      worldLedger: fx.worldLedger,
-      chapterNumber: 12,
-      timeline: fx.timeline,
-      characters: fx.characters,
-      foreshadowing: fx.foreshadowing,
-      canonicalFacts: fx.canonicalFacts,
-      recentSummaries: fx.recentSummaries,
-    });
-    expect(capturedOutlinerMsgs[1]).not.toContain("当前世界局势与势力格局");
-    expect(capturedOutlinerMsgs[1]).toContain("约第25章");
-    expect(capturedOutlinerMsgs[1]).toContain("第15章《第15章标题》");
-    expect(capturedOutlinerMsgs[1]).not.toContain("第22章《第22章标题》");
-    expect(capturedOutlinerMsgs[2]).toContain("【当前世界局势与势力格局】");
   });
 });

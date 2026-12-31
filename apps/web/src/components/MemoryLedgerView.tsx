@@ -16,7 +16,6 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
-  Sparkles,
   Users,
 } from "lucide-react";
 import { api } from "../api";
@@ -69,7 +68,7 @@ type SubTab =
   | "foreshadowing"
   | "graph"
   | "dashboard"
-  | "audits"
+  | "timeline"
   | "rollback"
   | "search";
 
@@ -325,7 +324,7 @@ export function MemoryLedgerView({
           icon: BookOpen,
         },
         { id: "dashboard", label: "质量仪表盘", icon: BarChart3 },
-        { id: "audits", label: "时间线与审计", count: memory.audits.length, icon: Clock },
+        { id: "timeline", label: "时间线", count: memory.timeline.recentEvents.length, icon: Clock },
       ],
     },
     {
@@ -535,7 +534,7 @@ export function MemoryLedgerView({
       {tab === "facts" && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs text-stone-600">
-            全书不可变硬事实档案（数字、时间戳、人物年龄学段、重要道具当前归属）会自动注入每章 Outliner / Writer / Critic，防止长篇连载后期遗忘早期关键锚点。
+            全书不可变硬事实档案（数字、时间戳、人物年龄学段、重要道具当前归属）会在写走向、细纲、正文和对账时带上，防止长篇连载后期遗忘早期关键锚点。
           </div>
 
           <form onSubmit={handleAddFact} className="flex flex-wrap gap-2">
@@ -649,7 +648,7 @@ export function MemoryLedgerView({
         />
       )}
 
-      {tab === "audits" && (
+      {tab === "timeline" && (
         <div className="space-y-5">
           <section className="rounded-2xl border border-stone-200 bg-white p-5">
             <h3 className="text-sm font-bold text-stone-900">
@@ -667,48 +666,6 @@ export function MemoryLedgerView({
             </div>
           </section>
 
-          {memory.audits.map((audit) => (
-            <section
-              key={audit.auditedAtChapter}
-              className="rounded-2xl border border-stone-200 bg-white p-5 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
-                  <Sparkles className="h-4 w-4 text-amber-500" />
-                  第 {audit.auditedAtChapter} 章前 · Arc Auditor 防漂移校准报告
-                </h3>
-                <span className="rounded-full bg-stone-100 px-2.5 py-0.5 font-mono text-[11px]">
-                  {audit.driftAssessment}
-                </span>
-              </div>
-              <p className="mt-2 leading-relaxed text-stone-700">{audit.summary}</p>
-              {audit.repeatedPatternsWarning.length > 0 && (
-                <div className="mt-3 rounded-xl bg-amber-50 p-3 text-amber-900">
-                  <div className="mb-1 font-semibold">重复桥段预警</div>
-                  <ul className="space-y-1">
-                    {audit.repeatedPatternsWarning.map((w, i) => (
-                      <li key={i}>• {w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {audit.bannedConflictPatterns && audit.bannedConflictPatterns.length > 0 && (
-                <div className="mt-3 rounded-xl bg-rose-50 p-3 text-rose-900">
-                  <div className="mb-1 font-semibold">硬禁用同质桥段（已自动注入后续 Outliner）</div>
-                  <ul className="space-y-1">
-                    {audit.bannedConflictPatterns.map((b, i) => (
-                      <li key={i}>• {b}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {audit.foreshadowingIdsToClose && audit.foreshadowingIdsToClose.length > 0 && (
-                <div className="mt-3 text-stone-600">
-                  自动合并/关闭伏笔：{audit.foreshadowingIdsToClose.map((x) => x.id).join("、")}
-                </div>
-              )}
-            </section>
-          ))}
         </div>
       )}
 
@@ -801,7 +758,7 @@ export function MemoryLedgerView({
                       第 {ch.chapterNumber} 章《{ch.title}》
                     </span>
                     <span className="ml-2 text-stone-500">
-                      {ch.wordCount} 字 · 综合 {ch.finalScore ?? "-"} 分
+                      {ch.wordCount} 字 · 文字检查 {ch.finalScore ?? "-"} 分
                     </span>
                   </div>
                   <button

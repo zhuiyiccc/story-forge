@@ -160,8 +160,6 @@ describe("Story Forge Design System Phase 1 Guards", () => {
       "utf8",
     );
 
-    expect(analytics).toContain('strokeDasharray="6 3"');
-    expect(analytics).toContain('strokeDasharray="2.5 2.5"');
     expect(analytics).toContain('stroke="var(--sf-text)"');
     expect(analytics).toContain("tabIndex={0}");
     expect(analytics).toContain("onKeyDown");

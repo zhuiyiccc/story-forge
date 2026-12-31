@@ -117,7 +117,7 @@ export function ChapterProseContent({
             <>
               <span>·</span>
               <span>
-                {detail.review.draftPick ? "文风" : "综合"} {detail.review.finalScore}/100
+                文字检查 {detail.review.lint.score}/100
               </span>
             </>
           )}

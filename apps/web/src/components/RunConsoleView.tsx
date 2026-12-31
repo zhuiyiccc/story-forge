@@ -18,6 +18,7 @@ const ContextComposerPanel = lazy(() =>
 );
 import { LiveStreamPreviewCard } from "./console/LiveStreamPreviewCard";
 import { DirectionPickCard } from "./console/DirectionPickCard";
+import { BeatsCard } from "./console/BeatsCard";
 import { DraftPickCard } from "./console/DraftPickCard";
 import { FactConflictCard } from "./console/FactConflictCard";
 import { FinalDraftCard, clearFinalDraftLocalState } from "./console/FinalDraftCard";
@@ -320,7 +321,9 @@ export function RunConsoleView({
         setNotice(
           answer.to === "drafts"
             ? "已退回到挑稿阶段，可直接改选另一稿或重新生成新稿。"
-            : "已退回到挑走向阶段，可直接调整走向后重写。",
+            : answer.to === "beats"
+              ? "已退回到定细纲阶段，改好后会重新写稿。"
+              : "已退回到挑走向阶段，可直接调整走向后重写。",
         );
         onRefreshOverview();
         return;
@@ -344,13 +347,17 @@ export function RunConsoleView({
             ? answer.guidance
               ? "正在按你的要求重新生成新稿…"
               : "正在重新生成一批新稿…"
-            : answer.guidance
+            : answer.what === "beats"
+              ? "正在重写细纲…"
+              : answer.guidance
               ? "正在按你的要求换一批走向…"
               : "正在换一批走向…"
           : answer.kind === "recheck"
             ? "正在用修改后的正文重新对账，完成后仍会回到定稿页。"
             : answer.kind === "directions"
-              ? "正在按你选的走向写。"
+              ? "正在按你选的走向写细纲。"
+              : answer.kind === "beats"
+                ? "正在照细纲写稿。"
               : answer.kind === "final"
                 ? "正在归档。改过正文的话会先再对一次账。"
                 : "正在对账，对完请你定稿。",
@@ -363,7 +370,7 @@ export function RunConsoleView({
     }
   };
 
-  const handleStepBackFromStepper = async (to: "directions" | "drafts") => {
+  const handleStepBackFromStepper = async (to: "directions" | "beats" | "drafts") => {
     if (!pendingPick || busy || isRunning) return;
     if (pendingPick.kind === "final") {
       const draftKey = `sf_final_draft_${slug}_${pendingPick.chapterNumber}`;
@@ -376,9 +383,9 @@ export function RunConsoleView({
       })();
       if (hasUnsaved) {
         const ok = await confirmDialog({
-          title: to === "drafts" ? "退回到挑稿阶段？" : "退回到挑走向阶段？",
+          title: to === "drafts" ? "退回到挑稿阶段？" : to === "beats" ? "退回到定细纲阶段？" : "退回到挑走向阶段？",
           message: "当前定稿框中有尚未保存的精修改动，退回后这些修改会被丢弃。",
-          confirmLabel: to === "drafts" ? "确认退回挑稿" : "确认退回挑走向",
+          confirmLabel: to === "drafts" ? "确认退回挑稿" : to === "beats" ? "确认退回定细纲" : "确认退回挑走向",
           cancelLabel: "留在定稿",
           tone: "warning",
         });
@@ -402,7 +409,7 @@ export function RunConsoleView({
   };
 
   const canBackToDirections =
-    pendingPick?.kind === "drafts" || pendingPick?.kind === "facts" || pendingPick?.kind === "final"
+    pendingPick?.kind === "beats" || pendingPick?.kind === "drafts" || pendingPick?.kind === "facts" || pendingPick?.kind === "final"
       ? Boolean(pendingPick.canBackToDirections)
       : false;
   const canBackToDrafts =
@@ -424,6 +431,14 @@ export function RunConsoleView({
       {pendingPick?.kind === "directions" && !isRunning && (
         <DirectionPickCard
           key={`${slug}-dir-${pendingPick.chapterNumber}-${pendingPick.directions.length}-${pendingPick.previousPick ? "back" : "new"}`}
+          pick={pendingPick}
+          busy={busy}
+          onAnswer={(a) => void handleAnswerPick(a)}
+        />
+      )}
+      {pendingPick?.kind === "beats" && !isRunning && (
+        <BeatsCard
+          key={`${slug}-beats-${pendingPick.chapterNumber}-${overview.runState.updatedAt}`}
           pick={pendingPick}
           busy={busy}
           onAnswer={(a) => void handleAnswerPick(a)}
@@ -467,7 +482,7 @@ export function RunConsoleView({
                 边写边选创作台
               </h2>
               <p className="text-xs text-stone-500">
-                每章先挑走向，再挑稿，对完账精修后由你定稿，随时可退回上一步重选或带要求重写 · 已规划{" "}
+                每章先挑走向、定细纲，再挑稿，对完账精修后由你定稿，随时可退回上一步重选或带要求重写 · 已规划{" "}
                 {overview.bookOutline.volumes.length} 卷（
                 {overview.config.serialMode === "ongoing" ? "开放长连载" : "固定终卷"}）
               </p>
@@ -790,7 +805,6 @@ export function RunConsoleView({
 
       {/* Layered Director Notes Panel */}
       <DirectorNotesPanel
-        picking
         notes={notes}
         noteScope={noteScope}
         noteContent={noteContent}
@@ -805,7 +819,6 @@ export function RunConsoleView({
 
       {/* Real-time SSE Log Stream & Historical Warnings */}
       <LogStreamSection
-        picking
         events={events}
         warnings={overview.warnings}
         feedEndRef={feedEndRef}

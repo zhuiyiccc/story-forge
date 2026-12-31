@@ -6,7 +6,6 @@ import {
   type ChapterSummary,
   type CharacterState,
   type ForeshadowingItem,
-  type NarrativeMode,
   type VolumeOutline,
   type WorldLedger,
 } from "../schemas/index.js";
@@ -14,7 +13,7 @@ import type { LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import { formatClosingModeDirective, type VolumeClosingContext } from "../core/closing-mode.js";
 import { selectActiveCharactersForContext } from "../core/memory-selector.js";
-import { formatNarrativeModeSystemDirective } from "../core/narrative-mode.js";
+import { formatOutlineAnchor } from "../core/outline-anchor.js";
 import { formatProps } from "../core/prop-ledger.js";
 import { stripLateRevealWorldBibleBlocks } from "../core/spoiler-guard.js";
 
@@ -43,7 +42,6 @@ export const ChapterDirectionSchema = z.object({
   summary: z.string().min(1),
   /** What someone does where the protagonist cannot see it */
   offstage: z.string().default(""),
-  offPlan: z.boolean().default(false),
   cast: z.array(z.string().min(1)).min(1),
   place: z.string().min(1),
   conflict: z.enum(CONFLICT_KINDS),
@@ -150,7 +148,6 @@ export interface ProposeDirectionsInput {
   previousChapterTail?: string;
   worldLedger?: WorldLedger | null;
   worldBible?: string;
-  narrativeMode?: NarrativeMode;
   closingContext?: VolumeClosingContext;
   directorDirectivesText?: string;
   /** Titles and summaries the reader already turned down for this chapter */
@@ -166,9 +163,8 @@ function buildHint(count: number, review: boolean, kinds: readonly string[], end
   "directions": [
     {
       "title": "十字以内",
-      "summary": "两三句话：谁做了什么，撞上了什么，局面变成什么样",
+      "summary": "两三句话：谁做了什么，撞上了什么，局面变成什么样，本卷目标因此往前走了哪一步",
       "offstage": "主角看不到的地方，谁在做什么；没有就留空",
-      "offPlan": false,
       "cast": ["出场人物姓名"],
       "place": "本章结束的地点",
       "conflict": "${kinds.join(" | ")}",
@@ -217,7 +213,6 @@ export async function proposeDirections(
         : []),
     ].join("\n"),
   );
-  const volumes = bookOutline.volumes.filter((v) => v.volumeNumber >= volumeOutline.volumeNumber).slice(0, 3);
   const open = input.foreshadowing.filter((f) => f.status === "open" || f.status === "hinted").slice(-10);
   const offstage = input.recentBeats.filter((b) => b.offstage).slice(-5);
   const props = formatProps(input.worldLedger?.props);
@@ -231,10 +226,8 @@ export async function proposeDirections(
   const closing = input.closingContext && formatClosingModeDirective(input.closingContext, "writer");
 
   const context = [
-    `【全书】${bookOutline.premise}`,
-    ...(input.narrativeMode ? [formatNarrativeModeSystemDirective(input.narrativeMode)] : []),
+    `【大纲】\n${formatOutlineAnchor(bookOutline, volumeOutline.volumeNumber, chapterNumber)}`,
     ...(worldSnippet ? [`【世界氛围与舞台】\n${worldSnippet}`] : []),
-    `【远处，只是大致方向】结局：${bookOutline.endingAnchor}\n${volumes.map((v) => `第${v.volumeNumber}卷（${v.chapterRange[0]}–${v.chapterRange[1]}章）《${v.title}》：${v.goal}；高潮：${v.climax}；转折：${v.keyTurningPoint}`).join("\n")}`,
     `【已经写到】\n${input.recentSummaries.slice(-6).map((s) => `第${s.chapterNumber}章：${s.summary}`).join("\n") || "还没开始，这是第一章"}`,
     ...(input.previousChapterTail ? [`【上一章结尾】\n${input.previousChapterTail.slice(-600)}`] : []),
     `【人物】\n${people.join("\n")}`,
@@ -261,12 +254,12 @@ export async function proposeDirections(
         {
           role: "system",
           content:
-            "你和作者一起构思小说的下一章。先想清楚每个人物此刻真实的处境、情绪和冲动，再让他们撞出有戏、有画面感的局面——可以是正面行动、危机碰撞、意外遭遇、人际拉扯或情绪转折，紧贴本书题材本身的气质，彼此拉开戏路差异，不要让多个走向都围绕同一种套路或物件清点打转。没写出来的都可以变，已经写出来的就是事实。只输出 JSON。",
+            "你和作者一起构思小说的下一章。大纲定了这本书往哪里走，每个走向都要把本卷目标往前推一步，朝本卷高潮和全书结局靠近；走向之间不同的是怎么走，不是往哪走。只用大纲、人物现状和已经写出来的内容去想，各走向里施压和应对的方式不能相同。已经写出来的就是事实。只输出 JSON。",
         },
         { role: "user", content: context },
         {
           role: "user",
-          content: `为第 ${chapterNumber} 章给出 ${count} 个走向，彼此要真的不同（行动方式、切入点、场面气质都要拉开差距），至少一个跳出远处的方向（offPlan 填 true）。每个走向顺带写明会改变哪些事实。${review ? "另外看看远处：按已经写出来的内容，结局和大转折有没有更好的可能。" : ""}${extra}\n${hint}`,
+          content: `为第 ${chapterNumber} 章给出 ${count} 个走向，都沿着大纲，但走法要真的不同。每个走向顺带写明会改变哪些事实。${review ? "另外核对大纲：只有已经写出来的内容让原定的结局或转折走不通了，才在 farPoints 里提修改，否则填 null。" : ""}${extra}\n${hint}`,
         },
       ],
       schema: DirectionBatchSchema,

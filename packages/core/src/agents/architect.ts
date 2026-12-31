@@ -1,10 +1,7 @@
-import { z } from "zod";
 import {
   BookOutlineSagaExtensionSchema,
   InitialProjectBundleSchema,
   StoryProposalBatchSchema,
-  VolumeOutlineSchema,
-  requireChapterSketches,
   type BookOutline,
   type BookOutlineSagaExtension,
   type BookOutlineVolume,
@@ -12,19 +9,20 @@ import {
   type NarrativeMode,
   type NovelConfig,
   type SagaSummary,
+  type CharacterState,
   type StoryProposal,
-  type VolumeOutline,
   type VolumeSummary,
   type WorldLedger,
 } from "../schemas/index.js";
 import { stripInlineThinkBlocks, type LLMGateway } from "../llm/gateway.js";
 import { generateStructured } from "../llm/structured.js";
 import {
-  formatNarrativeModeRoleDirective,
+  formatStyleGuideModeDirective,
   formatNarrativeModeSystemDirective,
   getNarrativeModePreset,
 } from "../core/narrative-mode.js";
 import { formatWorldLedgerForPrompt } from "../core/world-ledger.js";
+import { findMoneyTerms, isMoneyStory, rejectOnce } from "../quality/money-focus.js";
 import {
   ARCHITECT_SYSTEM_PROMPT,
   PROPOSAL_SYSTEM_PROMPT,
@@ -43,9 +41,9 @@ export const PROPOSAL_BATCH_HINT = `{
       "protagonistSetup": "主角开局处境、性格底色、眼前目标与行动风格(50-100字)",
       "conflictAndRevealStrategy": "主线故事如何一步步推开，若有隐藏秘密或远期反转打算在中后期怎么自然显露(60-120字)",
       "openingThreeChapters": [
-        "第1章：开局危机与亮眼切口",
-        "第2章：矛盾升级与主动应对",
-        "第3章：首次痛快破局或反转收获"
+        "第1章：发生了什么，主角因此想做什么",
+        "第2章：接着发生什么",
+        "第3章：接着发生什么"
       ],
       "volumeArcs": [
         "第一卷：阶段目标与高潮",
@@ -85,10 +83,10 @@ export const INITIAL_BUNDLE_HINT = `{
       "role": "protagonist | major | supporting | antagonist | minor",
       "status": "alive",
       "location": "初始地点",
-      "personalityCore": "眼前看得出的一两个性格倾向（不下死结论，留出随剧情变化的余地）",
+      "personalityCore": "眼前看得出的一两个性格倾向，以及此人最在乎什么（不下死结论，留出随剧情变化的余地）",
       "speechStyle": "具体说话习惯、句长与口吻特征（贴合人物出身与性格，避免把人物写成只会念口头禅的标签）",
       "voiceSamples": ["贴合语气与节奏的示范台词1（仅作语感参考）", "示范台词2"],
-      "currentGoal": "初始目标",
+      "currentGoal": "此刻最想做成的一件具体的事（各人想要的东西种类要不同）",
       "inventory": ["仅填对剧情有意义的 1–3 件随身要紧物件（没有就留空数组 []，不必把普通衣服、干粮或杂物逐件列成清单；严禁提前写入第1-3章才会获得的新道具）"],
       "knownFacts": ["仅填第1章第一句开篇前该角色已知的事实（严禁提前写入第1-3章才发生的剧情结果）"],
       "relationships": { "char_yyy": "关系简述" },
@@ -108,20 +106,8 @@ export const INITIAL_BUNDLE_HINT = `{
 }`;
 
 const SAGA_EXTENSION_HINT = `{
-  "updatedProtagonistArc": "结合前期演变更新后的主角长线弧光(可选，无需改动可省略)",
-  "updatedEndingAnchor": "结合格局升级微调后的终局锚点(可选，无需改动可省略)",
   "newVolumes": [
     { "volumeNumber": 5, "title": "新卷名", "chapterRange": [81, 100], "goal": "本卷升级后的核心目标与新舞台", "climax": "本卷正面大高潮", "keyTurningPoint": "改变格局的关键转折" }
-  ]
-}`;
-
-const NEXT_VOLUME_HINT = `{
-  "volumeNumber": 2,
-  "title": "卷名",
-  "mainConflict": "本卷核心矛盾",
-  "milestones": [{ "targetChapter": 25, "event": "节点事件", "mustResolveForeshadowing": ["fs_001"] }],
-  "chapterSketches": [
-    { "chapterNumber": 21, "workingTitle": "暂定章名", "summary": "80-150字事件简述", "conflictPattern": "冲突模式标签" }
   ]
 }`;
 
@@ -175,6 +161,41 @@ export interface GenerateProposalsInput {
   role?: "architect" | "outliner";
 }
 
+/** At most one proposal may open on money trouble. */
+export function findProposalMoneyIssues(proposals: readonly StoryProposal[]): string[] {
+  const hit = proposals.filter(
+    (p) => findMoneyTerms([p.protagonistSetup, ...p.openingThreeChapters].join("\n")).length > 0,
+  );
+  if (hit.length <= 1) return [];
+  return [
+    `${hit.map((p) => `《${p.suggestedTitle}》`).join("、")}的开局都在写钱：最多保留一个，其余方案的主角处境和前三章换成题材本身的困境，不再提欠款和金额。`,
+  ];
+}
+
+/** The hero's goal is not about money, and at most one of the others lives for it. */
+export function findCastMoneyIssues(
+  characters: readonly CharacterState[],
+  options: { heroMayChaseMoney?: boolean } = {},
+): string[] {
+  const chasesMoney = (c: CharacterState) =>
+    findMoneyTerms(c.currentGoal).length > 0 ||
+    c.voiceSamples.filter((v) => findMoneyTerms(v).length > 0).length >= 2;
+  const issues: string[] = [];
+  const hero = characters.find((c) => c.role === "protagonist");
+  if (hero && !options.heroMayChaseMoney && chasesMoney(hero)) {
+    issues.push(
+      `主角${hero.name}的目标或台词围着钱转（${hero.currentGoal}）：换成由本书核心设定引出的目标，世界观、势力动向、knownFacts、relationships 里对应的欠款和金额一并改掉。`,
+    );
+  }
+  const others = characters.filter((c) => c !== hero && chasesMoney(c));
+  if (others.length > 1) {
+    issues.push(
+      `${others.map((c) => c.name).join("、")}都围着钱转：最多保留一人，其余人的 currentGoal、voiceSamples、knownFacts 换成各自真正在意的人或事。`,
+    );
+  }
+  return issues;
+}
+
 export async function generateStoryProposals(
   input: GenerateProposalsInput,
 ): Promise<{ proposals: StoryProposal[]; reasoning?: string }> {
@@ -190,7 +211,7 @@ export async function generateStoryProposals(
     ...(input.title?.trim() ? [`- 备选书名参考：${input.title.trim()}（各方案也可给出更贴合各自风味的书名）`] : []),
     `- 预计篇幅：约 ${totalChapters} 章（分 ${numVolumes} 卷，每卷约 ${volSize} 章）`,
     ...(input.preferredNarrativeMode
-      ? ["", formatNarrativeModeRoleDirective(input.preferredNarrativeMode, "proposal")]
+      ? [`- 文字节奏偏好：${getNarrativeModePreset(input.preferredNarrativeMode).label}（只影响怎么写，不影响写什么故事）`]
       : []),
     ...(input.refinementHint?.trim()
       ? [`- 作者补充偏好（务必落实）：${input.refinementHint.trim()}`]
@@ -208,7 +229,9 @@ export async function generateStoryProposals(
       { role: "system", content: PROPOSAL_SYSTEM_PROMPT },
       { role: "user", content: userPrompt },
     ],
-    schema: StoryProposalBatchSchema,
+    schema: isMoneyStory(input.idea, input.genre, input.title, input.refinementHint)
+      ? StoryProposalBatchSchema
+      : rejectOnce(StoryProposalBatchSchema, (d) => findProposalMoneyIssues(d.proposals)),
     schemaHint: PROPOSAL_BATCH_HINT,
     label: "architect:proposals",
   });
@@ -273,9 +296,7 @@ export async function generateInitialProjectBundle(
       ? ["", formatSelectedProposalDirective(options.selectedProposal)]
       : []),
     "",
-    formatNarrativeModeSystemDirective(config.style.narrativeMode),
-    "",
-    formatNarrativeModeRoleDirective(config.style.narrativeMode, "architect"),
+    formatStyleGuideModeDirective(config.style.narrativeMode),
     "",
     `要求：`,
     "1. 只定远处：结局的大致方向、每卷的目标和一个大转折，都允许以后改。chapterSketches 和 milestones 一律留空数组，每章怎么走等写到时再选。",
@@ -287,6 +308,11 @@ export async function generateInitialProjectBundle(
     INITIAL_BUNDLE_HINT,
   ].join("\n");
 
+  // The author picked this proposal, so its opening wins over the check.
+  const picked = options?.selectedProposal;
+  const proposalOpensOnMoney =
+    !!picked && findMoneyTerms([picked.protagonistSetup, ...picked.openingThreeChapters].join("\n")).length > 0;
+
   const result = await generateStructured({
     gateway,
     role: "architect",
@@ -294,7 +320,13 @@ export async function generateInitialProjectBundle(
       { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
       { role: "user", content: userPrompt },
     ],
-    schema: InitialProjectBundleSchema,
+    schema: isMoneyStory(config.premise, config.genre, config.title)
+      ? InitialProjectBundleSchema
+      : rejectOnce(InitialProjectBundleSchema, (d) =>
+          findCastMoneyIssues(d.initialCharacters, { heroMayChaseMoney: proposalOpensOnMoney }),
+        ),
+    // One syntax fix and one content fix can both be needed on an output this long.
+    maxRepairAttempts: 3,
     schemaHint: INITIAL_BUNDLE_HINT,
     label: "architect:init",
   });
@@ -347,7 +379,6 @@ export async function extendBookOutlineSaga(input: {
   targetTotalChapters: number;
   serialMode?: "fixed" | "ongoing";
   userDirectionHint?: string;
-  narrativeMode?: NarrativeMode;
 }): Promise<{ extension: BookOutlineSagaExtension; reasoning?: string }> {
   const worldLedgerText = formatWorldLedgerForPrompt(input.worldLedger);
   const volumePlanSpec: string[] = [];
@@ -364,10 +395,6 @@ export async function extendBookOutlineSaga(input: {
     ...(input.userDirectionHint?.trim()
       ? ["", `【作者指定的新篇章走向（最高优先级）】${input.userDirectionHint.trim()}`]
       : []),
-    "",
-    formatNarrativeModeSystemDirective(input.narrativeMode),
-    "",
-    formatNarrativeModeRoleDirective(input.narrativeMode, "architect"),
     "",
     "【世界观摘要】",
     input.worldBible.slice(0, 2200),
@@ -395,7 +422,7 @@ export async function extendBookOutlineSaga(input: {
     input.openForeshadowingSummary || "无",
     "",
     "要求：",
-    "1. 新篇章必须实现**格局升级、换舞台或引入更高层级的势力/规则矛盾**，严禁重复前几卷打过的同类对手与套路。",
+    "1. 结局和主角这条线已经定了，不能改。新的每一卷都要让故事离这个结局更近，也不要重复前几卷的矛盾。",
     "2. 合理分配长线伏笔的推进与回收窗口，确保每卷都有独立鲜明的高潮收束。",
     "严格输出以下 JSON 结构：",
     SAGA_EXTENSION_HINT,
@@ -423,102 +450,6 @@ export async function extendBookOutlineSaga(input: {
         input.chaptersPerVolume,
         input.targetTotalChapters,
       ),
-    },
-    reasoning: result.reasoningContent,
-  };
-}
-
-export async function generateNextVolumeOutline(input: {
-  gateway: LLMGateway;
-  worldBible: string;
-  bookOutline: BookOutline;
-  volumeSummaries: VolumeSummary[];
-  sagaSummaries?: SagaSummary[];
-  worldLedger?: WorldLedger | null;
-  volumeNumber: number;
-  startChapter: number;
-  endChapter: number;
-  openForeshadowingSummary: string;
-  narrativeMode?: NarrativeMode;
-}): Promise<{ volumeOutline: VolumeOutline; reasoning?: string }> {
-  const volMeta = input.bookOutline.volumes.find((v) => v.volumeNumber === input.volumeNumber);
-  const worldLedgerText = formatWorldLedgerForPrompt(input.worldLedger);
-  const sagaCoveredEnd = (input.sagaSummaries ?? []).reduce(
-    (max, s) => Math.max(max, s.volumeRange[1]),
-    0,
-  );
-  const recentVolSummaries = input.volumeSummaries.filter(
-    (v) => v.volumeNumber > sagaCoveredEnd || v.volumeNumber >= input.volumeNumber - 3,
-  );
-
-  const userPrompt = [
-    `请根据以下全书总纲与前卷演进，生成第 ${input.volumeNumber} 卷的详细分卷大纲（覆盖第 ${input.startChapter} 至第 ${input.endChapter} 章）：`,
-    "",
-    formatNarrativeModeSystemDirective(input.narrativeMode),
-    "",
-    formatNarrativeModeRoleDirective(input.narrativeMode, "architect"),
-    "",
-    "【世界观摘要】",
-    input.worldBible.slice(0, 2500),
-    "",
-    "【本卷在全书总纲中的定位】",
-    volMeta
-      ? `卷名：《${volMeta.title}》｜目标：${volMeta.goal}｜高潮：${volMeta.climax}｜转折：${volMeta.keyTurningPoint}`
-      : `第 ${input.volumeNumber} 卷，承接前卷向结局锚点「${input.bookOutline.endingAnchor}」推进。`,
-    ...(worldLedgerText ? ["", "【当前活世界与势力版图（换地图/阶位演进基准）】", worldLedgerText] : []),
-    ...(input.sagaSummaries && input.sagaSummaries.length > 0
-      ? [
-          "",
-          "【历史篇章大事纪（压缩记忆）】",
-          ...input.sagaSummaries.map(
-            (s) =>
-              `- 第${s.sagaNumber}篇《${s.title}》（第${s.volumeRange[0]}-${s.volumeRange[1]}卷）：${s.summary}`,
-          ),
-        ]
-      : []),
-    "",
-    "【近期前卷总结】",
-    recentVolSummaries.map((v) => `- 第${v.volumeNumber}卷《${v.title}》：${v.summary}`).join("\n") || "无",
-    "",
-    "【当前尚未回收的伏笔】",
-    input.openForeshadowingSummary || "无",
-    "",
-    `要求：为第 ${input.startChapter} 至第 ${input.endChapter} 章生成全部 chapterSketches，确保相邻章因果紧咬、冲突模式多样、推动舞台/对手层级升级并包含清晰起伏与主角反制节点。`,
-    "严格输出以下 JSON 结构：",
-    NEXT_VOLUME_HINT,
-  ].join("\n");
-
-  const nextVolGateSchema = VolumeOutlineSchema.superRefine((vol, ctx) => {
-    requireChapterSketches(vol, ctx);
-    const outOfBounds = vol.chapterSketches
-      .map((s) => s.chapterNumber)
-      .filter((ch) => ch < input.startChapter || ch > input.endChapter);
-    if (outOfBounds.length > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["chapterSketches"],
-        message: `第 ${input.volumeNumber} 卷 chapterSketches 存在超出本卷范围 [${input.startChapter}, ${input.endChapter}] 的章号：${outOfBounds.join("、")}。请将所有 chapterSketches 的 chapterNumber 严格重编号为 ${input.startChapter} 至 ${input.endChapter}，并删除超出范围的多余章节。`,
-      });
-    }
-  });
-
-  const result = await generateStructured({
-    gateway: input.gateway,
-    role: "architect",
-    messages: [
-      { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
-      { role: "user", content: userPrompt },
-    ],
-    schema: nextVolGateSchema,
-    schemaHint: NEXT_VOLUME_HINT,
-    maxRepairAttempts: 3,
-    label: `architect:vol-${input.volumeNumber}`,
-  });
-
-  return {
-    volumeOutline: {
-      ...result.data,
-      volumeNumber: input.volumeNumber,
     },
     reasoning: result.reasoningContent,
   };
@@ -563,7 +494,7 @@ export async function reshapeStyleGuideForMode(
     "",
     formatNarrativeModeSystemDirective(input.targetMode),
     "",
-    formatNarrativeModeRoleDirective(input.targetMode, "style_guide_reshape"),
+    formatStyleGuideModeDirective(input.targetMode),
     ...(input.customHint?.trim()
       ? ["", `【作者额外微调要求（最高优先级）】\n${input.customHint.trim()}`]
       : []),

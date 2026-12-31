@@ -25,7 +25,7 @@ export interface BufferedEvent {
 
 export interface LiveStreamPreview {
   chapterNumber: number;
-  stage: "DRAFT" | "POLISH";
+  stage: "DRAFT";
   attempt?: number;
   label?: string;
   text: string;

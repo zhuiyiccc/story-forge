@@ -12,10 +12,7 @@ export type HookType =
   | "dilemma"
   | "escalation"
   | "lingering_aftermath";
-export type OutlinerBakeoffMode = "off" | "key_chapters" | "always";
 export type KeyChapterWriterUpgrade = "off" | "explicit_route" | "auto_pro";
-export type DraftWorkflow = "classic" | "pick";
-export type AutonomyMode = "director_every_chapter" | "director_key_chapters" | "full_auto";
 export type ReaderPromiseCategory =
   | "mystery"
   | "growth"
@@ -24,10 +21,7 @@ export type ReaderPromiseCategory =
   | "milestone";
 
 export interface CraftStrategyConfigData {
-  autonomyMode?: AutonomyMode;
-  outlinerBakeoff: OutlinerBakeoffMode;
   keyChapterWriterUpgrade: KeyChapterWriterUpgrade;
-  draftWorkflow?: DraftWorkflow;
   draftCandidates?: number;
 }
 
@@ -44,7 +38,6 @@ export type PendingPickData = { chapterNumber: number } & (
         title: string;
         summary: string;
         offstage: string;
-        offPlan: boolean;
         changes: string[];
         notes: string[];
       }>;
@@ -55,6 +48,13 @@ export type PendingPickData = { chapterNumber: number } & (
         volumes: Array<{ volumeNumber: number; goal: string; climax: string; keyTurningPoint: string }>;
       };
       previousPick?: DirectionPickSelection;
+    }
+  | {
+      kind: "beats";
+      title: string;
+      beats: ChapterBeatsData;
+      outline: { volumeGoal: string; ending: string };
+      canBackToDirections?: boolean;
     }
   | {
       kind: "drafts";
@@ -83,12 +83,13 @@ export type PendingPickData = { chapterNumber: number } & (
 
 export type PickAnswerData =
   | { kind: "directions"; indexes: number[]; note: string; acceptFarPoints: boolean }
+  | { kind: "beats"; beats: ChapterBeatsData }
   | { kind: "drafts"; index: number }
   | { kind: "facts"; decisions: Array<"fix" | "keep" | "ignore"> }
   | { kind: "final"; body: string }
   | { kind: "recheck"; body: string }
-  | { kind: "back"; to: "directions" | "drafts" }
-  | { kind: "redo"; what: "directions" | "drafts"; guidance?: string };
+  | { kind: "back"; to: "directions" | "beats" | "drafts" }
+  | { kind: "redo"; what: "directions" | "beats" | "drafts"; guidance?: string };
 
 export interface DraftRefineHunkData {
   id: string;
@@ -144,7 +145,7 @@ export interface StoryProposalItem {
 
 export interface LiveStreamPreview {
   chapterNumber: number;
-  stage: "DRAFT" | "POLISH";
+  stage: "DRAFT";
   attempt?: number;
   label?: string;
   text: string;
@@ -345,6 +346,7 @@ export interface ChapterBeatsData {
   midChapterTurn?: string;
   payoffPoint?: string;
   chapterHook?: string;
+  outlineStep?: string;
   offstage?: string;
   agreedChanges?: string[];
   contextGrounding?: string[];
@@ -582,7 +584,7 @@ export interface ChapterDiffRecord {
   chapterNumber: number;
   beforeBody: string;
   afterBody: string;
-  source: "line_editor" | "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
+  source: "director_polish" | "director_rewrite" | "manual_edit" | "ai_chat";
   beforeScore?: number;
   afterScore?: number;
   note?: string;
@@ -613,13 +615,6 @@ export interface ChapterListItem {
   closingScenePattern?: string;
   endingState?: string;
   finalScore: number | null;
-  linterScore: number | null;
-  criticScore: number | null;
-  naturalnessScore: number | null;
-  clarityScore?: number | null;
-  engagementScore?: number | null;
-  hookPullScore?: number | null;
-  lineEditorDecision: string | null;
 }
 
 export interface NovelOverview {
@@ -634,7 +629,7 @@ export interface NovelOverview {
     sagaHorizonVolumes?: number;
     volumeClosingWindow: number;
     openEnding: boolean;
-    limits: { maxBudgetUsd: number; maxRewritesPerChapter: number };
+    limits: { maxBudgetUsd: number };
     style: {
       pov: string;
       narrativeMode?: NarrativeMode;
@@ -646,7 +641,6 @@ export interface NovelOverview {
     currentChapter: number;
     currentStage: string;
     completedChapters: number;
-    rewriteAttempt: number;
     usage: {
       totalPromptTokens: number;
       totalCacheHitTokens: number;
@@ -733,50 +727,10 @@ export interface ChapterDetail {
   beats: ChapterBeatsData | null;
   review: {
     attempts: number;
-    prePolishLint: LintReport;
-    postPolishLint?: LintReport;
-    lineEditorApplied: boolean;
-    lineEditorDecision: string;
-    wordCountBeforePolish: number;
-    wordCountAfterPolish: number;
-    finalScore: number;
-    /** Set when the chapter was chosen from several drafts; no critic ran on it */
+    lint: LintReport;
+    /** Set when the chapter was chosen from several drafts */
     draftPick?: { by: "user" | "code"; index: number; candidates: number };
     warnings: string[];
-    criticReview: {
-      pass: boolean;
-      overallScore: number;
-      naturalnessScore: number;
-      clarityScore?: number;
-      engagementScore?: number;
-      hookPullScore?: number;
-      continuityErrors: Array<{
-        severity: string;
-        paragraphIndex?: number;
-        description: string;
-        fixSuggestion: string;
-      }>;
-      oocIssues: Array<{ character: string; description: string }>;
-      bloatIssues: Array<{
-        paragraphIndex: number;
-        type: string;
-        quote: string;
-        trimAdvice: string;
-      }>;
-      naturalnessIssues: Array<{
-        paragraphIndex: number;
-        type: string;
-        quote: string;
-        polishAdvice: string;
-      }>;
-      engagementIssues?: Array<{
-        paragraphIndex?: number;
-        type: string;
-        quote?: string;
-        fixAdvice: string;
-      }>;
-      revisionInstructions: string;
-    };
   } | null;
   hasDiff?: boolean;
   illustration?: ChapterIllustrationInfo | null;
@@ -864,7 +818,7 @@ export interface BiblePayload {
   config: {
     providers: Record<string, ProviderConfigItem>;
     models: Record<
-      "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist" | "auditor",
+      "architect" | "outliner" | "writer" | "critic" | "lineEditor" | "archivist",
       ModelRouteItem
     > & {
       writerKeyChapter?: ModelRouteItem;
@@ -915,24 +869,12 @@ export interface ForeshadowingItem {
   resolutionNote?: string;
 }
 
-export interface AuditReport {
-  auditedAtChapter: number;
-  driftAssessment: string;
-  summary: string;
-  overdueForeshadowingIds: string[];
-  foreshadowingIdsToClose?: Array<{ id: string; status: string; reason: string }>;
-  repeatedPatternsWarning: string[];
-  bannedConflictPatterns?: string[];
-  pacingAdjustments: string[];
-}
-
 export interface MemoryPayload {
   characters: CharacterItem[];
   foreshadowing: ForeshadowingItem[];
   canonicalFacts?: CanonicalFactItem[];
   directorNotes?: DirectorNoteItem[];
   timeline: NovelOverview["timeline"];
-  audits: AuditReport[];
   chapterSummaries?: ChapterListItem[];
   volumeSummaries: Array<{
     volumeNumber: number;
@@ -1346,13 +1288,6 @@ export interface NovelEvalReportData {
   quality: {
     avgFreshLintScore: number;
     minFreshLintScore: number;
-    avgFinalScore: number | null;
-    avgCriticOverall: number | null;
-    avgNaturalness: number | null;
-    avgClarity: number | null;
-    avgEngagement: number | null;
-    lineEditorAppliedRate: number;
-    avgLineEditorLintGain: number | null;
     per10kWords: {
       tier1Cliches: number;
       tier2Cliches: number;
@@ -1380,7 +1315,6 @@ export interface NovelEvalReportData {
     sagaSummariesCount: number;
     worldLedgerFactions: number;
     worldLedgerRegions: number;
-    auditReportsCount: number;
     styleReferenceEnabled: boolean;
   };
   pacing: {

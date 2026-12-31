@@ -31,7 +31,7 @@ export function setLiveStreamPreview(next: LiveStreamPreview | null): void {
 
 export function appendLiveStreamDelta(input: {
   chapterNumber: number;
-  stage: "DRAFT" | "POLISH";
+  stage: "DRAFT";
   delta: string;
   accumulatedChars: number;
   timestamp: string;

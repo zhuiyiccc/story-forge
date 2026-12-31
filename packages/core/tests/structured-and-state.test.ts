@@ -4,17 +4,14 @@ import {
   BookOutlineSagaExtensionSchema,
   BudgetExceededError,
   ChapterBeatsSchema,
-  CriticReviewSchema,
   OpenAICompatibleGateway,
   StateExtractionDiffSchema,
   StyleReferenceFingerprintSchema,
   buildEpubBuffer,
-  buildPacingAndContinuityDirectives,
   buildStaticSystemPrefix,
   createDefaultNovelConfig,
   extractEntityWhitelist,
   extractJsonText,
-  formatDynamicChapterContext,
   formatFeaturedCharacters,
   generateStructured,
   mergeChapterStateDiff,
@@ -25,7 +22,6 @@ import {
   stripNullObjectProperties,
   type BookOutline,
   type ChapterBeats,
-  type ChapterSummary,
   type CharacterState,
   type LLMCallRequest,
   type LLMCallResult,
@@ -294,21 +290,7 @@ describe("generateStructured Zod auto-repair", () => {
     expect(ch1Beats.beats).toHaveLength(2);
     expect(ch1Beats.doNotRecap).toEqual([]);
 
-    // 4. CriticReviewSchema coerces "P3" / "[P12]" string indices and defaults missing paragraphIndex
-    const criticParsed = CriticReviewSchema.parse({
-      pass: true,
-      overallScore: 88,
-      naturalnessScore: 86,
-      continuityErrors: [{ severity: "minor", paragraphIndex: "[P12]", description: "小瑕疵", fixSuggestion: "微调" }],
-      bloatIssues: [{ type: "recap", quote: "前情复述", trimAdvice: "删去" }],
-      naturalnessIssues: [{ paragraphIndex: "P3", type: "robotic_dialogue", quote: "台词", polishAdvice: "改口语" }],
-      beatCoverage: { coveredCount: 3, missingBeats: [] },
-    });
-    expect(criticParsed.continuityErrors[0]?.paragraphIndex).toBe(12);
-    expect(criticParsed.bloatIssues[0]?.paragraphIndex).toBe(0);
-    expect(criticParsed.naturalnessIssues[0]?.paragraphIndex).toBe(3);
-
-    // 5. StyleReferenceFingerprintSchema clips verbose descriptions cleanly
+    // 4. StyleReferenceFingerprintSchema clips verbose descriptions cleanly
     const fp = StyleReferenceFingerprintSchema.parse({
       sentenceRhythm: "节".repeat(420),
       dictionTexture: "词".repeat(350),
@@ -791,159 +773,6 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     expect(resolved.appliedChapterNoteIds).toEqual(["d3"]);
   });
 
-  it("enforces Golden 3 Chapters, separates true payoff from reversal, and injects endingState seam bridges", () => {
-    const mkSummary = (
-      ch: number,
-      emotionalBeat: ChapterSummary["emotionalBeat"],
-      endingState?: string,
-    ): ChapterSummary => ({
-      chapterNumber: ch,
-      volumeNumber: 1,
-      title: `第${ch}章`,
-      wordCount: 2500,
-      openingType: "action",
-      endingType: "hook_dialogue",
-      emotionalBeat,
-      conflictPattern: `模式${ch}`,
-      summary: `第${ch}章摘要`,
-      keyEvents: [`事件${ch}`],
-      unresolvedThreads: [`悬念${ch}`],
-      closingScenePattern: `场景${ch}`,
-      endingState,
-    });
-
-    // Ch 1 gets slim opening principle AND forbids upfront manual/popup dumps
-    const ch1Dirs = buildPacingAndContinuityDirectives({
-      chapterNumber: 1,
-      narrativeMode: "engaging_plot",
-      recentSummaries: [],
-    });
-    expect(ch1Dirs.some((d) => d.includes("第 1 章开局原则"))).toBe(true);
-    expect(ch1Dirs.some((d) => d.includes("开局说明书灌输"))).toBe(true);
-
-    // Ch 2 gets strict seam bridge using previous chapter's endingState
-    const ch2Dirs = buildPacingAndContinuityDirectives({
-      chapterNumber: 2,
-      narrativeMode: "engaging_plot",
-      recentSummaries: [
-        mkSummary(1, "buildup", "顾青禾在电话里急问沈迟戏票是不是成对的，正等沈迟回答"),
-      ],
-    });
-    expect(ch2Dirs.some((d) => d.includes("章间硬衔接铁律") && d.includes("顾青禾在电话里急问"))).toBe(true);
-
-    // Reversal does NOT reset payoff gap! 2 non-payoff chapters (buildup + reversal) in engaging_plot MUST force payoff
-    const ch5Dirs = buildPacingAndContinuityDirectives({
-      chapterNumber: 5,
-      narrativeMode: "engaging_plot",
-      recentSummaries: [
-        mkSummary(2, "payoff"),
-        mkSummary(3, "buildup"),
-        mkSummary(4, "reversal"),
-      ],
-    });
-    expect(
-      ch5Dirs.some((d) => d.includes("情绪兑现调节") && d.includes("连续 2 章")),
-    ).toBe(true);
-
-    // high_payoff triggers payoff after just 1 non-payoff chapter
-    const highPayoffDirs = buildPacingAndContinuityDirectives({
-      chapterNumber: 4,
-      narrativeMode: "high_payoff",
-      recentSummaries: [mkSummary(2, "payoff"), mkSummary(3, "reversal")],
-    });
-    expect(highPayoffDirs.some((d) => d.includes("情绪兑现调节"))).toBe(true);
-
-    // literary_suspense allows up to 2 non-payoff chapters before forcing payoff on the 3rd
-    const litDirsWait = buildPacingAndContinuityDirectives({
-      chapterNumber: 5,
-      narrativeMode: "literary_suspense",
-      recentSummaries: [mkSummary(2, "payoff"), mkSummary(3, "buildup"), mkSummary(4, "reversal")],
-    });
-    expect(litDirsWait.some((d) => d.includes("情绪兑现调节"))).toBe(false);
-
-    const litDirsForce = buildPacingAndContinuityDirectives({
-      chapterNumber: 6,
-      narrativeMode: "literary_suspense",
-      recentSummaries: [
-        mkSummary(2, "payoff"),
-        mkSummary(3, "buildup"),
-        mkSummary(4, "reversal"),
-        mkSummary(5, "breather"),
-      ],
-    });
-    expect(litDirsForce.some((d) => d.includes("情绪兑现调节"))).toBe(true);
-
-    // CriticReviewSchema stays 100% backward-compatible with legacy JSON while parsing new clarity/engagement fields
-    const legacyReview = CriticReviewSchema.parse({
-      pass: true,
-      overallScore: 86,
-      naturalnessScore: 85,
-      beatCoverage: { coveredCount: 3, missingBeats: [] },
-    });
-    expect(legacyReview.clarityScore).toBeUndefined();
-    expect(legacyReview.engagementIssues).toEqual([]);
-
-    const upgradedReview = CriticReviewSchema.parse({
-      pass: false,
-      overallScore: 72,
-      naturalnessScore: 80,
-      clarityScore: 62,
-      engagementScore: 60,
-      engagementIssues: [
-        {
-          paragraphIndex: 0,
-          type: "broken_opening_seam",
-          fixAdvice: "开篇丢掉了上一章结尾的来电质问，必须先回应电话再切场景",
-        },
-      ],
-      beatCoverage: { coveredCount: 3, missingBeats: [] },
-      revisionInstructions: "补上开头来电衔接并提前引爆中段交锋",
-    });
-    expect(upgradedReview.clarityScore).toBe(62);
-    expect(upgradedReview.engagementIssues).toHaveLength(1);
-
-    // Dynamic context renders new beats fields and previous chapter endingState
-    const ctxText = formatDynamicChapterContext({
-      chapterNumber: 3,
-      timeline: { currentDay: 2, timeOfDay: "深夜", seasonOrDate: "深秋", recentEvents: [] },
-      characters: [],
-      featuredNamesOrIds: [],
-      relevantForeshadowing: [],
-      recentSummaries: [mkSummary(2, "buildup", "电话里顾青禾质问票是否成对")],
-      previousChapterTail: "“你先别管我是谁。票，是不是一对一对的？”",
-      beats: {
-        chapterNumber: 3,
-        volumeNumber: 1,
-        title: "接电话之后",
-        povCharacter: "沈迟",
-        openingType: "dialogue",
-        endingType: "reversal",
-        emotionalBeat: "payoff",
-        conflictPattern: "正面破局",
-        openingBridge: "直接接上第2章末的电话，沈迟用钢印细节反套顾青禾底牌",
-        coreConflict: "傅九章抢先截胡证人，沈迟必须在十分钟内赶到医院抢下真票",
-        protagonistGoal: "联合顾青禾设局反阴傅九章",
-        midChapterTurn: "中段在急诊走廊当众戳穿傅九章的假租赁协议",
-        payoffPoint: "逼得傅九章当场丢掉先手并抢回关键票根",
-        featuredCharacters: ["沈迟"],
-        beats: [
-          { order: 1, sceneLocation: "戏院", characters: ["沈迟"], action: "接电话定计", delta: "与顾青禾达成临时结盟" },
-          { order: 2, sceneLocation: "急诊科", characters: ["沈迟"], action: "设局对峙", delta: "中段揭穿傅九章谎言" },
-          { order: 3, sceneLocation: "走廊", characters: ["沈迟"], action: "反抢票根", delta: "拿下主动权逼退反派" },
-        ],
-        doNotRecap: ["不复述老人暴毙"],
-        secretsDoNotRevealYet: [],
-        foreshadowingToPlant: [],
-        foreshadowingToAdvanceOrResolve: [],
-        targetWordRange: [2000, 3200],
-      },
-    });
-    expect(ctxText).toContain("上章章末现场锚点：电话里顾青禾质问票是否成对");
-    expect(ctxText).toContain("承上衔接方案（第 1 拍必须落实）：直接接上第2章末的电话");
-    expect(ctxText).toContain("中段加速/推进节点");
-    expect(ctxText).toContain("本章爽点/情绪兑现点");
-  });
-
   it("retains newest coreFacts past 20, guards inventory ordinal collisions, and sanitizes EPUB XML & ZIP DOS dates", () => {
     const existingCoreFacts = Array.from({ length: 20 }, (_, i) => `早期核心事实_${i + 1}`);
     const protag: CharacterState = {
@@ -1073,17 +902,12 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     expect(rawUncompressed.length).toBeGreaterThan(epub.length);
   });
 
-  it("decouples role directives across all 3 narrativeModes, strips missing_sensory_anchor in high_payoff Critic, and reshapes style-guide.md", async () => {
+  it("separates backstage notes from what readers know, and reshapes style-guide.md", async () => {
     const {
       ChapterBeatsSchema,
-      CriticReviewSchema,
       formatDynamicChapterContext,
-      formatNarrativeModeRoleDirective,
       reshapeStyleGuideForMode,
-      StyleConfigSchema,
-      lintChapter,
     } = await import("../src/index.js");
-    const { reviewChapter } = await import("../src/agents/critic.js");
 
     // 0. Cold-reader contextGrounding & backstage-vs-reader boundary isolation
     const parsedBeats = ChapterBeatsSchema.parse({
@@ -1140,61 +964,6 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
     expect(assembledCtx).toContain("本章来龙去脉白话铺垫清单");
     expect(assembledCtx).toContain("修库房铁锁时撞见过私吞补贴银箱");
 
-    const parsedJumpReview = CriticReviewSchema.parse({
-      pass: false,
-      overallScore: 68,
-      naturalnessScore: 82,
-      clarityScore: 65,
-      engagementScore: 76,
-      engagementIssues: [
-        {
-          paragraphIndex: 3,
-          type: "unexplained_jump",
-          fixAdvice: "普通读者没看过后台卡片，请补两句白话说明铁匠如何得知补贴贪墨。",
-        },
-      ],
-      beatCoverage: { coveredCount: 3, missingBeats: [] },
-      revisionInstructions: "补齐前因",
-    });
-    expect(parsedJumpReview.engagementIssues[0]?.type).toBe("unexplained_jump");
-
-    // 1. Role directives isolate shuangwen vs literary_suspense without cross-pollination
-    const criticHigh = formatNarrativeModeRoleDirective("high_payoff", "critic");
-    const criticLit = formatNarrativeModeRoleDirective("literary_suspense", "critic");
-    expect(criticHigh).toContain("禁止使用 `missing_sensory_anchor`");
-    expect(criticHigh).toContain("纯读者盲测");
-    expect(criticHigh).toContain("严禁误删必要前因/判断");
-    expect(criticLit).toContain("守护冷峻质感与留白");
-
-    // 2. Critic deterministically strips rogue missing_sensory_anchor ONLY in high_payoff
-    const mockCriticJson = JSON.stringify({
-      pass: true,
-      overallScore: 88,
-      naturalnessScore: 86,
-      clarityScore: 90,
-      engagementScore: 89,
-      continuityErrors: [],
-      oocIssues: [],
-      bloatIssues: [],
-      naturalnessIssues: [
-        {
-          paragraphIndex: 1,
-          type: "missing_sensory_anchor",
-          quote: "他冷冷开口质问。",
-          polishAdvice: "补一个烛火或发针道具锚点。",
-        },
-        {
-          paragraphIndex: 2,
-          type: "robotic_dialogue",
-          quote: "请汇报情况。",
-          polishAdvice: "改成口语打断。",
-        },
-      ],
-      engagementIssues: [],
-      beatCoverage: { coveredCount: 2, missingBeats: [] },
-      revisionInstructions: "",
-    });
-
     const makeMockGateway = (reply: string): LLMGateway => ({
       complete: async () => ({
         content: reply,
@@ -1216,80 +985,7 @@ describe("mergeChapterStateDiff incremental ledger updates", () => {
       setEventListener: () => {},
     });
 
-    const baseBeats = {
-      chapterNumber: 1,
-      volumeNumber: 1,
-      title: "破局",
-      povCharacter: "林恩",
-      openingType: "action" as const,
-      endingType: "reversal" as const,
-      emotionalBeat: "payoff" as const,
-      conflictPattern: "正面反制",
-      chapterHook: "神座点亮第二格",
-      forbiddenClosingMotifs: [],
-      featuredCharacters: ["林恩"],
-      beats: [
-        { order: 1, sceneLocation: "神座", characters: ["林恩"], action: "赐种破局", delta: "反杀强敌并收割反哺" },
-      ],
-      doNotRecap: ["无"],
-      secretsDoNotRevealYet: [],
-      foreshadowingToPlant: [],
-      foreshadowingToAdvanceOrResolve: [],
-      targetWordRange: [1500, 2500] as [number, number],
-    };
-
-    const draftBody = "林恩俯瞰人间，一指落下源质火种。“跪下。”对手当场崩碎，百倍源质轰然回流神座。";
-    const lintReport = lintChapter({
-      body: draftBody,
-      styleConfig: StyleConfigSchema.parse({ narrativeMode: "high_payoff" }),
-      beatCount: 1,
-    });
-
-    const commonReviewArgs = {
-      gateway: makeMockGateway(mockCriticJson),
-      worldBible: "# 世界观",
-      styleGuide: "# 文风",
-      bookOutline: {
-        premise: "幕后造神",
-        theme: "主宰",
-        protagonistArc: "登神",
-        endingAnchor: "重塑神界",
-        volumes: [{ volumeNumber: 1, title: "卷一", chapterRange: [1, 10] as [number, number], goal: "起步", climax: "决战", keyTurningPoint: "晋升" }],
-      },
-      volumeOutline: {
-        volumeNumber: 1,
-        title: "卷一",
-        mainConflict: "打破垄断",
-        milestones: [],
-        chapterSketches: [],
-      },
-      volumeSummaries: [],
-      beats: baseBeats,
-      timeline: { currentDay: 1, timeOfDay: "清晨", seasonOrDate: "深秋", recentEvents: [] },
-      characters: [],
-      relevantForeshadowing: [],
-      recentSummaries: [],
-      draftBody,
-      lintReport,
-    };
-
-    const highPayoffReview = await reviewChapter({
-      ...commonReviewArgs,
-      narrativeMode: "high_payoff",
-    });
-    expect(highPayoffReview.review.naturalnessIssues).toHaveLength(1);
-    expect(highPayoffReview.review.naturalnessIssues[0]?.type).toBe("robotic_dialogue");
-
-    const literaryReview = await reviewChapter({
-      ...commonReviewArgs,
-      narrativeMode: "literary_suspense",
-    });
-    expect(literaryReview.review.naturalnessIssues).toHaveLength(2);
-    expect(
-      literaryReview.review.naturalnessIssues.some((n) => n.type === "missing_sensory_anchor"),
-    ).toBe(true);
-
-    // 3. reshapeStyleGuideForMode strips <think> & markdown fences and injects target mode rules
+    // 1. reshapeStyleGuideForMode strips <think> & markdown fences and injects target mode rules
     let capturedPrompt = "";
     const reshapeGateway: LLMGateway = {
       ...makeMockGateway(""),

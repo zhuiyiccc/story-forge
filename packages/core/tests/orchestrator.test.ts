@@ -8,12 +8,12 @@ import {
   chooseAngles,
   findDirectionFactIssues,
   findRepetition,
+  type ChapterBeats,
   type ChapterDirection,
   FileSystemNovelRepository,
   StoryOrchestrator,
   closeAllNovelRepositories,
   createDefaultNovelConfig,
-  evaluateLineEditorGuard,
   generateStoryProposals,
   readPendingPick,
   reconcileProps,
@@ -22,12 +22,19 @@ import {
   type LLMCallRequest,
   type LLMCallResult,
   type LLMGateway,
-  type StyleLintReport,
   type UsageStats,
 } from "../src/index.js";
-import { runDraftLintCriticStage } from "../src/core/orchestrator/draft-critic-loop.js";
-import { runPolishStage } from "../src/core/orchestrator/polish-stage.js";
-import { lintChapter } from "../src/quality/style-linter.js";
+
+const FRAME_BEATS = {
+  outlineStep: "弄清冷库里藏着什么",
+  beats: ["核对箱单", "赶到排水渠", "查看铁栅栏"].map((action, i) => ({
+    place: "报亭",
+    who: ["陈砚", "林霜"],
+    action,
+    obstacle: i === 1 ? "巡防队换岗" : "",
+    result: `${action}之后有了新线索`,
+  })),
+};
 
 function makeSolidBody(chapterNum: number, withCliche = false): string {
   const clicheLine = withCliche
@@ -184,7 +191,6 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
             title: `测试走向${ch}-${n}`,
             summary: `第${ch}章陈砚与林霜沿第${n}条线索推进调查。`,
             offstage: "",
-            offPlan: n === 4,
             cast: ["陈砚", "林霜"],
             place: `冷库点位${ch}`,
             conflict: kinds[n - 1 + shift],
@@ -203,6 +209,7 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
           start: `第${ch}章承接前文，陈砚与林霜核对线索`,
           endLocation: `冷库点位${ch}`,
           end: "发现新的关键物证并准备进一步核查",
+          ...FRAME_BEATS,
           mustHappen: [`第${ch}章发现新证据`],
           facts: [],
           secrets: ["最终保护伞姓名"],
@@ -214,68 +221,9 @@ function createMockPipelineGateway(): { gateway: LLMGateway; calls: string[] } {
       } else if (label.startsWith("writer:candidate-")) {
         const ch = Number.parseInt(label.match(/ch-(\d+)/)?.[1] ?? "1", 10);
         content = makeSolidBody(ch, false);
-      } else if (label.startsWith("outliner:ch-")) {
-        const ch = Number.parseInt(label.replace("outliner:ch-", ""), 10);
-        const openings = ["action", "dialogue", "detail"] as const;
-        const endings = ["reveal", "freeze_action", "hook_dialogue"] as const;
-        content = JSON.stringify({
-          chapterNumber: ch,
-          volumeNumber: 1,
-          title: `测试章节${ch}`,
-          povCharacter: "陈砚",
-          openingType: openings[(ch - 1) % openings.length],
-          endingType: endings[(ch - 1) % endings.length],
-          conflictPattern: `模式${ch}`,
-          featuredCharacters: ["char_chenyan", "char_linshuang"],
-          beats: [
-            { order: 1, sceneLocation: "茶馆", characters: ["陈砚", "林霜"], action: "核对蓝图", delta: "确认假报关货物仍在冷库" },
-            { order: 2, sceneLocation: "后巷", characters: ["陈砚", "林霜"], action: "避开巡逻车", delta: "顺利抵达排水渠入口" },
-            { order: 3, sceneLocation: "冷库外围", characters: ["陈砚", "林霜"], action: "发现异常痕迹", delta: "找到新线索指向内部接应者" },
-          ],
-          doNotRecap: ["不复述雾港工业背景"],
-          secretsDoNotRevealYet: ["最终保护伞姓名"],
-          foreshadowingToPlant: ch === 1 ? ["老何失踪去向"] : [],
-          foreshadowingToAdvanceOrResolve: [],
-          targetWordRange: [900, 2000],
-        });
-      } else if (label.startsWith("writer:draft:ch-")) {
-        const ch = Number.parseInt(label.replace("writer:draft:ch-", ""), 10);
-        // Chapter 1 intentionally contains a Tier 1 cliché so LineEditor runs surgically;
-        // Chapter 2 is completely clean so Surgical LineEditor skips it;
-        // Chapter 3 also triggers LineEditor, which will over-trim to test the safety guard!
-        content = makeSolidBody(ch, ch === 1 || ch === 3);
-      } else if (label.startsWith("critic:ch-")) {
-        const ch = Number.parseInt(label.replace("critic:ch-", ""), 10);
-        content = JSON.stringify({
-          pass: true,
-          overallScore: 88,
-          naturalnessScore: 90,
-          continuityErrors: [],
-          oocIssues: [],
-          bloatIssues:
-            ch === 1
-              ? [
-                  {
-                    paragraphIndex: 9,
-                    type: "semantic_repeat",
-                    quote: "屋里空气仿佛凝固，陈砚嘴角勾起一抹不易察觉的弧度",
-                    trimAdvice: "删去套话，改为具体视线动作",
-                  },
-                ]
-              : [],
-          naturalnessIssues: [],
-          beatCoverage: { coveredCount: 3, missingBeats: [] },
-          revisionInstructions: "",
-        });
-      } else if (label.startsWith("lineEditor:ch-")) {
-        const ch = Number.parseInt(label.replace("lineEditor:ch-", ""), 10);
-        if (ch === 1) {
-          // Surgical fix: removes cliché cleanly while keeping 98% of vivid prose intact
-          content = makeSolidBody(1, false);
-        } else {
-          // Chapter 3 simulates an over-aggressive editor slashing > 50% of the text -> safety guard must revert!
-          content = "陈砚和林霜核对了图纸，去了排水渠，发现配电间热水壶还亮着灯。";
-        }
+      } else if (label === "writer:revise:ch-1") {
+        // Far too short, so the original chapter must be kept
+        content = "陈砚和林霜核对了图纸，去了排水渠，发现配电间热水壶还亮着灯。";
       } else if (label.startsWith("archivist:ch-")) {
         const ch = Number.parseInt(label.replace("archivist:ch-", ""), 10);
         content = JSON.stringify({
@@ -356,7 +304,6 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     title: `走向${n}`,
     summary: `陈砚和林霜第${n}种碰撞`,
     offstage: n === 2 ? "老何正在销毁账本" : "",
-    offPlan: n === 4,
     cast: ["陈砚", "林霜"],
     place: `地点${n}`,
     conflict: KINDS[n - 1]!,
@@ -410,6 +357,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
           start: "陈砚推门进来，林霜在等他",
           endLocation: `排水渠${ch}`,
           end: "陈砚看见刚被剪断的扎带",
+          ...FRAME_BEATS,
           mustHappen: ["两人决定走水路"],
           facts: ["冷库钥匙只有一把"],
           secrets: ["老何还活着"],
@@ -431,7 +379,6 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       chaptersPerVolume: 10,
     });
     config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
-    config.style.craft.draftWorkflow = "pick";
     const orchestrator = new StoryOrchestrator(repo, gateway);
     await orchestrator.initProject(config);
     const initPrompt = requests[0]!.messages.at(-1)!.content;
@@ -442,9 +389,17 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     const resume = (chapters = 1) => orchestrator.runChapters({ chapters, resume: true });
     const direct = (ch: number, indexes = [1], note = "") =>
       answerPick(repo, ch, { kind: "directions", indexes, note, acceptFarPoints: false });
+    /** The author's look at the chapter outline: take it as it stands, or edited */
+    const outline = async (edit = (beats: ChapterBeats) => beats) => {
+      const pending = await readPendingPick(repo);
+      if (pending?.kind !== "beats") throw new Error(`expected beats, got ${pending?.kind}`);
+      await answerPick(repo, pending.chapterNumber, { kind: "beats", beats: edit(pending.beats) });
+      return resume();
+    };
     const drafts = async (ch: number, index = 1) => {
       await direct(ch);
       await resume();
+      await outline();
       await answerPick(repo, ch, { kind: "drafts", index });
     };
     /** The author's last look: archive as it stands, or with an edited text */
@@ -454,7 +409,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       await answerPick(repo, pending.chapterNumber, { kind: "final", body: edit(pending.body) });
       return resume(chapters);
     };
-    return { repo, orchestrator, requests, labels, failing, queued, promptOf, resume, direct, drafts, finish, initPrompt };
+    return { repo, orchestrator, requests, labels, failing, queued, promptOf, resume, direct, outline, drafts, finish, initPrompt };
   }
 
   it("lets the author choose the direction, then the draft, and plans no chapter ahead", async () => {
@@ -476,9 +431,11 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     // The author's words correct the plan, for the writer and for the fact check alike.
     t.queued.push({
       prefix: "frame:",
-      value: { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "报亭", end: "两人僵住", mustHappen: ["林霜先开口"], changes: ["林霜说出老何失踪"] },
+      value: { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "报亭", end: "两人僵住", ...FRAME_BEATS, mustHappen: ["林霜先开口"], changes: ["林霜说出老何失踪"] },
     });
-    expect((await t.resume()).awaitingPick).toBe("drafts");
+    expect((await t.resume()).awaitingPick).toBe("beats");
+    expect(t.labels().slice(1)).toEqual(["frame:ch-1"]);
+    expect((await t.outline()).awaitingPick).toBe("drafts");
     expect((await t.repo.readChapterBeats(1))?.agreedChanges).toEqual(["林霜说出老何失踪"]);
     const frame = t.promptOf("frame:ch-1");
     expect(frame).toContain("以这句为准】让林霜先开口");
@@ -514,9 +471,56 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(next).not.toMatch(/"conflict": "[^"]*追逐/);
   });
 
+  it("stops at the chapter outline, and writes exactly what the author confirmed", async () => {
+    const t = await setupPickBook();
+    await t.orchestrator.runChapters({ chapters: 1 });
+    await t.direct(1);
+    expect((await t.resume()).awaitingPick).toBe("beats");
+    const book = await t.repo.readBookOutline();
+    const first = await readPendingPick(t.repo);
+    expect(first?.kind === "beats" && first.outline).toEqual({
+      volumeGoal: book.volumes[0]!.goal,
+      ending: book.endingAnchor,
+    });
+    // Waiting costs nothing, and no draft exists yet to redo.
+    t.requests.length = 0;
+    expect((await t.resume()).awaitingPick).toBe("beats");
+    expect(t.labels()).toEqual([]);
+    await expect(answerPick(t.repo, 1, { kind: "redo", what: "drafts" })).rejects.toThrow("还没有写出稿子");
+
+    // Same direction, another outline, along the author's words
+    await answerPick(t.repo, 1, { kind: "redo", what: "beats", guidance: "别去排水渠" });
+    expect((await t.resume()).awaitingPick).toBe("beats");
+    expect(t.labels()).toEqual(["frame:ch-1"]);
+    expect(t.promptOf("frame:ch-1")).toContain("别去排水渠");
+    expect(t.promptOf("frame:ch-1")).toContain("- 赶到排水渠");
+
+    t.requests.length = 0;
+    await t.outline((b) => ({
+      ...b,
+      beats: b.beats.map((x, i) => (i === 1 ? { ...x, action: "改去老何家敲门", delta: "没人应门" } : x)),
+    }));
+    for (const n of [1, 2, 3]) {
+      const prompt = t.promptOf(`writer:candidate-${n}:ch-1`);
+      expect(prompt).toContain("改去老何家敲门");
+      expect(prompt).not.toContain("赶到排水渠");
+      expect(prompt).toContain(book.endingAnchor);
+      expect(prompt).toContain(book.volumes[0]!.goal);
+    }
+
+    // From the drafts back to the outline: nothing is regenerated until it is confirmed again
+    t.requests.length = 0;
+    await answerPick(t.repo, 1, { kind: "back", to: "beats" });
+    const back = await readPendingPick(t.repo);
+    expect(back?.kind === "beats" && back.beats.beats[1]?.action).toBe("改去老何家敲门");
+    expect(t.labels()).toEqual([]);
+    expect((await t.outline()).awaitingPick).toBe("drafts");
+    expect(t.labels()).toHaveLength(3);
+  });
+
   it("asks for other directions, and for new drafts or a new course after reading them", async () => {
     const t = await setupPickBook();
-    const scripted = { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "排水渠", end: "林霜说：“谁先动手谁滚蛋。”", mustHappen: ["走水路"] };
+    const scripted = { title: "夜", povCharacter: "陈砚", featuredCharacters: ["陈砚"], startLocation: "报亭", start: "陈砚进门", endLocation: "排水渠", end: "林霜说：“谁先动手谁滚蛋。”", ...FRAME_BEATS, mustHappen: ["走水路"] };
     // A frame that scripts the last line is sent back.
     t.queued.push({ prefix: "frame:", value: scripted });
     await t.orchestrator.runChapters({ chapters: 1 });
@@ -526,9 +530,10 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(t.promptOf("directions:ch-1")).toContain("作者已经否掉的走向");
     await t.direct(1);
 
+    expect((await t.resume()).awaitingPick).toBe("beats");
     // A failed sibling never costs a finished draft.
     t.failing.add("writer:candidate-2:ch-1");
-    await expect(t.resume()).rejects.toThrow("network down");
+    await expect(t.outline()).rejects.toThrow("network down");
     expect(t.labels().filter((l) => l?.startsWith("frame:"))).toHaveLength(2);
     expect(await readPendingPick(t.repo)).toBeNull();
     t.failing.clear();
@@ -620,9 +625,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     ]);
     await t.repo.saveSnapshot(0);
     await t.orchestrator.runChapters({ chapters: 1 });
-    await answerPick(t.repo, 1, { kind: "directions", indexes: [1], note: "", acceptFarPoints: false });
-    await t.resume();
-    await answerPick(t.repo, 1, { kind: "drafts", index: 1 });
+    await t.drafts(1);
     t.failing.add("fact-check:ch-1");
     await expect(t.resume()).rejects.toThrow("network down");
     t.failing.clear();
@@ -689,6 +692,11 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       await orchestrator.runChapters({ chapters: 1, resume: true });
       pending = await readPendingPick(repo);
     }
+    if (pending?.kind === "beats") {
+      await answerPick(repo, ch, { kind: "beats", beats: pending.beats });
+      await orchestrator.runChapters({ chapters: 1, resume: true });
+      pending = await readPendingPick(repo);
+    }
     if (pending?.kind === "drafts") {
       await answerPick(repo, ch, { kind: "drafts", index: 1 });
       await orchestrator.runChapters({ chapters: 1, resume: true });
@@ -705,6 +713,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     await t.orchestrator.runChapters({ chapters: 1 });
     await t.direct(1, [2], "先从林霜试探开始");
     await t.resume();
+    await t.outline();
 
     // 1. At drafts: step back to directions (0 LLM calls, preserves directions + previousPick)
     const draftsBeforeBack = await readPendingPick(t.repo);
@@ -725,7 +734,9 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     await t.resume();
     expect(t.promptOf("directions:ch-1")).toContain("让老何留下暗号，偏暗查线索");
     await t.direct(1, [1], "");
-    await t.resume();
+    // A new direction means a new outline, which has to be confirmed again
+    expect((await t.resume()).awaitingPick).toBe("beats");
+    await t.outline();
     const batch1Angles = [1, 2, 3].map((n) =>
       DRAFT_ANGLES.findIndex((a) => t.promptOf(`writer:candidate-${n}:ch-1`).includes(a)),
     );
@@ -790,7 +801,6 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       await commitChapterViaPick(t.orchestrator, t.repo, ch);
     }
     expect((await t.repo.readRunState()).completedChapters).toBe(5);
-    expect(t.labels().some((l) => l?.startsWith("auditor"))).toBe(false);
     expect((await t.repo.readReviewLog(1))?.draftPick?.by).toBe("user");
     const before = (await t.repo.readBookOutline()).endingAnchor;
     t.queued.push({
@@ -860,208 +870,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(reconcileProps(prev, report([], 0, 5), 2)).toEqual({ props: [], warnings: [] });
   });
 
-  it("runs init, surgical polish, skip-clean, post-polish revert guard, search, export, and rollback", async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-test-"));
-    tempDirs.push(tmpDir);
-
-    const repo = new FileSystemNovelRepository(tmpDir);
-    const { gateway } = createMockPipelineGateway();
-    const events: EngineEvent[] = [];
-
-    const config = createDefaultNovelConfig({
-      slug: "fog-harbor",
-      title: "雾港暗账",
-      genre: "都市悬疑",
-      premise: "调查员陈砚追查港口失踪货箱与背后走私黑链。",
-      targetTotalChapters: 5,
-      chaptersPerVolume: 5,
-    });
-    // Adjust word bounds for concise mock fixture
-    config.style.targetWords = { min: 800, ideal: 1100, max: 2000 };
-    config.style.antiDryness.minWordsPerBeat = 200;
-
-    const orchestrator = new StoryOrchestrator(repo, gateway, (e) => events.push(e));
-    await orchestrator.initProject(config);
-
-    expect(await repo.exists()).toBe(true);
-    expect((await repo.readCharacters()).length).toBe(2);
-
-    // 1. Verify surgical polish, skip-clean, and post-polish revert guard via runPolishStage
-    const chars = await repo.readCharacters();
-    const makeBeats = (ch: number) => ({
-      chapterNumber: ch,
-      volumeNumber: 1,
-      title: `测试章节${ch}`,
-      povCharacter: "陈砚",
-      openingType: "action" as const,
-      endingType: "reveal" as const,
-      conflictPattern: `模式${ch}`,
-      featuredCharacters: ["char_chenyan", "char_linshuang"],
-      beats: [
-        { order: 1, sceneLocation: "茶馆", characters: ["陈砚", "林霜"], action: "核对蓝图", delta: "确认货在冷库" },
-        { order: 2, sceneLocation: "冷库", characters: ["陈砚", "林霜"], action: "发现扎带", delta: "锁定线索" },
-      ],
-      doNotRecap: [],
-      secretsDoNotRevealYet: [],
-      foreshadowingToPlant: [],
-      foreshadowingToAdvanceOrResolve: [],
-      targetWordRange: [800, 2000] as [number, number],
-    });
-    const cleanCritic = {
-      pass: true,
-      overallScore: 90,
-      naturalnessScore: 90,
-      continuityErrors: [],
-      oocIssues: [],
-      bloatIssues: [],
-      naturalnessIssues: [],
-      beatCoverage: { coveredCount: 2, missingBeats: [] },
-      revisionInstructions: "",
-    };
-    const ch1Draft = makeSolidBody(1, true);
-    const ch1Lint = lintChapter({ body: ch1Draft, styleConfig: config.style, beatCount: 2 });
-    const polish1 = await runPolishStage({
-      repo,
-      gateway,
-      emit: () => {},
-      persistStage: async () => {},
-      config,
-      chapterNumber: 1,
-      completedChapters: 0,
-      minStageOrder: 0,
-      beats: makeBeats(1),
-      characters: chars,
-      draftBody: ch1Draft,
-      lintReport: ch1Lint,
-      criticReview: {
-        ...cleanCritic,
-        bloatIssues: [
-          { paragraphIndex: 9, type: "semantic_repeat", quote: "空气仿佛凝固", trimAdvice: "删套话" },
-        ],
-      },
-      whitelist: ["陈砚", "林霜", "雾港"],
-      rollingBanlist: [],
-      recentChapterObjs: [],
-      recentChapterEndings: [],
-      ledgerBeforeResources: [],
-      ledgerAfterResources: [],
-      styleReference: null,
-      worldLedger: null,
-    });
-    expect(polish1.lineEditorDecision).toBe("applied");
-    expect(polish1.postPolishLint?.metrics.tier1Count).toBe(0);
-
-    const ch2Draft = makeSolidBody(2, false);
-    const ch2Lint = lintChapter({ body: ch2Draft, styleConfig: config.style, beatCount: 2 });
-    const polish2 = await runPolishStage({
-      repo,
-      gateway,
-      emit: () => {},
-      persistStage: async () => {},
-      config,
-      chapterNumber: 2,
-      completedChapters: 1,
-      minStageOrder: 0,
-      beats: makeBeats(2),
-      characters: chars,
-      draftBody: ch2Draft,
-      lintReport: ch2Lint,
-      criticReview: cleanCritic,
-      whitelist: ["陈砚", "林霜", "雾港"],
-      rollingBanlist: [],
-      recentChapterObjs: [],
-      recentChapterEndings: [],
-      ledgerBeforeResources: [],
-      ledgerAfterResources: [],
-      styleReference: null,
-      worldLedger: null,
-    });
-    expect(polish2.lineEditorDecision).toBe("skipped_clean");
-    expect(polish2.lineEditorApplied).toBe(false);
-
-    const ch3Draft = makeSolidBody(3, true);
-    const ch3Lint = lintChapter({ body: ch3Draft, styleConfig: config.style, beatCount: 2 });
-    const polish3 = await runPolishStage({
-      repo,
-      gateway,
-      emit: () => {},
-      persistStage: async () => {},
-      config,
-      chapterNumber: 3,
-      completedChapters: 2,
-      minStageOrder: 0,
-      beats: makeBeats(3),
-      characters: chars,
-      draftBody: ch3Draft,
-      lintReport: ch3Lint,
-      criticReview: cleanCritic,
-      whitelist: ["陈砚", "林霜", "雾港"],
-      rollingBanlist: [],
-      recentChapterObjs: [],
-      recentChapterEndings: [],
-      ledgerBeforeResources: [],
-      ledgerAfterResources: [],
-      styleReference: null,
-      worldLedger: null,
-    });
-    expect(polish3.lineEditorDecision).toBe("reverted_guard");
-    expect(polish3.lineEditorApplied).toBe(false);
-    expect(polish3.warnings.length).toBeGreaterThanOrEqual(1);
-
-    // 2. Commit 3 chapters via unified step-by-step workflow and verify search, export, rollback & restore
-    for (let ch = 1; ch <= 3; ch++) {
-      await commitChapterViaPick(orchestrator, repo, ch);
-    }
-    expect((await repo.readRunState()).completedChapters).toBe(3);
-
-    // Verify searchHistory works
-    const hits = await repo.searchHistory(["尼龙捆扎带"], 3, 3);
-    expect(hits.length).toBeGreaterThanOrEqual(1);
-    expect(hits[0]?.chapterNumber).toBe(1);
-
-    // Verify export
-    const exported = await repo.exportManuscript("txt");
-    expect(exported).toContain("《雾港暗账》");
-    expect(exported).toContain("第3章 测试章节3");
-
-    const protagBefore = (await repo.readCharacters()).find((c) => c.id === "char_chenyan");
-    // Verify rollback to chapter 1 restores exact snapshot state
-    await repo.rollbackToChapter(1);
-    expect(await repo.listChapterNumbers()).toEqual([1]);
-    const charsAfterRollback = await repo.readCharacters();
-    const protag = charsAfterRollback.find((c) => c.id === "char_chenyan")!;
-    expect(protag.location).toBe("冷库点位1");
-    expect(protag.knownFacts).not.toContain("第3章现场异常细节");
-    expect((await repo.readRunState()).completedChapters).toBe(1);
-    expect((await repo.readRunState()).currentChapter).toBe(2);
-
-    // What the rollback removed can be put back, without undoing edits to the chapter that stayed.
-    const [deleted] = await repo.listDeletedChapters();
-    expect(deleted).toMatchObject({ fromChapter: 2, toChapter: 3, titles: ["测试章节2", "测试章节3"] });
-    await repo.writeChapterText(1, "改过的标题", "删除之后才改的第一章。");
-    await repo.restoreDeletedChapters(deleted!.id);
-    expect(await repo.listChapterNumbers()).toEqual([1, 2, 3]);
-    expect(await repo.readChapterText(1)).toContain("删除之后才改的第一章。");
-    expect((await repo.readCharacters()).find((c) => c.id === "char_chenyan")).toEqual(protagBefore);
-    expect((await repo.readChapterSummaries()).map((s) => s.chapterNumber)).toEqual([1, 2, 3]);
-    expect((await repo.readRunState()).currentChapter).toBe(4);
-    expect(await repo.listSnapshotChapters()).toEqual([0, 1, 2, 3]);
-    expect((await repo.searchHistory(["测试章节3"], 5, 5)).some((h) => h.chapterNumber === 3)).toBe(true);
-    expect(await repo.listDeletedChapters()).toEqual([]);
-
-    // Deletions come back in the order they stack, and never over a chapter written since.
-    await repo.rollbackToChapter(2);
-    await repo.rollbackToChapter(1);
-    const [second, third] = await repo.listDeletedChapters();
-    await expect(repo.restoreDeletedChapters(third!.id)).rejects.toThrow("先恢复第 2 章");
-    await repo.restoreDeletedChapters(second!.id);
-    await repo.writeChapterText(3, "新的", "新写的第三章。");
-    await expect(repo.restoreDeletedChapters(third!.id)).rejects.toThrow("已经有新的第 3 章");
-    await expect(repo.restoreDeletedChapters("../chapters")).rejects.toThrow("找不到");
-    expect(await repo.readChapterText(3)).toContain("新写的第三章。");
-  });
-
-  it("supports Outline-Gate co-creation, layered director notes auto-consumption, OOC routing to LineEditor, and chapter revision/resync", async () => {
+  it("consumes layered director notes and revises and resyncs a committed chapter", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-cocreate-"));
     tempDirs.push(tmpDir);
 
@@ -1076,24 +885,9 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       async complete(req: LLMCallRequest): Promise<LLMCallResult> {
         const label = req.label ?? req.role;
         capturedPrompts[label] = req.messages.map((m) => m.content).join("\n---\n");
-        if (label === "critic:ch-1") {
+        if (label === "draft-refine-chat:ch-1") {
           return {
-            content: JSON.stringify({
-              pass: true,
-              overallScore: 86,
-              naturalnessScore: 85,
-              continuityErrors: [],
-              oocIssues: [
-                {
-                  character: "林霜",
-                  description: "语气过于平淡，缺少她爱自嘲抱怨的活人口吻",
-                },
-              ],
-              bloatIssues: [],
-              naturalnessIssues: [],
-              beatCoverage: { coveredCount: 3, missingBeats: [] },
-              revisionInstructions: "",
-            }),
+            content: JSON.stringify({ reply: "结尾收短了。", edits: [{ mode: "replace", paragraphStart: 1, afterText: "铁轨震得脚底发麻，陈砚盯着远方的信号灯。" }] }),
             model: "mock-deepseek",
             promptTokens: 500,
             cacheHitTokens: 200,
@@ -1139,7 +933,10 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
 
     await answerPick(repo, 1, { kind: "directions", indexes: [1], note: "停电瞬间账册少了一页", acceptFarPoints: false });
     const step2 = await orchestrator.runChapters({ chapters: 1, resume: true });
-    expect(step2.awaitingPick).toBe("drafts");
+    expect(step2.awaitingPick).toBe("beats");
+    const outlined = await readPendingPick(repo);
+    if (outlined?.kind === "beats") await answerPick(repo, 1, { kind: "beats", beats: outlined.beats });
+    expect((await orchestrator.runChapters({ chapters: 1, resume: true })).awaitingPick).toBe("drafts");
     expect(capturedPrompts["frame:ch-1"]).toContain("停电瞬间账册少了一页");
 
     await answerPick(repo, 1, { kind: "drafts", index: 1 });
@@ -1165,348 +962,10 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       resyncState: true,
     });
     expect(revised.resynced).toBe(true);
-    expect(capturedPrompts["lineEditor:ch-1"]).toContain("把结尾的悬念改得更干脆利落");
+    expect(capturedPrompts["draft-refine-chat:ch-1"]).toContain("把结尾的悬念改得更干脆利落");
+    expect(await repo.readChapterText(1)).toContain("铁轨震得脚底发麻");
     // Because resync rebuilt from ch-000 snapshot, foreshadowing count stays 1 (not duplicated to 2!)
     expect((await repo.readForeshadowing())).toHaveLength(1);
-  });
-
-  it("evaluateLineEditorGuard allows HARD_FAIL score improvements and reports accurate revert reasons", () => {
-    const makeLint = (
-      score: number,
-      verdict: StyleLintReport["verdict"],
-      tier1Count = 0,
-      truncated = false,
-    ): StyleLintReport => ({
-      wordCount: 3000,
-      score,
-      verdict,
-      metrics: {
-        tier1Count,
-        tier2Count: 0,
-        rollingBanHits: 0,
-        intraRepeatPhrases: 0,
-        crossChapterEchoCount: 0,
-        tellingPer1kChars: 0,
-        expositionWallCount: 0,
-        telegraphicRuns: 0,
-        lectureDialogueCount: 0,
-        avgWordsPerBeat: 600,
-        microTicCount: 2,
-        endingMotifEchoCount: 0,
-      },
-      issues: truncated
-        ? [
-            {
-              code: "truncated_ending",
-              severity: "error",
-              channel: "chapter",
-              snippet: "截断",
-              detail: "疑似截断",
-            },
-          ]
-        : [],
-    });
-
-    // Regression case from Ch.11: pre-polish HARD_FAIL (52) improved to HARD_FAIL (58) must NOT revert!
-    const improvedHardFail = evaluateLineEditorGuard({
-      beforeLint: makeLint(52, "HARD_FAIL"),
-      candidateLint: makeLint(58, "HARD_FAIL"),
-      wordCountBefore: 4153,
-      wordCountAfter: 3600,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-    });
-    expect(improvedHardFail.allow).toBe(true);
-
-    // Newly degraded from NEEDS_POLISH (75) into HARD_FAIL (55) must revert with explicit reason
-    const newlyHardFailed = evaluateLineEditorGuard({
-      beforeLint: makeLint(75, "NEEDS_POLISH"),
-      candidateLint: makeLint(55, "HARD_FAIL"),
-      wordCountBefore: 3000,
-      wordCountAfter: 2950,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-    });
-    expect(newlyHardFailed.allow).toBe(false);
-    expect(newlyHardFailed.reason).toContain("降级为 HARD_FAIL (75 → 55)");
-
-    // Introducing a Tier-1 cliché must revert even when score stayed high
-    const tier1Regression = evaluateLineEditorGuard({
-      beforeLint: makeLint(90, "CLEAN", 0),
-      candidateLint: makeLint(85, "NEEDS_POLISH", 1),
-      wordCountBefore: 3000,
-      wordCountAfter: 3010,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-    });
-    expect(tier1Regression.allow).toBe(false);
-    expect(tier1Regression.reason).toContain("Tier-1 AI 套话 (0 → 1)");
-
-    // Moderate Linter dip within maxScoreDrop (e.g. high-value Critic OOC fix) is allowed
-    const mildDipAllowed = evaluateLineEditorGuard({
-      beforeLint: makeLint(88, "NEEDS_POLISH"),
-      candidateLint: makeLint(79, "NEEDS_POLISH"),
-      wordCountBefore: 3000,
-      wordCountAfter: 2980,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-    });
-    expect(mildDipAllowed.allow).toBe(true);
-
-    // Excessive score drop reverts with exact score delta
-    const bigDropReverted = evaluateLineEditorGuard({
-      beforeLint: makeLint(88, "NEEDS_POLISH"),
-      candidateLint: makeLint(70, "NEEDS_POLISH"),
-      wordCountBefore: 3000,
-      wordCountAfter: 2980,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-    });
-    expect(bigDropReverted.allow).toBe(false);
-    expect(bigDropReverted.reason).toContain("得分下降 (88 → 70)");
-
-    // Under-length pre-polish draft (1228 < targetMinWords=2000) expanding toward targetMinWords (1630) is allowed
-    const underMinRecovery = evaluateLineEditorGuard({
-      beforeLint: makeLint(52, "HARD_FAIL"),
-      candidateLint: makeLint(95, "NEEDS_POLISH"),
-      wordCountBefore: 1228,
-      wordCountAfter: 1630,
-      maxSafeTrimRatio: 0.25,
-      maxSafeExpandRatio: 0.12,
-      maxScoreDrop: 12,
-      targetMinWords: 2000,
-    });
-    expect(underMinRecovery.allow).toBe(true);
-  });
-
-  it("injects previousChapterTail into Critic, forces rewrite on broken_opening_seam/low clarity, and routes engagementIssues to LineEditor", async () => {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "story-forge-clarity-"));
-    tempDirs.push(dir);
-    const repo = new FileSystemNovelRepository(dir);
-
-    const capturedPrompts: Record<string, string> = {};
-    let ch2CriticCalls = 0;
-    const baseMock = createMockPipelineGateway();
-
-    const gateway: LLMGateway = {
-      ...baseMock.gateway,
-      async complete(req) {
-        const label = req.label ?? req.role;
-        const fullPrompt = req.messages.map((m) => m.content).join("\n");
-        capturedPrompts[label] = fullPrompt;
-
-        if (label === "critic:ch-2") {
-          ch2CriticCalls += 1;
-          if (ch2CriticCalls === 1) {
-            // Even if Critic mistakenly says pass=true, broken_opening_seam & low clarity MUST trigger Writer rewrite!
-            return {
-              content: JSON.stringify({
-                pass: true,
-                overallScore: 76,
-                naturalnessScore: 82,
-                clarityScore: 62,
-                engagementScore: 65,
-                continuityErrors: [],
-                oocIssues: [],
-                bloatIssues: [],
-                naturalnessIssues: [],
-                engagementIssues: [
-                  {
-                    paragraphIndex: 0,
-                    type: "broken_opening_seam",
-                    fixAdvice: "开篇直接无视了第1章末排水渠尼龙捆扎带的发现，必须承接该线索展开",
-                  },
-                ],
-                beatCoverage: { coveredCount: 3, missingBeats: [] },
-                revisionInstructions: "补上开篇承接并把中段潜入交锋写清晰",
-              }),
-              promptTokens: 500,
-              cacheHitTokens: 300,
-              completionTokens: 200,
-              estimatedCostUsd: 0.001,
-              durationMs: 10,
-            };
-          }
-          // Second attempt passes with a minor sensory_bloat issue -> should trigger surgical LineEditor!
-          return {
-            content: JSON.stringify({
-              pass: true,
-              overallScore: 89,
-              naturalnessScore: 88,
-              clarityScore: 88,
-              engagementScore: 90,
-              continuityErrors: [],
-              oocIssues: [],
-              bloatIssues: [],
-              naturalnessIssues: [],
-              engagementIssues: [
-                {
-                  paragraphIndex: 1,
-                  type: "sensory_bloat",
-                  quote: "渠底积水只淹到小腿肚",
-                  fixAdvice: "缩减环境铺垫，更快切入上方冷库压缩机异响与目标确认",
-                },
-              ],
-              beatCoverage: { coveredCount: 3, missingBeats: [] },
-              revisionInstructions: "",
-            }),
-            promptTokens: 500,
-            cacheHitTokens: 300,
-            completionTokens: 200,
-            estimatedCostUsd: 0.001,
-            durationMs: 10,
-          };
-        }
-
-        if (label === "writer:revise:ch-2" || label === "lineEditor:ch-2") {
-          return {
-            content: makeSolidBody(2, false),
-            promptTokens: 500,
-            cacheHitTokens: 300,
-            completionTokens: 400,
-            estimatedCostUsd: 0.001,
-            durationMs: 10,
-          };
-        }
-
-        return baseMock.gateway.complete(req);
-      },
-    };
-
-    const config = createDefaultNovelConfig({
-      slug: "clarity-test",
-      title: "清晰爽感测试",
-      genre: "都市悬疑",
-      premise: "调查员追查走私案",
-      targetTotalChapters: 5,
-      chaptersPerVolume: 5,
-      narrativeMode: "high_payoff",
-    });
-    config.style.targetWords = { min: 800, ideal: 1200, max: 2500 };
-    config.style.antiDryness.minWordsPerBeat = 200;
-
-    const orchestrator = new StoryOrchestrator(repo, gateway);
-    await orchestrator.initProject(config);
-    const ch1Body = makeSolidBody(1, false);
-    const ch2Beats = {
-      chapterNumber: 2,
-      volumeNumber: 1,
-      title: "冷库通风井",
-      povCharacter: "陈砚",
-      openingType: "action" as const,
-      endingType: "reveal" as const,
-      emotionalBeat: "payoff" as const,
-      conflictPattern: "潜入侦查",
-      featuredCharacters: ["char_chenyan", "char_linshuang"],
-      beats: [
-        { order: 1, sceneLocation: "排水渠", characters: ["陈砚", "林霜"], action: "潜入暗渠", delta: "发现异响" },
-        { order: 2, sceneLocation: "冷库", characters: ["陈砚", "林霜"], action: "查验箱单", delta: "拿到证据" },
-        { order: 3, sceneLocation: "通道口", characters: ["陈砚", "林霜"], action: "撤离", delta: "留下悬念" },
-      ],
-      doNotRecap: [],
-      secretsDoNotRevealYet: [],
-      foreshadowingToPlant: [],
-      foreshadowingToAdvanceOrResolve: [],
-      targetWordRange: [800, 2500] as [number, number],
-    };
-    const chars = await repo.readCharacters();
-    const bookOutline = await repo.readBookOutline();
-    const volOutline = (await repo.readVolumeOutline(1))!;
-    const draftStageRes = await runDraftLintCriticStage({
-      repo,
-      gateway,
-      emit: () => {},
-      persistStage: async () => {},
-      config,
-      chapterNumber: 2,
-      completedChapters: 1,
-      minStageOrder: 0,
-      worldBible: await repo.readWorldBible(),
-      styleGuide: await repo.readStyleGuide(),
-      styleReference: null,
-      bookOutline,
-      volumeOutline: volOutline,
-      volumeSummaries: [],
-      sagaSummaries: [],
-      worldLedger: null,
-      beats: ch2Beats,
-      timeline: await repo.readTimeline(),
-      characters: chars,
-      relevantForeshadowing: [],
-      canonicalFacts: [],
-      recentSummaries: [],
-      previousChapterTail: ch1Body.slice(-800),
-      historyHits: [],
-      rollingBanlist: [],
-      whitelist: ["陈砚", "林霜", "雾港"],
-      recentChapterObjs: [{ chapterNumber: 1, body: ch1Body }],
-      recentChapterEndings: [{ chapterNumber: 1, tail: ch1Body.slice(-200) }],
-      ledgerBeforeResources: [],
-      ledgerAfterResources: [],
-      closingContext: {
-        mode: "normal",
-        chapterNumber: 2,
-        volumeNumber: 1,
-        volumeEndChapter: 5,
-        isFinalVolume: true,
-        openEnding: false,
-        serialMode: "fixed",
-        chaptersRemainingInVolume: 3,
-      },
-    });
-    const polishStageRes = await runPolishStage({
-      repo,
-      gateway,
-      emit: () => {},
-      persistStage: async () => {},
-      config,
-      chapterNumber: 2,
-      completedChapters: 1,
-      minStageOrder: 0,
-      beats: ch2Beats,
-      characters: chars,
-      draftBody: draftStageRes.draftBody,
-      lintReport: draftStageRes.lintReport,
-      criticReview: draftStageRes.criticReview,
-      whitelist: ["陈砚", "林霜", "雾港"],
-      rollingBanlist: [],
-      recentChapterObjs: [{ chapterNumber: 1, body: ch1Body }],
-      recentChapterEndings: [{ chapterNumber: 1, tail: ch1Body.slice(-200) }],
-      ledgerBeforeResources: [],
-      ledgerAfterResources: [],
-      styleReference: null,
-      worldLedger: null,
-    });
-
-    // 1. Narrative mode propagates cleanly AND universal prompts stay genre-neutral / unpolluted
-    expect(capturedPrompts["architect:init"]).toContain("强爽点快节奏");
-    for (const leakedTerm of ["账房", "债契", "领主征伐", "教廷猎巫", "折纸塞内袋", "红章放行单"]) {
-      expect(capturedPrompts["architect:init"]).not.toContain(leakedTerm);
-      expect(capturedPrompts["critic:ch-2"]).not.toContain(leakedTerm);
-    }
-    expect(capturedPrompts["critic:ch-2"]).toContain("强爽点快节奏");
-    expect(capturedPrompts["lineEditor:ch-2"]).toContain("强爽点快节奏");
-
-    // 2. Critic received Chapter 1's actual tail for seam continuity inspection!
-    expect(capturedPrompts["critic:ch-2"]).toContain("尼龙捆扎带");
-
-    // 3. broken_opening_seam / low clarity forced Writer revision with engagementIssues injected
-    expect(ch2CriticCalls).toBe(2);
-    expect(capturedPrompts["writer:revise:ch-2"]).toContain("broken_opening_seam");
-
-    // 4. Surviving minor engagementIssue routed into LineEditor surgical list
-    expect(capturedPrompts["lineEditor:ch-2"]).toContain("清晰度与爽感/sensory_bloat");
-
-    // 5. Critic calibration & surgical polish applied cleanly
-    expect(draftStageRes.criticReview.clarityScore).toBe(93);
-    expect(draftStageRes.criticReview.engagementScore).toBe(96);
-    expect(draftStageRes.criticReview.modelScores?.clarityScore).toBe(88);
-    expect(polishStageRes.lineEditorDecision).toBe("applied");
   });
 
   it("generates distinct story proposals and injects a selected/tweaked proposal into architect:init", async () => {
@@ -1605,6 +1064,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
 
     let summarizeVolCalls = 0;
     let forceShortPolish = false;
+    let nextRevision: { content: string; finishReason?: string } | null = null;
     const baseMock = createMockPipelineGateway();
     const gateway: LLMGateway = {
       ...baseMock.gateway,
@@ -1630,6 +1090,17 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
             completionTokens: 150,
             estimatedCostUsd: 0.0002,
             durationMs: 5,
+          };
+        }
+        if (nextRevision && /^(draft-refine-chat|writer:revise):/.test(label)) {
+          return {
+            ...nextRevision,
+            model: "mock",
+            promptTokens: 1,
+            cacheHitTokens: 0,
+            completionTokens: 1,
+            estimatedCostUsd: 0,
+            durationMs: 1,
           };
         }
         if (forceShortPolish && label.startsWith("lineEditor:ch-")) {
@@ -1711,18 +1182,7 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(summarizeVolCalls).toBe(1);
     expect((await repo.readVolumeSummaries()).some((v) => v.volumeNumber === 1)).toBe(true);
 
-    // Plant future Ch 4 artifacts (audit, diff, media illustration, reading progress, consumed director note)
-    await repo.writeAuditReport({
-      auditedAtChapter: 4,
-      driftAssessment: "on_track",
-      summary: "第4章前复盘",
-      overdueForeshadowingIds: [],
-      foreshadowingIdsToClose: [],
-      repeatedPatternsWarning: [],
-      bannedConflictPatterns: [],
-      pacingAdjustments: [],
-      updatedUpcomingSketches: [],
-    });
+    // Plant future Ch 4 artifacts (diff, media illustration, reading progress, consumed director note)
     await repo.writeChapterDiff({
       chapterNumber: 4,
       beforeBody: "a",
@@ -1759,7 +1219,6 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     expect(await repo.readVolumeOutline(2)).toBeNull();
     expect(await repo.readChapterBeats(4)).toBeNull();
     expect(await repo.readChapterDiff(4)).toBeNull();
-    expect((await repo.listAuditReports()).some((a) => a.auditedAtChapter > 3)).toBe(false);
     expect((await repo.readMediaManifest()).chapterImages["4"]).toBeUndefined();
     expect(await repo.readAssetFile("ch-004.png")).toBeNull();
     const clampedProg = JSON.parse(
@@ -1877,7 +1336,6 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
       currentChapter: 2,
       currentStage: "COMMIT",
       completedChapters: 1,
-      rewriteAttempt: 0,
       usage: gateway.getUsage(),
       updatedAt: new Date().toISOString(),
     });
@@ -1890,14 +1348,28 @@ describe("StoryOrchestrator end-to-end pipeline", () => {
     // Snapshot(1) had currentDay=2 (from深夜->凌晨 rollover), so +1 day yields 3 instead of dirty 50+1=51
     expect((await repo.readTimeline()).currentDay).toBe(3);
 
+    // An answer without edits changes nothing, and tells the author what the AI said
+    const untouchedCh1 = await repo.readChapterText(1);
+    nextRevision = { content: JSON.stringify({ reply: "这段已经够好了", edits: [] }) };
+    await expect(
+      orchestrator.reviseCommittedChapter({ chapterNumber: 1, instruction: "看看结尾", mode: "polish" }),
+    ).rejects.toThrow("这段已经够好了");
+    // A rewrite cut off by the output limit never replaces the chapter
+    nextRevision = { content: makeSolidBody(1), finishReason: "length" };
+    await expect(
+      orchestrator.reviseCommittedChapter({ chapterNumber: 1, instruction: "重写", mode: "rewrite" }),
+    ).rejects.toThrow("已保留原稿");
+    nextRevision = null;
+    expect(await repo.readChapterText(1)).toBe(untouchedCh1);
+
     // 6. reviseCommittedChapter blocks severely shrunk / truncated output without overwriting committed chapter
     const originalCh1 = await repo.readChapterText(1);
     forceShortPolish = true;
     await expect(
       orchestrator.reviseCommittedChapter({
         chapterNumber: 1,
-        instruction: "润色一下结尾",
-        mode: "polish",
+        instruction: "重写一下结尾",
+        mode: "rewrite",
       }),
     ).rejects.toThrow(/异常缩水/);
     expect(await repo.readChapterText(1)).toBe(originalCh1);

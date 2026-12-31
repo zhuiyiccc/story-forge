@@ -255,7 +255,7 @@ export function checkChapterConsistency(
     ) {
       continue;
     }
-    // Legacy compatibility (when statusChangedAtChapter wasn't recorded yet):
+    // When the status was set by hand, no change chapter is recorded:
     // if the character still appeared in a later chapter, they were not dead/missing/captured before this chapter.
     if (ch.lastAppearedChapter > input.chapterNumber) {
       continue;

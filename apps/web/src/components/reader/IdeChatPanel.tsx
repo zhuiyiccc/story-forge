@@ -313,7 +313,7 @@ export const IdeChatPanel = forwardRef<IdeChatPanelHandle, IdeChatPanelProps>(
             {
               id: cardId,
               commandText: rawText,
-              title: `/${command.name} · 二段式细纲任务已启动`,
+              title: `/${command.name} · 已开始构思下一章`,
               badge: command.badge,
               status: "ok",
               body: `后台任务 ${res.job.jobId} 已启动，正在为下一章构思走向。完成后可在「章节创作」标签中挑选。`,

@@ -31,16 +31,12 @@ export function LiveStreamPreviewCard({
             实时写作直播
           </span>
           <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-              livePreview.stage === "POLISH"
-                ? "bg-violet-100 text-violet-800"
-                : "bg-amber-200/80 text-amber-900"
-            }`}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold bg-amber-200/80 text-amber-900"
           >
             {livePreview.streaming && (
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
             )}
-            {livePreview.stage === "POLISH" ? "手术精修 POLISH" : "正文起草 DRAFT"}
+            正在写稿
           </span>
           <span className="text-stone-700">
             {livePreview.label ?? `第 ${livePreview.chapterNumber} 章`}

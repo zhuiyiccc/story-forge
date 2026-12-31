@@ -142,8 +142,6 @@ export const BookOutlineSchema = z.object({
 });
 
 export const BookOutlineSagaExtensionSchema = z.object({
-  updatedProtagonistArc: z.string().optional(),
-  updatedEndingAnchor: z.string().optional(),
   newVolumes: z.array(BookOutlineVolumeSchema).min(1).max(10),
 });
 
@@ -183,21 +181,6 @@ export const requireChapterSketches = (
   }
 };
 
-export const ChapterAngleOptionSchema = z.object({
-  angleName: z.string().min(1),
-  coreHook: z.string().min(1),
-  spotlightIdea: z.string().min(1),
-  emotionalShift: z.string().min(1),
-  endingHookIdea: z.string().min(1),
-  strengthsAndRisks: z.string().min(1),
-});
-
-export const ChapterAngleBakeoffSchema = z.object({
-  options: z.tuple([ChapterAngleOptionSchema, ChapterAngleOptionSchema]),
-  selectedIndex: z.union([z.literal(0), z.literal(1)]),
-  selectionReason: z.string().min(1),
-});
-
 export const ChapterBeatSchema = z.object({
   order: z.number().int().positive(),
   weight: BeatWeightSchema.optional(),
@@ -223,35 +206,6 @@ export const ChapterStateContractSchema = z.object({
   requiredDeliverables: z.array(z.string().min(1)).default([]),
 });
 
-/** Where a countable, plot-relevant prop is after each beat that moves it. */
-export const PropTrackSchema = z.object({
-  item: z.string().min(1),
-  unit: z.string().default("件"),
-  states: z
-    .array(
-      z.object({
-        /** 0 = chapter opening */
-        afterBeat: z.number().int().nonnegative(),
-        /** Every place or holder, including props handed to other characters */
-        holdings: z.array(
-          z.object({ place: z.string().min(1), count: z.number().int().nonnegative() }),
-        ),
-        /** Newly found (+) or destroyed (-) units since the previous state; transfers are 0 */
-        totalChange: z.number().int().default(0),
-      }),
-    )
-    .min(1),
-});
-export type PropTrack = z.infer<typeof PropTrackSchema>;
-
-/** Two statements in the outline that cannot both hold. */
-export const OutlineConflictSchema = z.object({
-  beatOrders: z.array(z.number().int()).default([]),
-  problem: z.string().min(1),
-  fix: z.string().min(1),
-});
-export type OutlineConflict = z.infer<typeof OutlineConflictSchema>;
-
 export const ChapterBeatsSchema = z.object({
   chapterNumber: z.number().int().positive(),
   volumeNumber: z.number().int().positive(),
@@ -271,6 +225,8 @@ export const ChapterBeatsSchema = z.object({
   midChapterTurn: z.string().optional(),
   payoffPoint: z.string().optional(),
   chapterHook: z.string().optional(),
+  /** Which step of the volume goal this chapter takes */
+  outlineStep: z.string().optional(),
   /** What happens out of the protagonist's sight, for later chapters to pick up */
   offstage: z.string().optional(),
   /** Fact changes the author approved by choosing this direction */
@@ -280,9 +236,6 @@ export const ChapterBeatsSchema = z.object({
   featuredCharacters: z.array(z.string().min(1)).min(1),
   retiredAntagonistIds: z.array(z.string().min(1)).optional(),
   plannedLedgerDeltas: z.array(LedgerDeltaSchema).optional(),
-  propTracks: z.array(PropTrackSchema).optional(),
-  /** Contradictions still reported after the repair pass; the Writer is told how to resolve them */
-  unresolvedConflicts: z.array(OutlineConflictSchema).optional(),
   beats: z
     .array(ChapterBeatSchema)
     .min(2)
@@ -293,36 +246,6 @@ export const ChapterBeatsSchema = z.object({
   foreshadowingToPlant: z.array(z.string()).default([]),
   foreshadowingToAdvanceOrResolve: z.array(z.string()).default([]),
   targetWordRange: z.tuple([z.number().int().positive(), z.number().int().positive()]),
-});
-
-export const ArcAuditReportSchema = z.object({
-  auditedAtChapter: z.number().int().positive(),
-  driftAssessment: z.enum(["on_track", "minor_drift", "major_drift"]),
-  summary: z.string().min(1),
-  overdueForeshadowingIds: z.array(z.string()).default([]),
-  foreshadowingIdsToClose: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        status: z.enum(["resolved", "abandoned"]),
-        reason: z.string().min(1),
-      }),
-    )
-    .default([]),
-  repeatedPatternsWarning: z.array(z.string()).default([]),
-  bannedConflictPatterns: z.array(z.string()).default([]),
-  pacingAdjustments: z.array(z.string()).default([]),
-  updatedUpcomingSketches: z
-    .array(
-      z.object({
-        chapterNumber: z.number().int().positive(),
-        workingTitle: z.string().min(1),
-        summary: z.string().min(1),
-        conflictPattern: z.string().min(1),
-        resolutionType: ResolutionTypeSchema.optional(),
-      }),
-    )
-    .default([]),
 });
 
 export type StoryProposal = z.infer<typeof StoryProposalSchema>;
@@ -338,9 +261,6 @@ export type BookOutlineVolume = z.infer<typeof BookOutlineVolumeSchema>;
 export type BookOutline = z.infer<typeof BookOutlineSchema>;
 export type BookOutlineSagaExtension = z.infer<typeof BookOutlineSagaExtensionSchema>;
 export type VolumeOutline = z.infer<typeof VolumeOutlineSchema>;
-export type ChapterAngleOption = z.infer<typeof ChapterAngleOptionSchema>;
-export type ChapterAngleBakeoff = z.infer<typeof ChapterAngleBakeoffSchema>;
 export type ChapterBeat = z.infer<typeof ChapterBeatSchema>;
 export type ChapterStateContract = z.infer<typeof ChapterStateContractSchema>;
 export type ChapterBeats = z.infer<typeof ChapterBeatsSchema>;
-export type ArcAuditReport = z.infer<typeof ArcAuditReportSchema>;

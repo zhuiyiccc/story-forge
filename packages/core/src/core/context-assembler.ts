@@ -1,4 +1,3 @@
-import { formatOutlineConflicts, formatPropTracksForPrompt } from "../agents/outline-checker.js";
 import {
   BEAT_WEIGHT_LABELS,
   HOOK_TYPE_LABELS,
@@ -143,7 +142,7 @@ export function buildStaticSystemPrefix(input: {
     "分卷总览：",
     volumeOverview,
     "",
-    "================ 固定设定：叙事清晰度与爽感节奏准则 ================",
+    "================ 固定设定：文字节奏 ================",
     formatNarrativeModeSystemDirective(input.narrativeMode),
     "",
     "================ 当前节点职责与纪律 ================",
@@ -631,7 +630,7 @@ export function formatDynamicChapterContext(input: {
       sections.push(`中段加速/推进节点（40%–60%处必须爆发，禁止拖到结尾）：${input.beats.midChapterTurn}`);
     }
     if (input.beats.payoffPoint) {
-      sections.push(`本章爽点/情绪兑现点（正面写透、给足回报）：${input.beats.payoffPoint}`);
+      sections.push(`本章情绪落点：${input.beats.payoffPoint}`);
     }
     if (input.beats.chapterHook) {
       const hookFlavor = input.beats.hookType
@@ -647,13 +646,6 @@ export function formatDynamicChapterContext(input: {
           : "";
       sections.push(
         `【本章交付契约】收尾位置：${cc.endLocation}（${cc.nextChapterHandoffStatus}）｜交接：${cc.handoffNote}${deliverables}`,
-      );
-    }
-    const propTracksCue = formatPropTracksForPrompt(input.beats.propTracks);
-    if (propTracksCue) sections.push(propTracksCue);
-    if (input.beats.unresolvedConflicts && input.beats.unresolvedConflicts.length > 0) {
-      sections.push(
-        `【细纲存疑处（若确有矛盾，正文按箭头后的办法化解，不要照抄矛盾）】\n${formatOutlineConflicts(input.beats.unresolvedConflicts)}`,
       );
     }
     if (input.beats.forbiddenClosingMotifs && input.beats.forbiddenClosingMotifs.length > 0) {

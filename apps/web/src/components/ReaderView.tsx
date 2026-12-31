@@ -1387,7 +1387,7 @@ export function ReaderView({
     );
   }
 
-  const activeLint = editLint ?? detail?.review?.postPolishLint ?? detail?.review?.prePolishLint;
+  const activeLint = editLint ?? detail?.review?.lint;
   const activeWorkspaceTab = openTabs.find((t) => t.id === activeTabId) ?? openTabs[0] ?? null;
   const activeDocKind: ProjectDocKind | null =
     activeWorkspaceTab && activeWorkspaceTab.kind !== "chapter" ? activeWorkspaceTab.kind : null;

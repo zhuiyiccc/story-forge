@@ -11,7 +11,6 @@ import {
 import {
   formatCanonicalFactLine,
   parseApiKeyEnvArg,
-  parseAutonomyFlag,
   parseEnumArg,
   parseIntArg,
   parsePositiveFloatArg,
@@ -30,16 +29,11 @@ afterEach(async () => {
 });
 
 describe("Story Forge CLI argument parsers, renderer & subcommands", () => {
-  it("parses autonomy tiers (L2/L3/L4), API key env vars, numeric bounds, and synced workspace version", async () => {
+  it("parses API key env vars, numeric bounds, and synced workspace version", async () => {
     const rootPkg = JSON.parse(
       await fs.readFile(path.resolve(process.cwd(), "package.json"), "utf8"),
     ) as { version: string };
     expect(resolveCliVersion()).toBe(rootPkg.version);
-    expect(parseAutonomyFlag("L2")).toBe("director_every_chapter");
-    expect(parseAutonomyFlag("l3")).toBe("director_key_chapters");
-    expect(parseAutonomyFlag("L4")).toBe("full_auto");
-    expect(parseAutonomyFlag("director_key_chapters")).toBe("director_key_chapters");
-    expect(() => parseAutonomyFlag("L9")).toThrow(/无效/);
 
     expect(parseApiKeyEnvArg("openai_api_key")).toBe("OPENAI_API_KEY");
     expect(() => parseApiKeyEnvArg("PATH")).toThrow(/_API_KEY/);
@@ -50,7 +44,7 @@ describe("Story Forge CLI argument parsers, renderer & subcommands", () => {
     expect(parseEnumArg("ongoing", "--serial", ["fixed", "ongoing"] as const)).toBe("ongoing");
   });
 
-  it("formats active, expired, superseded & pinned canonical facts and renders stream + hookPullScore events", () => {
+  it("formats active, expired, superseded & pinned canonical facts and renders stream events", () => {
     const activePinned = formatCanonicalFactLine({
       id: "fact_1",
       category: "rule",
@@ -86,30 +80,9 @@ describe("Story Forge CLI argument parsers, renderer & subcommands", () => {
     renderer({ type: "text_stream_start", chapterNumber: 1, stage: "DRAFT" });
     renderer({ type: "text_stream_delta", chapterNumber: 1, stage: "DRAFT", delta: "正文", accumulatedChars: 200 });
     renderer({ type: "text_stream_end", chapterNumber: 1, stage: "DRAFT", totalChars: 2400 });
-    renderer({
-      type: "critic_completed",
-      chapterNumber: 1,
-      attempt: 1,
-      review: {
-        pass: true,
-        overallScore: 91,
-        naturalnessScore: 89,
-        clarityScore: 92,
-        engagementScore: 90,
-        hookPullScore: 93,
-        continuityErrors: [],
-        oocIssues: [],
-        missingBeats: [],
-        bloatIssues: [],
-        naturalnessIssues: [],
-        engagementIssues: [],
-        revisionInstructions: [],
-      },
-    });
 
     expect(ttyChunks.join("")).toContain("已生成 200 字");
     expect(ttyChunks.join("")).toContain("完成（共 2400 字）");
-    expect(lines.some((l) => l.includes("追读=93"))).toBe(true);
   });
 
   it("executes CLI lint (with beatWeights + 0-Token consistency check), facts, and status against a novel directory", async () => {
@@ -213,7 +186,6 @@ describe("Story Forge CLI argument parsers, renderer & subcommands", () => {
       completedChapters: 1,
       currentChapter: 2,
       currentStage: "OUTLINE",
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 100,
         totalCacheHitTokens: 60,

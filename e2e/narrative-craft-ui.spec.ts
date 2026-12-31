@@ -187,15 +187,13 @@ test.describe("写作质量增强（Phase 1–4）UI 全链路接入", () => {
     await expect(dialog).toBeHidden();
     await expect(triggerBtn).toBeFocused();
 
-    // 2. Open book -> Memory Ledger -> Quality Dashboard: verify multi-channel dash patterns + keyboard chapter jump
+    // 2. Open book -> Memory Ledger -> Quality Dashboard: verify keyboard chapter jump
     await page.getByRole("heading", { name: "《雾港测试卷》" }).click();
     await page.getByRole("button", { name: "记忆档案" }).click();
     await page.getByRole("button", { name: /质量仪表盘/ }).click();
 
     const trendChart = page.getByTestId("quality-trend-chart");
     await expect(trendChart).toBeVisible();
-    expect(await trendChart.locator('path[stroke-dasharray="6 3"]').count()).toBeGreaterThan(0);
-    expect(await trendChart.locator('path[stroke-dasharray="2.5 2.5"]').count()).toBeGreaterThan(0);
 
     const firstDataPoint = trendChart.locator('circle[role="button"][tabindex="0"]').first();
     await expect(firstDataPoint).toBeVisible();

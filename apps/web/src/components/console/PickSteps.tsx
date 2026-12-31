@@ -1,8 +1,8 @@
 import type { PendingPickData } from "../../types";
 
-const STEPS = ["挑走向", "写稿", "挑稿", "对账", "定稿", "归档"] as const;
-const WAITING: Record<PendingPickData["kind"], number> = { directions: 0, drafts: 2, facts: 3, final: 4 };
-const RUNNING: Record<string, number> = { OUTLINE: 0, DRAFT: 1, EXTRACT: 3, COMMIT: 5 };
+const STEPS = ["挑走向", "定细纲", "写稿", "挑稿", "对账", "定稿", "归档"] as const;
+const WAITING: Record<PendingPickData["kind"], number> = { directions: 0, beats: 1, drafts: 3, facts: 4, final: 5 };
+const RUNNING: Record<string, number> = { OUTLINE: 0, DRAFT: 2, EXTRACT: 4, COMMIT: 6 };
 
 export interface PickStepsProps {
   waiting?: PendingPickData["kind"];
@@ -10,7 +10,7 @@ export interface PickStepsProps {
   canBackToDirections?: boolean;
   canBackToDrafts?: boolean;
   busy?: boolean;
-  onStepBack?: (to: "directions" | "drafts") => void;
+  onStepBack?: (to: "directions" | "beats" | "drafts") => void;
 }
 
 /** Where the chapter stands in the pick workflow, with one-click step-back to earlier checkpoints. */
@@ -24,16 +24,18 @@ export function PickSteps({
 }: PickStepsProps) {
   const current = waiting ? WAITING[waiting] : runningStage ? (RUNNING[runningStage] ?? 0) : -1;
   return (
-    <ol aria-label="本章进度" className="mt-5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+    <ol aria-label="本章进度" className="mt-5 grid grid-cols-3 sm:grid-cols-7 gap-1.5">
       {STEPS.map((label, i) => {
         const active = i === current;
-        const backTarget: "directions" | "drafts" | null =
+        const backTarget: "directions" | "beats" | "drafts" | null =
           !runningStage && waiting && onStepBack && !busy
             ? i === 0 && current > 0 && canBackToDirections
               ? "directions"
-              : i === 2 && current > 2 && canBackToDrafts
-                ? "drafts"
-                : null
+              : i === 1 && current > 1
+                ? "beats"
+                : i === 3 && current > 3 && canBackToDrafts
+                  ? "drafts"
+                  : null
             : null;
         return (
           <li

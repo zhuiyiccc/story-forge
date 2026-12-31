@@ -21,7 +21,6 @@ import type {
   ContextPinConfigData,
   DraftRefineChatMessageInput,
   DraftRefineChatResponse,
-  DraftWorkflow,
   PendingPickData,
   PickAnswerData,
   ContextPreviewPayload,
@@ -501,7 +500,6 @@ export const api = {
     volumeClosingWindow: number;
     openEnding: boolean;
     pov: "third_limited" | "first_person";
-    draftWorkflow?: DraftWorkflow;
     narrativeMode?: NarrativeMode;
     selectedProposal?: StoryProposalItem;
     fastProvider?: string;
@@ -846,8 +844,6 @@ export const api = {
     payload: {
       chapters: number;
       resume: boolean;
-      outlineOnly?: boolean;
-      autonomyMode?: "director_every_chapter" | "director_key_chapters" | "full_auto";
       directorNote?: string;
       maxBudgetUsd?: number;
     },

@@ -169,7 +169,7 @@ export function ChapterStatusBanners({
                   checked={reviseMode === "rewrite"}
                   onChange={() => onChangeReviseMode("rewrite")}
                 />
-                带意见重写（含 Critic 复审）
+                带意见重写
               </label>
             </div>
           </div>

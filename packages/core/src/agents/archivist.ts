@@ -238,11 +238,7 @@ export async function extractChapterStateDiff(
       : "暂无已追踪的关键量化资源（仅当本章正文明确出现需要持续追踪的关键数量指标时再通过 ledgerUpdates 登记，常规剧情请保持空数组 []）";
 
   const existingWorldLedgerSummary = formatWorldLedgerForPrompt(input.worldLedger);
-  const activePromisesBlock = formatReaderPromisesForPrompt(
-    input.worldLedger?.readerPromises,
-    input.beats.chapterNumber,
-    "archivist",
-  );
+  const activePromisesBlock = formatReaderPromisesForPrompt(input.worldLedger?.readerPromises);
 
   const userPrompt = [
     `【当前时间线】第 ${input.timeline.currentDay} 天 · ${input.timeline.timeOfDay}（${input.timeline.seasonOrDate}）`,

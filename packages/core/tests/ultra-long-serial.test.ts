@@ -19,8 +19,6 @@ import {
   type CanonicalFact,
   type CharacterState,
   type ForeshadowingItem,
-  type LLMCompletionRequest,
-  type LLMCompletionResponse,
   type LLMGateway,
   type UsageStats,
 } from "../src/index.js";
@@ -300,7 +298,7 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
     expect(ctx.mode).toBe("volume_closing");
   });
 
-  it("prunes tiered snapshots, upserts FTS5 incrementally, sorts 1000+ audits numerically, and supports dynamic extendNovel", async () => {
+  it("prunes tiered snapshots, upserts FTS5 incrementally, and supports dynamic extendNovel", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sf-ultralong-"));
     tempDirs.push(dir);
     const repo = new FileSystemNovelRepository(dir);
@@ -341,7 +339,6 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
       currentChapter: 1,
       currentStage: "OUTLINE",
       completedChapters: 0,
-      rewriteAttempt: 0,
       usage: createZeroUsage(),
       updatedAt: new Date().toISOString(),
     });
@@ -361,23 +358,6 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
     expect(remainingSnaps).toContain(36);
     expect(remainingSnaps).not.toContain(14);
     expect(remainingSnaps).not.toContain(22);
-
-    // 2. Numeric audit sorting past 1000 chapters
-    for (const ch of [1000, 9, 105]) {
-      await repo.writeAuditReport({
-        auditedAtChapter: ch,
-        driftAssessment: "on_track",
-        summary: `审计${ch}`,
-        overdueForeshadowingIds: [],
-        foreshadowingIdsToClose: [],
-        repeatedPatternsWarning: [],
-        bannedConflictPatterns: [],
-        pacingAdjustments: [],
-        updatedUpcomingSketches: [],
-      });
-    }
-    const audits = await repo.listAuditReports();
-    expect(audits.map((a) => a.auditedAtChapter)).toEqual([9, 105, 1000]);
 
     // 3. Incremental FTS5 upsert + hybrid recall from ch 30 back to ch 2
     await repo.writeChapterText(2, "银狼徽记", "罗兰在断桥堡暗格里拾到半枚银狼徽记，刻着王都密令。");
@@ -411,7 +391,6 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
       setEventListener: () => {},
       complete: async (_req: LLMCompletionRequest): Promise<LLMCompletionResponse> => ({
         content: JSON.stringify({
-          updatedProtagonistArc: "跨出北境角逐大陆圣座",
           newVolumes: [
             { volumeNumber: 3, title: "第三卷·南下王都", chapterRange: [31, 45], goal: "入主王都议会", climax: "议会反杀", keyTurningPoint: "揭露假圣座" },
             { volumeNumber: 4, title: "第四卷·神座裂隙", chapterRange: [46, 60], goal: "直面高阶神眷者", climax: "裂隙大战", keyTurningPoint: "夺取神骸" },
@@ -435,6 +414,7 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
     expect(instantRes.serialMode).toBe("ongoing");
     expect(instantRes.addedPlannedVolumes).toBe(0);
 
+    const outlineBefore = await repo.readBookOutline();
     const plannedRes = await orchestrator.extendNovel({
       directionHint: "主角离开北境南下王都，与教廷高层正面交锋",
       planNextSagaNow: true,
@@ -443,6 +423,8 @@ describe("Ultra-Long Serial Engine (500-2000 chapters)", () => {
     expect(plannedRes.addedPlannedVolumes).toBe(2);
     const updatedOutline = await repo.readBookOutline();
     expect(updatedOutline.volumes.map((v) => v.volumeNumber)).toEqual([1, 2, 3, 4]);
-    expect(updatedOutline.protagonistArc).toBe("跨出北境角逐大陆圣座");
+    // Planning more volumes never moves where the book is heading
+    expect(updatedOutline.protagonistArc).toBe(outlineBefore.protagonistArc);
+    expect(updatedOutline.endingAnchor).toBe(outlineBefore.endingAnchor);
   });
 });

@@ -118,7 +118,6 @@ async function seedTestNovel(novelsRoot: string, slug: string): Promise<void> {
     currentChapter: 2,
     currentStage: "OUTLINE",
     completedChapters: 1,
-    rewriteAttempt: 0,
     usage: {
       totalPromptTokens: 1000,
       totalCacheHitTokens: 400,
@@ -348,9 +347,6 @@ describe("Story Forge HTTP/SSE Server API", () => {
     expect(beatsGetRes.status).toBe(200);
     const savedBeats = (await beatsGetRes.json()) as { beats?: Record<string, any> } & Record<string, any>;
     const baseBeats = savedBeats.beats ?? savedBeats;
-    const propTracks = [
-      { item: "钥匙", unit: "把", states: [{ afterBeat: 0, holdings: [{ place: "陈砚", count: 1 }], totalChange: 0 }] },
-    ];
     const putBeats = async (beats: unknown) =>
       (await (
         await app.request("/api/novels/demo-book/chapters/2/beats", {
@@ -359,13 +355,10 @@ describe("Story Forge HTTP/SSE Server API", () => {
           body: JSON.stringify({ beats }),
         })
       ).json()) as { beats: Record<string, any> };
-    const withProps = await putBeats({ ...baseBeats, propTracks });
-    expect(withProps.beats.propTracks).toEqual(propTracks);
-    const editedBeats = withProps.beats.beats.map((b: Record<string, unknown>, i: number) =>
+    const editedBeats = baseBeats.beats.map((b: Record<string, unknown>, i: number) =>
       i === 0 ? { ...b, action: "丢掉钥匙" } : b,
     );
-    // Editing beats without touching the prop table drops the now-stale table.
-    expect((await putBeats({ ...withProps.beats, beats: editedBeats })).beats.propTracks).toBeUndefined();
+    expect((await putBeats({ ...baseBeats, beats: editedBeats })).beats.beats[0].action).toBe("丢掉钥匙");
     const delNoteRes = await app.request(
       `/api/novels/demo-book/director-notes/${noteData.note.id}`,
       { method: "DELETE" },
@@ -2484,21 +2477,19 @@ describe("Story Forge HTTP/SSE Server API", () => {
     );
   });
 
-  it("persists craft strategy (outlinerBakeoff & keyChapterWriterUpgrade), optional writerKeyChapter route, and readerPromises", async () => {
+  it("persists craft strategy (keyChapterWriterUpgrade), optional writerKeyChapter route, and readerPromises", async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sf-craft-ui-"));
     tempDirs.push(tmpRoot);
     await seedTestNovel(tmpRoot, "craft-ui-book");
 
     const app = createServerApp({ novelsRootDir: tmpRoot });
 
-    // 1. Update craft strategy via PUT /style (including tiered autonomyMode)
+    // 1. Update craft strategy via PUT /style
     const styleRes = await app.request("/api/novels/craft-ui-book/style", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         craft: {
-          autonomyMode: "director_every_chapter",
-          outlinerBakeoff: "always",
           keyChapterWriterUpgrade: "auto_pro",
         },
       }),
@@ -2508,25 +2499,11 @@ describe("Story Forge HTTP/SSE Server API", () => {
       ok: boolean;
       style: {
         craft: {
-          autonomyMode: string;
-          outlinerBakeoff: string;
           keyChapterWriterUpgrade: string;
         };
       };
     };
-    expect(styleData.style.craft.autonomyMode).toBe("director_every_chapter");
-    expect(styleData.style.craft.outlinerBakeoff).toBe("always");
     expect(styleData.style.craft.keyChapterWriterUpgrade).toBe("auto_pro");
-
-    // Verify L4 full_auto can also be explicitly selected
-    const l4Res = await app.request("/api/novels/craft-ui-book/style", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ craft: { autonomyMode: "full_auto" } }),
-    });
-    expect(l4Res.status).toBe(200);
-    const l4Data = (await l4Res.json()) as { style: { craft: { autonomyMode: string } } };
-    expect(l4Data.style.craft.autonomyMode).toBe("full_auto");
 
     // 2. Enable and then clear optional writerKeyChapter via PUT /models
     const bibleRes = await app.request("/api/novels/craft-ui-book/bible");

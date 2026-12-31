@@ -4,16 +4,13 @@ import type { Hono } from "hono";
 import YAML from "yaml";
 import { z } from "zod";
 import {
-  AutonomyModeSchema,
   ContinueWritingModeSchema,
   FileSystemNovelRepository,
   InlineRewriteActionSchema,
   KeyChapterWriterUpgradeSchema,
-  DraftWorkflowSchema,
   ModelRouteSchema,
   NarrativeModeSchema,
   NovelConfigSchema,
-  OutlinerBakeoffModeSchema,
   ProviderConfigSchema,
   StoryOrchestrator,
   StoryProposalSchema,
@@ -70,7 +67,6 @@ const CreateNovelBodySchema = z.object({
   openEnding: z.boolean().default(false),
   pov: z.enum(["third_limited", "first_person"]).default("third_limited"),
   narrativeMode: NarrativeModeSchema.default("engaging_plot"),
-  draftWorkflow: DraftWorkflowSchema.default("pick"),
   fastProvider: z.string().regex(PROVIDER_ID_REGEX).optional(),
   fastModel: z.string().min(1).optional(),
   fastThinking: z.boolean().optional(),
@@ -118,10 +114,7 @@ const UpdateStyleBodySchema = z.object({
   pov: z.enum(["third_limited", "first_person"]).optional(),
   craft: z
     .object({
-      autonomyMode: AutonomyModeSchema.optional(),
-      outlinerBakeoff: OutlinerBakeoffModeSchema.optional(),
       keyChapterWriterUpgrade: KeyChapterWriterUpgradeSchema.optional(),
-      draftWorkflow: DraftWorkflowSchema.optional(),
       draftCandidates: z.number().int().min(2).max(5).optional(),
     })
     .optional(),
@@ -243,7 +236,6 @@ const UpdateModelsBodySchema = z.object({
     critic: ModelRouteSchema,
     lineEditor: ModelRouteSchema,
     archivist: ModelRouteSchema,
-    auditor: ModelRouteSchema,
   }),
 });
 
@@ -392,14 +384,13 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       narrativeMode: body.narrativeMode,
       baseURL: env.STORY_DEEPSEEK_BASE_URL ?? "https://api.deepseek.com",
       fastModel: body.fastModel ?? env.STORY_MODEL_FAST ?? "deepseek-chat",
-      writerModel: body.writerModel ?? body.fastModel ?? env.STORY_MODEL_FAST ?? "deepseek-chat",
+      writerModel: body.writerModel,
       writerThinking: body.writerThinking,
       proModel: body.proModel ?? env.STORY_MODEL_PRO ?? "deepseek-reasoner",
       maxBudgetUsd: body.maxBudgetUsd,
     });
     baseConfig.volumeClosingWindow = body.volumeClosingWindow;
     baseConfig.openEnding = body.openEnding;
-    baseConfig.style.craft.draftWorkflow = "pick";
     const config = await settingsStore.applyModelSelectionsToNovelConfig(baseConfig, {
       fastProvider: body.fastProvider,
       fastModel: body.fastModel,
@@ -700,14 +691,7 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
       const review = await repo.readReviewLog(s.chapterNumber);
       return {
         ...s,
-        finalScore: review?.finalScore ?? null,
-        linterScore: (review?.postPolishLint ?? review?.prePolishLint)?.score ?? null,
-        criticScore: review?.criticReview.overallScore ?? null,
-        naturalnessScore: review?.criticReview.naturalnessScore ?? null,
-        clarityScore: review?.criticReview.clarityScore ?? null,
-        engagementScore: review?.criticReview.engagementScore ?? null,
-        hookPullScore: review?.criticReview.hookPullScore ?? null,
-        lineEditorDecision: review?.lineEditorDecision ?? null,
+        finalScore: review?.lint.score ?? null,
       };
     });
 
@@ -1008,7 +992,6 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
         completedChapters: newCompleted,
         currentChapter: newCompleted + 1,
         currentStage: "OUTLINE",
-        rewriteAttempt: 0,
         updatedAt: new Date().toISOString(),
       });
       await repo.saveSnapshot(nextNum);
@@ -1489,17 +1472,8 @@ export function registerNovelRoutes(app: Hono, ctx: ServerRouteContext): void {
           ? {
               craft: {
                 ...existing.style.craft,
-                ...(parsed.data.craft.autonomyMode
-                  ? { autonomyMode: parsed.data.craft.autonomyMode }
-                  : {}),
-                ...(parsed.data.craft.outlinerBakeoff
-                  ? { outlinerBakeoff: parsed.data.craft.outlinerBakeoff }
-                  : {}),
                 ...(parsed.data.craft.keyChapterWriterUpgrade
                   ? { keyChapterWriterUpgrade: parsed.data.craft.keyChapterWriterUpgrade }
-                  : {}),
-                ...(parsed.data.craft.draftWorkflow
-                  ? { draftWorkflow: parsed.data.craft.draftWorkflow }
                   : {}),
                 ...(parsed.data.craft.draftCandidates !== undefined
                   ? { draftCandidates: parsed.data.craft.draftCandidates }

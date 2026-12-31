@@ -152,15 +152,15 @@ describe("Consistency Checker Temporal Guards & Historical Snapshot Resolution",
     expect(ch12Report.issues[0]?.suggestion).toContain("切勿将最新档案改回存活");
   });
 
-  it("handles legacy characters without statusChangedAtChapter using lastAppearedChapter and stateAsOfChapter", () => {
-    const legacyDeadChar: CharacterState = {
+  it("handles characters without statusChangedAtChapter using lastAppearedChapter and stateAsOfChapter", () => {
+    const deadChar: CharacterState = {
       id: "char_tall",
       name: "瘦高个",
       gender: "male",
       aliases: [],
       role: "antagonist",
       status: "dead",
-      // No statusChangedAtChapter (legacy novel state)
+      // No statusChangedAtChapter (status set by hand)
       location: "石柱阵",
       personalityCore: "阴狠",
       speechStyle: "短句",
@@ -179,7 +179,7 @@ describe("Consistency Checker Temporal Guards & Historical Snapshot Resolution",
       checkChapterConsistency({
         chapterNumber: 6,
         body: prose,
-        characters: [legacyDeadChar],
+        characters: [deadChar],
         stateAsOfChapter: 12,
       }).verdict,
     ).toBe("CLEAN");
@@ -189,7 +189,7 @@ describe("Consistency Checker Temporal Guards & Historical Snapshot Resolution",
       checkChapterConsistency({
         chapterNumber: 11,
         body: prose,
-        characters: [legacyDeadChar],
+        characters: [deadChar],
         stateAsOfChapter: 12,
       }).verdict,
     ).toBe("CLEAN");
@@ -198,7 +198,7 @@ describe("Consistency Checker Temporal Guards & Historical Snapshot Resolution",
     const ch12 = checkChapterConsistency({
       chapterNumber: 12,
       body: prose,
-      characters: [legacyDeadChar],
+      characters: [deadChar],
       stateAsOfChapter: 12,
     });
     expect(ch12.verdict).toBe("CONFLICT");
@@ -278,7 +278,6 @@ describe("Consistency Checker Temporal Guards & Historical Snapshot Resolution",
       currentChapter: 13,
       currentStage: "OUTLINE",
       completedChapters: 12,
-      rewriteAttempt: 0,
       usage: {
         totalPromptTokens: 0,
         totalCacheHitTokens: 0,
